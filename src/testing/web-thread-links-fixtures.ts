@@ -73,6 +73,7 @@ export function useWebThreadLinksFixtures() {
 			createdAt: string;
 		}) => "open" | "ended" | undefined,
 		more: Question[] = [],
+		mirrorLinks?: Record<string, string>,
 	) {
 		const root = mkdtempSync(`${tmpdir()}/chamberlain-open-`);
 		dirs.push(root);
@@ -101,7 +102,7 @@ export function useWebThreadLinksFixtures() {
 			log: () => {},
 			hosts: [HOST],
 			staticDir: root,
-			links: createLinker({ servers: () => servers }),
+			links: createLinker({ servers: () => servers, ...(mirrorLinks ? { mirrorLinks } : {}) }),
 			mirror: {
 				list: () => [card],
 				answer: async () => ({ status: 200, body: {} }),

@@ -89,7 +89,7 @@ export type ThreadLinks = {
 export type ListWaitingOptions = {
 	/** Threads never listed (the Decisions thread). */
 	skipThreads: string[];
-	/** Prefix a thread id is appended to for an "open in the backend" link. */
+	/** Prefix a thread id is appended to for an "open in the backend" link: URL-encoded (`encodeURIComponent`) when the prefix is http(s). */
 	linkBase?: string;
 };
 

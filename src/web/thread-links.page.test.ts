@@ -68,6 +68,16 @@ describe("the page", () => {
 		expect(r.headers.get("cache-control")).toBe("no-store");
 		expect(await r.text()).toBe("");
 	});
+	test("a tapped /open through an http(s) web.mirrorLinks prefix redirects to the URL-encoded id, never a path that walks out", async () => {
+		const traversal = "thread:task:%2e%2e%2fadmin";
+		const { token, get } = page(SERVERS, undefined, [], { mac: "https://t3.example/threads/" });
+		const r = await get(`/open/mac/${encodeURIComponent(traversal)}`, {
+			"x-decision-token": token,
+			"sec-fetch-user": "?1",
+		});
+		expect(r.status).toBe(303);
+		expect(r.headers.get("location")).toBe(`https://t3.example/threads/${encodeURIComponent(traversal)}`);
+	});
 	test("a tapped /open with ?k= signs in and goes straight to the app; the key is in neither the Location nor a body", async () => {
 		const { token, get } = page();
 		const r = await get(`/open/mac/${LAUNCHED_PATH}?k=${token}`, { "sec-fetch-user": "?1" });

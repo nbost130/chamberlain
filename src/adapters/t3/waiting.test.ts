@@ -119,7 +119,16 @@ describe("a card's thread link", () => {
 			threadId: LAUNCHED,
 		});
 		await m.poll();
-		expect(m.list()[0]!.link).toBe(`https://t3.example/env-x/${LAUNCHED}`);
+		expect(m.list()[0]!.link).toBe(`https://t3.example/env-x/${encodeURIComponent(LAUNCHED)}`);
+	});
+	test("an http(s) prefix gets the id URL-encoded (one path segment); a t3-thread:// prefix gets it as T3 writes it", async () => {
+		const traversal = "thread:task:%2e%2e%2fadmin";
+		const web = rig({ links: { main: "https://t3.example/threads/" }, threadId: traversal });
+		await web.m.poll();
+		expect(web.m.list()[0]!.link).toBe(`https://t3.example/threads/${encodeURIComponent(traversal)}`);
+		const ref = rig({ links: { main: "t3-thread://v2/env-x/" }, threadId: LAUNCHED });
+		await ref.m.poll();
+		expect(ref.m.list()[0]!.link).toBe(`t3-thread://v2/env-x/${LAUNCHED}`);
 	});
 });
 

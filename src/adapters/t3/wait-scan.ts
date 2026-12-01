@@ -70,8 +70,12 @@ export async function listWaitingOn(ctx: Ctx, o: ListWaitingOptions): Promise<Mi
 		try {
 			const all = await snapshot(rpc as Rpc, ms);
 			// The page's own link prefix wins; else the server's own link. Never waited for: until the server's environment is known
-			// (read in the background, started below and by the first link asked for) a card has no link.
-			const link = (t: ShellThread) => (o.linkBase ? `${o.linkBase}${t.id}` : d.linker?.links(t.id)?.ref);
+			// (read in the background, started below and by the first link asked for) a card has no link. An http(s) prefix gets the id
+			// URL-encoded, one path segment, as threadLinks and /open do; a backend reference (t3-thread://) gets it as T3 writes it.
+			const link = (t: ShellThread) =>
+				o.linkBase
+					? o.linkBase + (/^https?:\/\//i.test(o.linkBase) ? encodeURIComponent(t.id) : t.id)
+					: d.linker?.links(t.id)?.ref;
 			const scan: Scan = { rpc, all, skip, canAnswer, link };
 			const cards = await questionCardsOf(ctx, scan);
 			cards.push(...(await goalCardsOf(ctx, scan)));

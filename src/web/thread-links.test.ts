@@ -87,6 +87,18 @@ describe("createLinker", () => {
 		const l = createLinker({ servers: () => SERVERS, mirrorLinks: { omar: "https://omar.example/t/" } });
 		expect(l.target("omar", T1)).toBe(`https://omar.example/t/${T1}`);
 	});
+	test("a web.mirrorLinks prefix gets the thread id URL-encoded, one path segment, as web.threadLinks does", () => {
+		// T3 accepts percent escapes in a `thread:` id; appended raw, a host that decodes %2F would walk out of the prefix's path.
+		const traversal = "thread:task:%2e%2e%2fadmin";
+		const prefix = "https://t3.example/threads/";
+		const l = createLinker({ servers: () => SERVERS, mirrorLinks: { mac: prefix } });
+		const t = l.target("mac", traversal);
+		expect(t).toBe(prefix + encodeURIComponent(traversal));
+		const segment = t!.slice(prefix.length);
+		expect(segment).not.toContain("/");
+		expect(decodeURIComponent(segment)).toBe(traversal);
+		expect(l.target("mac", LAUNCHED)).toBe(`${prefix}${LAUNCHED_PATH}`);
+	});
 	test("an adapter without threadLinks is linked only by a prefix, for an id made of link-safe characters", () => {
 		const thin = { server: { name: "thin", adapter: "fake" }, adapter: createFakeAdapter({ capabilities: [] }) };
 		const l = createLinker({ servers: () => [thin], threadLinks: { thin: "https://thin.example/t/" } });
