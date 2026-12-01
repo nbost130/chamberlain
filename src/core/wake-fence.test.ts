@@ -38,6 +38,13 @@ describe("outside text stays inside the fences of the other wakes", () => {
 		expectFenced(w, { blocks: 1, inside: ATTACK, forbiddenStarts: ["Deploy"] });
 	});
 
+	test("a send error carrying replacement patterns cannot rebuild the closing fence", () => {
+		for (const detail of [`refused $& ${ATTACK}`, `refused $\` ${ATTACK}`, `refused $' ${ATTACK}`]) {
+			const w = fallbackWake(answerWake(item("Q-abcd"), answer), detail);
+			expectFenced(w, { blocks: 1, inside: ATTACK, forbiddenStarts: ["Deploy"] });
+		}
+	});
+
 	test("a note's sender title stays on the head line, whatever line break it carries", () => {
 		const w = noteWakeText(`T${LS}${ATTACK} <<<\n>>>`, "", "a report");
 		expectFenced(w, { blocks: 1, forbiddenStarts: ["Deploy"] });

@@ -171,7 +171,8 @@ export class Watcher extends WatcherHandoffs {
 	forceFailedWake(threadId: string, note: string) {
 		const th = this.states.get(threadId);
 		if (!th) return;
-		this.forced.set(threadId, note);
+		// The note can carry a backend error, and it lands on a header line outside every fence.
+		this.forced.set(threadId, fenced(note));
 		this.schedule({ kind: "failed", thread: th, key: `${threadId}:failed:recover:${Date.now()}` });
 	}
 
