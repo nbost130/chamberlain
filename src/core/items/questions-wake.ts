@@ -1,5 +1,6 @@
 /** Ordering the queue, which items a batch may answer, and the wake an answer becomes. */
 import { principal } from "../config/config.ts";
+import { blockBody } from "../fence.ts";
 import { answerWakeText, dismissedWakeText } from "../messages.ts";
 import type { Store } from "../store/store.ts";
 import {
@@ -107,7 +108,7 @@ const sendUncertain = (detail: string) => /\bsend timed out\b|may or may not hav
 export function fallbackWake(message: string, detail: string): string {
 	const flat = detail.replace(/\s+/g, " ").trim().slice(0, 200);
 	const body = sendUncertain(detail) ? message.replace(WHY_TEXT["direct send failed"], SEND_UNCERTAIN) : message;
-	return body.replace(/\n>>>$/, `\nsend error: ${flat}\n>>>`);
+	return body.replace(/\n>>>$/, `\nsend error: ${blockBody(flat)}\n>>>`);
 }
 
 /** Pure: the one message a thread-routed answer sends to the item's thread. It starts "Steward", as the Steward's own relay would. */

@@ -27,6 +27,7 @@
  * on `restore()`. Without a store the state is in memory only.
  */
 import type { ThreadState } from "../adapter/adapter.ts";
+import { fenced } from "../fence.ts";
 import { DEFAULT_RECOVER_TIMING, type FailureKind, MIN, type RecoverTiming } from "./recover-classify.ts";
 import { arm, clearPending, clockTimer, type Env, save, tripped } from "./recover-env.ts";
 import { attempt, onFailure } from "./recover-run.ts";
@@ -118,10 +119,12 @@ export function outcomeOf(
 					: {}),
 			};
 		case "verdict": {
+			// The judge read the thread's error lines, so its reason goes on the wake's note line as one line.
+			const reason = fenced(h.reason);
 			const said =
 				h.verdict === "unjudged"
-					? `the judge could not answer (${h.reason})`
-					: `${h.backend} judge: ${h.verdict.replaceAll("_", " ")} — ${h.reason}`;
+					? `the judge could not answer (${reason})`
+					: `${h.backend} judge: ${h.verdict.replaceAll("_", " ")} — ${reason}`;
 			return {
 				what: `run failed twice (${h.kind.replaceAll("_", " ")}) after an automatic retry`,
 				note: `${said}. The daemon retries this thread no more until it finishes a turn.${h.ask ? " The principal has been asked on the decision queue." : ""}`,

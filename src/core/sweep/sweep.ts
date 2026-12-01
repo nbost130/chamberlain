@@ -17,6 +17,7 @@ import { CONF, selfCommand } from "../config/config.ts";
 import { cfg } from "../config/layout.ts";
 import { IDLE_PARENTS, type IdleParentsConfig, parseIdleParents } from "../decide/idle-parents.ts";
 import { parseUndelivered, UNDELIVERED, type UndeliveredConfig } from "../decide/undelivered.ts";
+import { fenced } from "../fence.ts";
 import type { ItemSource, SourceOutcome } from "../items/source.ts";
 import { fullSweepHead, notAwayNote, routineSweepAsk, routineSweepHead } from "../messages.ts";
 import { PREPARE_PR, PREPARE_PR_OTHER, type PreparePrConfig, parsePreparePr } from "../prepare-pr/config.ts";
@@ -62,12 +63,6 @@ export function sweepAction(outcomes: readonly SourceOutcome[], sinceFullMs: num
 	if (sinceFullMs >= FULL_SWEEP_MS || errored.length) return { wake: "full", fresh, errored, shadow };
 	return { wake: fresh.length ? "findings" : "none", fresh, errored, shadow };
 }
-
-/**
- * One line with no angle brackets at all: outside text cannot close, or reassemble, the `<<<`/`>>>` block it travels in.
- * Every Unicode line break (CR, LF, VT, FF, NEL, LS, PS) reads as a newline.
- */
-export const fenced = (s: string) => s.replace(/\s*[\r\n\v\f\u0085\u2028\u2029]+\s*/g, " ").replace(/[<>]/g, "");
 
 /** Bullet list of notified finding texts for a sweep-style wake body. */
 export const fencedFindings = (items: readonly { dedupKey: string; payload: Record<string, unknown> }[]) =>

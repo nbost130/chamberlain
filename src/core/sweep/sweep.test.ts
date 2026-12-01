@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { ready, src, sweep } from "../../testing/core-sweep-fixtures.ts";
 import { memStore } from "../../testing/store.ts";
 import { CLASSIFIER_DEFAULTS } from "../classifier/config.ts";
+import { fenced } from "../fence.ts";
 import { PREPARE_PR_DEFAULTS } from "../prepare-pr/config.ts";
 import {
 	FULL_SWEEP_MS,
-	fenced,
 	parseSweepConfig,
 	principalHereNote,
 	readSweepConfig,
