@@ -1,5 +1,6 @@
 import type { ThreadState, WakeKind } from "../adapter/adapter.ts";
 import { principalPoss } from "../config/config.ts";
+import { blockBody } from "../fence.ts";
 import { looksLikeWait } from "./wait-phrases.ts";
 
 /** Pure rules: which thread transitions are worth waking the Steward for. They read the normalized ThreadState (adapter.ts). */
@@ -311,15 +312,19 @@ export function rightsInFull(
 	return rightsLost(sent, { used, compactions }) !== undefined;
 }
 
-/** The waiting questions and their options as plain text, clipped to what a wake should carry. */
+/** The waiting questions and their options as plain text for a wake's block (no angle brackets), clipped to what a wake should carry. */
 export function questionText(questions: import("../adapter/adapter-waiting.ts").WaitQuestion[], max = 1200): string {
-	const text = questions
-		.map((q) =>
-			[
-				q.question ?? "",
-				...(q.options ?? []).map((o) => `- ${o.label ?? ""}${o.description ? `: ${o.description.slice(0, 120)}` : ""}`),
-			].join("\n"),
-		)
-		.join("\n\n");
+	const text = blockBody(
+		questions
+			.map((q) =>
+				[
+					q.question ?? "",
+					...(q.options ?? []).map(
+						(o) => `- ${o.label ?? ""}${o.description ? `: ${o.description.slice(0, 120)}` : ""}`,
+					),
+				].join("\n"),
+			)
+			.join("\n\n"),
+	);
 	return text.length > max ? `${text.slice(0, max)}…` : text;
 }

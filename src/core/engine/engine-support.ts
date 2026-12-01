@@ -12,6 +12,7 @@ import type { GhRead } from "../decide/hold-lookup.ts";
 import type { RelayDeps } from "../delivery/relay-ctx.ts";
 import type { RelayLock } from "../delivery/singleton.ts";
 import type { DeskCheck } from "../desk/desk-audit.ts";
+import { fenced } from "../fence.ts";
 import type { Question } from "../items/questions.ts";
 import type { Log } from "../log.ts";
 import { threadHappened } from "../messages.ts";
@@ -184,7 +185,7 @@ export function waitNoteFor(fresh: WaitingItem[], adapter: Adapter): string {
 		note = `WAITING ON: a command or permission APPROVAL. ${adapter.approvalHint ? `${adapter.approvalHint} ` : ""}Read the command and tell ${principal()}.`;
 	else if (kinds.size) note = "WAITING ON: a question with options.";
 	const first = fresh[0];
-	if (first?.label) note += ` (${clip(first.label, 100)})`;
+	if (first?.label) note += ` (${clip(fenced(first.label), 100)})`;
 	return note;
 }
 
