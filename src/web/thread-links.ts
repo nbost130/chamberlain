@@ -34,7 +34,7 @@ export type LinkerDeps = {
 	servers: () => ServerAdapter[];
 	/** web.threadLinks: server name -> a prefix the encoded thread id is appended to. */
 	threadLinks?: Record<string, string>;
-	/** web.mirrorLinks: server name -> a prefix the thread id is appended to, for a card read from a thread. */
+	/** web.mirrorLinks: server name -> a prefix the encoded thread id is appended to (as for threadLinks), for `/open` from a card read from a thread. */
 	mirrorLinks?: Record<string, string>;
 };
 
@@ -97,7 +97,7 @@ export function createLinker(d: LinkerDeps): Linker {
 		if (!r) return undefined;
 		const tp = prefix(d.threadLinks, server);
 		const mp = prefix(d.mirrorLinks, server);
-		const fromConfig = [tp && tp + encodeURIComponent(threadId), mp && mp + threadId].find(isHttp);
+		const fromConfig = [tp && tp + encodeURIComponent(threadId), mp && mp + encodeURIComponent(threadId)].find(isHttp);
 		if (fromConfig) return fromConfig;
 		// An app link only of a scheme no browser runs (a misconfigured `appScheme: "javascript"` is never a target).
 		return (isAppLink(r.own.app) ? r.own.app : undefined) ?? (isHttp(r.own.ref) ? r.own.ref : undefined);

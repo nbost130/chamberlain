@@ -175,7 +175,7 @@ missing one switches off one feature (the table is in [ARCHITECTURE.md](ARCHITEC
   "Open the thread" is `app` itself in a view that is the top document of the backend's own app (T3 Code's phone app hands such a
   link to the OS, which opens it in the app), and the page's `http(s)` route `/open/<server>/<threadId>` everywhere else, because
   an embedded frame may open only `http(s)`. `app` must use a scheme of its own: one a browser runs or loads (`javascript:`,
-  `data:`, `http(s):`, …) is never used. In `listWaiting`, set each card's `link` from the page's `linkBase` when it gives one, else from `ref`.
+  `data:`, `http(s):`, …) is never used. In `listWaiting`, set each card's `link` from the page's `linkBase` when it gives one (the id URL-encoded with `encodeURIComponent` when the base is `http(s)`), else from `ref`.
 - **Wording**: `serverLine()` and `approvalHint` adapt the sentences a wake says about the server and about approvals.
 
 ## Testing an adapter
