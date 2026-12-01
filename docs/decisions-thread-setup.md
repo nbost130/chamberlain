@@ -10,7 +10,7 @@ Configure `models.decisions` in the existing `config.json` first, following [mod
 
 For an existing thread, use `chamberlain decisions repost`, including after `/clear`: it validates and applies the central selection before sending. Replace `<script address>` with the address inside the `<script src="...">` tag that `chamberlain web link` prints for your page (it is
 `<base>/inline.js?view=decisions&amp;k=<view key>`; choose the listed base T3 can reach, or the `publicBase` when T3 is loaded over https). The key in it is the
-**view key**, not the page's key: it can only read the queue and answer, snooze, direct or dismiss a question, because this message is copied into the thread. Never paste the page link or the page key
+**view key**, not the page's key: it can only read the queue and a question's listed evidence, open a thread, answer, snooze, un-snooze, direct or dismiss a question, answer a question card and dismiss a waiting card from the views, because this message is copied into the thread. Never paste the page link or the page key
 here: see [web-access.md](web-access.md).
 
 ---
