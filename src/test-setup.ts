@@ -33,8 +33,13 @@ writeFileSync(
 	"[user]\n\tname = Test\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n",
 );
 
+// The one deliberate exception: the live T3 contract tests' own switches (docs/COMPATIBILITY.md, "Moving the tested range"). They are
+// opt-in and name a token FILE by path, never a token, so keeping them lets `CHAMBERLAIN_T3_CONTRACT=1 bun test` reach a real server.
+// Dropped with the rest, that test could not be switched on at all (#161).
+const KEPT_ENV = /^CHAMBERLAIN_T3_CONTRACT(_|$)/;
 for (const k of Object.keys(process.env))
-	if (/^(CHAMBERLAIN_|ALERT_DESK_|DESK_|GIT_)/.test(k) || k === "CLAUDE_CONFIG_DIR") delete process.env[k];
+	if ((/^(CHAMBERLAIN_|ALERT_DESK_|DESK_|GIT_)/.test(k) && !KEPT_ENV.test(k)) || k === "CLAUDE_CONFIG_DIR")
+		delete process.env[k];
 Object.assign(process.env, {
 	HOME: home,
 	GIT_CONFIG_NOSYSTEM: "1",

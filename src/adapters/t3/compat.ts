@@ -10,9 +10,12 @@
 import { setting } from "../../core/config/layout.ts";
 
 export const T3_TESTED = {
-	/** Oldest and newest T3 server version exercised, inclusive. */
+	/**
+	 * Oldest and newest T3 server version exercised, inclusive. Moved only by the procedure in docs/COMPATIBILITY.md ("Moving the tested range"):
+	 * `max` is the newest build the live checks passed on, written in full, so a later nightly or the stable release of that number warns.
+	 */
 	min: "0.1.8",
-	max: "0.1.9",
+	max: "0.1.14-nightly.20261201.5580",
 	/** The orchestration protocol the daemon speaks (`orchestrationProtocol=2` on the socket). */
 	orchestrationProtocol: 2,
 } as const;
@@ -29,7 +32,8 @@ export function compatWarning(env: ServerEnvironment | undefined, tested = T3_TE
 	if (!env) return "could not read the server's version, so compatibility is unchecked";
 	const v = env.serverVersion;
 	const out: string[] = [];
-	if (typeof v !== "string" || !/^\d+\.\d+\.\d+/.test(v))
+	// The whole string must be a version: Bun's comparison reads a prefix, so "0.1.13garbage" would pass as 0.1.13 and silence the warning.
+	if (typeof v !== "string" || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.test(v))
 		out.push(`the server reports no usable version (${JSON.stringify(v)})`);
 	else if (Bun.semver.order(v, tested.min) < 0 || Bun.semver.order(v, tested.max) > 0)
 		out.push(`T3 ${v} is outside the tested range ${tested.min} to ${tested.max}`);
