@@ -18,45 +18,9 @@ import { repeatEvery } from "../core/items/notification.ts";
 import { type FreshPolicy, openLoopsPath, recentConversationPath } from "../core/steward/fresh-context.ts";
 import { rightsEpoch } from "../core/steward/rights-sent.ts";
 import type { Store } from "../core/store/store.ts";
+import { guard, Killed, type T3Plan, type Truth, type WebPlan } from "./fresh-rig-parts.ts";
 import { testRelay } from "./relay.ts";
 import { memStore } from "./store.ts";
-
-/**
- * What the fake T3 does with a command it has no receipt for: `ok` accepts it; `lost` accepts it and the reply never comes back; `reject` rejects it
- * (its first answer is an ordinary error, as T3's is, and the receipt then says rejected); `error` answers an error and writes no receipt (a mode
- * ceiling, a typed refusal); `down` is a connection that fails before T3 sees anything; `crash-before` and `crash-after` kill the daemon around T3's commit.
- */
-type T3Plan = "ok" | "lost" | "reject" | "error" | "down" | "crash-before" | "crash-after";
-type WebPlan = "ok" | "fail";
-
-class Killed extends Error {}
-
-/** Wraps a store so a dead instance can write nothing: every function it calls throws. */
-function guard<T extends object>(target: T, dead: () => boolean): T {
-	return new Proxy(target, {
-		get(t, key) {
-			const v = Reflect.get(t, key) as unknown;
-			if (typeof v === "function")
-				return (...args: unknown[]) => {
-					if (dead()) throw new Killed();
-					return (v as (...a: unknown[]) => unknown).apply(t, args);
-				};
-			return v && typeof v === "object" ? guard(v as object, dead) : v;
-		},
-	});
-}
-
-type Receipt = { thread: string; status: "accepted" | "rejected" };
-type Truth = {
-	/** T3's receipts by command seed. */
-	receipts: Map<string, Receipt>;
-	/** The messages T3 really holds, by thread: one per accepted command (a replay adds none). */
-	messages: { thread: string; seed: string; text: string }[];
-	/** Every command request that reached T3 (replays included), in order. */
-	requests: { thread: string; seed: string; text: string }[];
-	/** Posts that reached the webhook. */
-	web: { id: string; text: string }[];
-};
 
 export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 	let t = 10_000;
@@ -75,6 +39,8 @@ export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 		/** The policy the NEXT process asks to start with: turning freshContext on or off is a restart, and the guard may refuse it (`refusals`). */
 		policy: o.policy ?? ("every-wake" as FreshPolicy),
 		busy: false,
+		/** Whether the webhook has a URL (the relay's readiness for the wakes that go by it). */
+		webhookUp: true,
 		noCommands: false,
 		notReady: new Map<string, PrepareReason>(),
 		crashOn: new Set<string>(),
@@ -86,6 +52,8 @@ export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 	const alerts: string[] = [];
 	const max = o.max ?? 3;
 	let crashAt: { step: CrashStep; nth: number } | undefined;
+	/** Kills the process right after the `at`-th outermost transaction it commits: a probe of every gap between two committed writes. */
+	let commitKill: { at: number; seen: number } | undefined;
 	let seen = 0;
 	const hang = new Promise<never>(() => {});
 
@@ -94,12 +62,31 @@ export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 
 	function start(): Instance {
 		const me = { dead: false } as Instance;
-		const guarded = guard(store, () => me.dead);
+		let depth = 0;
+		const guarded = guard(
+			store,
+			() => me.dead,
+			<R>(run: () => R): R => {
+				depth++;
+				let out: R;
+				try {
+					out = run();
+				} finally {
+					depth--;
+				}
+				if (depth === 0 && commitKill && ++commitKill.seen >= commitKill.at) {
+					commitKill = undefined;
+					me.dead = true;
+					throw new Killed();
+				}
+				return out;
+			},
+		);
 		const kill = () => {
 			me.dead = true;
 		};
 		const wake = {
-			ready: () => true,
+			ready: () => world.webhookUp,
 			fresh: true as const,
 			prepare: async (_thread?: string, _target?: string, id?: string) => {
 				const why = id ? world.notReady.get(id) : undefined;
@@ -296,6 +283,10 @@ export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 			inst = boot();
 		},
 		refusals,
+		/** Kills the process right after the nth transaction the relay commits from now on, whichever step it belongs to. */
+		killAfterCommit(n: number) {
+			commitKill = { at: n, seen: 0 };
+		},
 		/** The policy of the process that is up (a refused start leaves the old one). */
 		running: () => running,
 		close() {

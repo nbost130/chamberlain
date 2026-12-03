@@ -146,6 +146,14 @@ describe("a clean start in each mode is unchanged, and a restart in the same mod
 		on.enqueue("w2");
 		on.plan.t3.push("reject");
 		await on.pass();
+		// w2 was rejected; no command can be made now, so the lane hands it to the webhook, which accepts it, and the daemon is killed: unsettled, by the rule
+		on.advance(16 * 60_000);
+		await on.pass();
+		on.world.noCommands = true;
+		on.advance(60_000);
+		on.crashAt("accepted");
+		await drain(on, 1);
+		on.world.noCommands = false;
 		on.restart();
 		on.restart();
 		expect(on.refusals).toEqual([]);

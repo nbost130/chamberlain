@@ -36,6 +36,23 @@ describe("the claim on the news", () => {
 	});
 });
 
+describe("a command T3 has not answered is resent whatever the webhook's readiness", () => {
+	test("with no webhook URL the unanswered command still goes over RPC, while a wake that needs the webhook waits as it always did", async () => {
+		const r = make();
+		r.enqueue("w1");
+		r.plan.t3.push("down");
+		await r.pass();
+		r.world.webhookUp = false;
+		r.enqueue("hand-off", "handoff");
+		r.advance(16 * 60_000);
+		await r.pass();
+		expect(r.row("w1")?.status).toBe("delivered");
+		expect(r.truth.messages).toHaveLength(1);
+		expect(r.row("hand-off")?.status).toBe("pending");
+		expect(r.truth.web).toHaveLength(0);
+	});
+});
+
 describe("keeping and pruning the commands", () => {
 	test("a finished wake's commands go after three days; a wake still live, and a cancelled wake with an unresolved command, keep theirs", async () => {
 		const r = make();

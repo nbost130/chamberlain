@@ -7,6 +7,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { testRelay } from "../../testing/relay.ts";
+import { runWakesCli } from "../delivery/wakes-cli.ts";
 import { openStore } from "./sqlite-store.ts";
 
 const command = (news: string[]) => ({
@@ -78,4 +79,41 @@ test("the relay that runs the lane turns the claim on for its own connection whe
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("`wakes list` is a separate connection that reads the held news through the claim: claimed news is not shown as waiting, and is named with its command", () => {
+	const dir = mkdtempSync(`${tmpdir()}/chamberlain-claims-`);
+	try {
+		const path = `${dir}/c.db`;
+		const lane = openStore(path);
+		lane.wakes.hold({ deliveryId: "n1", message: "news", queuedAt: 1, kind: "turn_ended" });
+		lane.wakes.hold({ deliveryId: "n2", message: "news", queuedAt: 2, kind: "turn_ended" });
+		lane.wakes.enqueue({ deliveryId: "w", message: "text", queuedAt: 3, kind: "needs_input" });
+		lane.fresh.mint({ ...command(["n1"]), commandId: "w#1", deliveryId: "w" });
+		const cli = openStore(path);
+		const lines: string[] = [];
+		expect(runWakesCli(cli, ["list"], (l) => lines.push(l))).toBe(0);
+		const held = lines.slice(lines.findIndex((l) => l.startsWith("held for the Steward")));
+		expect(held[0]).toContain(": 1");
+		expect(held.join("\n")).toContain("n2");
+		expect(held.join("\n")).not.toMatch(/^ {2}n1\b/m);
+		expect(lines.join("\n")).toContain("claimed by the fresh command w#1, which T3 has not answered");
+		cli.close();
+		lane.close();
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("`wakes fresh-check` answers with the very check the daemon makes at start: 1 and the reason when it would refuse, 0 when it would not", () => {
+	const s = openStore(":memory:");
+	const say: string[] = [];
+	expect(runWakesCli(s, ["fresh-check", "off"], (l) => say.push(l))).toBe(0);
+	s.wakes.enqueue({ deliveryId: "w", message: "text", queuedAt: 1, kind: "needs_input" });
+	s.fresh.mint({ ...command([]), commandId: "w#1", deliveryId: "w" });
+	say.length = 0;
+	expect(runWakesCli(s, ["fresh-check", "off"], (l) => say.push(l))).toBe(1);
+	expect(say.join("\n")).toContain("fresh commands have no answer from T3");
+	expect(runWakesCli(s, ["fresh-check", "on"], () => {})).toBe(0);
+	s.close();
 });

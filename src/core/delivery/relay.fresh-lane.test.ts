@@ -104,6 +104,31 @@ describe("a crash at any step loses neither the wake's fresh start nor its budge
 		expect(r.truth.web).toHaveLength(0);
 	});
 
+	test("killed right after EACH committed transaction of a fresh try: no state has a counted attempt without its command, or the reverse, and the restart finishes it once", async () => {
+		let kills = 0;
+		for (let n = 1; n <= 8; n++) {
+			const r = make();
+			r.hold("n1");
+			r.enqueue("w1");
+			r.killAfterCommit(n);
+			await r.pass();
+			if (!r.inst.dead) {
+				r.close();
+				break;
+			}
+			kills++;
+			expect([n, (r.row("w1")?.attempts ?? 0) > 0]).toEqual([n, r.store.fresh.commands("w1").length > 0]);
+			r.restart();
+			await r.pass();
+			expect(sentTo(r, "steward-1")).toHaveLength(1);
+			expect(r.truth.web).toHaveLength(0);
+			expect(r.row("w1")?.status).toBe("delivered");
+			expect(r.store.wakes.isDelivered("n1")).toBe(true);
+			r.close();
+		}
+		expect(kills).toBeGreaterThanOrEqual(2);
+	});
+
 	test("killed after the commit and before the send: the command and the attempt both exist, and the restart sends THAT command", async () => {
 		const r = make();
 		r.enqueue("w1");
