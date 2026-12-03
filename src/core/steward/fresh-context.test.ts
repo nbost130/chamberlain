@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import {
+	continuityProblems,
 	DEFAULT_FRESH_POLICY,
 	DEFAULT_FRESH_TOKENS,
 	ensureFreshFiles,
@@ -9,6 +10,7 @@ import {
 	type FreshConfig,
 	freshDecision,
 	freshPointer,
+	OPEN_LOOPS_CAP,
 	openLoopsPath,
 	parseFreshPolicy,
 	recentConversationPath,
@@ -73,5 +75,36 @@ describe("the two files and the pointer", () => {
 		expect(readFileSync(openLoopsPath(d), "utf8")).toBe("- keep me\n");
 		expect(statSync(recentConversationPath(d)).mode & 0o777).toBe(0o600);
 		expect(ensureFreshFiles(d)).toEqual([]);
+	});
+
+	test("continuity: missing and starter files are not ready; written, small, clean files are", () => {
+		const d = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);
+		dirs.push(d);
+		expect(continuityProblems(d)).toHaveLength(2);
+		ensureFreshFiles(d);
+		expect(continuityProblems(d).every((p) => p.endsWith("not written yet"))).toBe(true);
+		writeFileSync(openLoopsPath(d), "- PR #152 review (Steward)\n");
+		writeFileSync(recentConversationPath(d), "Operator: hold. Steward: held.\n");
+		expect(continuityProblems(d)).toEqual([]);
+	});
+	test("continuity: over a cap, or holding a credential shape of any kind the scrubber knows, is a problem that names the file and never the text", () => {
+		const d = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);
+		dirs.push(d);
+		writeFileSync(recentConversationPath(d), "fine\n");
+		for (const text of [
+			"x".repeat(OPEN_LOOPS_CAP + 1),
+			`token ghp_${"a1b2c3d4e5".repeat(4)}`,
+			"Authorization: Bearer abcdefghijklmnop",
+			`key sk-${"Z9y8x7w6".repeat(3)}`,
+			"-----BEGIN OPENSSH PRIVATE KEY-----",
+			"slack xoxb-1234567890-abcdefghij",
+			"aws AKIAABCDEFGHIJKLMNOP",
+		]) {
+			writeFileSync(openLoopsPath(d), text);
+			const problems = continuityProblems(d);
+			expect(problems).toHaveLength(1);
+			expect(problems[0]).toMatch(/^steward-open-loops\.md: (over its|holds credential)/);
+			expect(problems[0]).not.toContain("ghp_");
+		}
 	});
 });

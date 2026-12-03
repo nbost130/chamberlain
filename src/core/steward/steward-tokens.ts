@@ -103,8 +103,12 @@ export async function backfill(store: Store, paths: string[]): Promise<BackfillR
 export const USAGE_KEY = "steward-usage";
 export const USAGE_INTERVAL_MS = 60 * 60_000;
 export const TURN_USAGE_KEY = "steward-turn-usage";
-/** `retry`: transcripts of earlier Stewards whose last read failed, read again on the next run until one succeeds or the file is gone. */
-type UsageState = { at: string; path?: string; retry?: string[] };
+/**
+ * `retry`: transcripts of earlier Stewards whose last read failed, read again on the next run until one succeeds or the file is gone.
+ * `waitUntil`: a run that failed (or found no transcript to read) is not tried again before this time (epoch ms), so a Steward with no
+ * resolvable transcript costs one report an hour, not one a minute. `at` stays the last SUCCESSFUL run: it bounds what the next one reads.
+ */
+type UsageState = { at: string; path?: string; retry?: string[]; waitUntil?: number };
 
 type UsageDeps = { store: Store; find: () => Promise<Transcript>; now?: () => number };
 
@@ -157,13 +161,23 @@ async function collectTranscript(
 }
 
 /** One run: the earlier transcripts still owed, then the current one. What it could not read comes back, and the run's state is saved. */
+/** Records that this run found nothing to read, so the next try is an interval away; what it read before is kept. */
+function wait(deps: UsageDeps, now: number, prior: UsageState | undefined): string[] {
+	deps.store.state.set(USAGE_KEY, {
+		at: new Date(now).toISOString(),
+		...prior,
+		waitUntil: now + USAGE_INTERVAL_MS,
+	} satisfies UsageState);
+	return [];
+}
+
 async function collectUsage(deps: UsageDeps, now: number, prior: UsageState | undefined): Promise<string[]> {
 	let t: Transcript;
 	try {
 		t = await deps.find();
 	} catch (e) {
 		// The Steward's provider keeps no native transcript: not a failure, nothing to read, and the turn records meter it.
-		if ((e as { code?: string }).code === NO_TRANSCRIPT) return [];
+		if ((e as { code?: string }).code === NO_TRANSCRIPT) return wait(deps, now, prior);
 		throw e;
 	}
 	const earlier = [...(prior?.retry ?? []), ...(prior?.path ? [prior.path] : [])].filter((p) => p !== t.path);
@@ -189,11 +203,19 @@ export function usageTicker(deps: UsageDeps) {
 	return async () => {
 		const now = (deps.now ?? Date.now)();
 		const prior = deps.store.state.get<UsageState>(USAGE_KEY);
-		if (busy || (prior && now - Date.parse(prior.at) < USAGE_INTERVAL_MS)) return;
+		if (busy || (prior && now - Date.parse(prior.at) < USAGE_INTERVAL_MS) || (prior?.waitUntil ?? 0) > now) return;
 		busy = true;
 		try {
 			const failed = await collectUsage(deps, now, prior);
 			if (failed.length) throw Error(`could not read ${failed.join("; ")}`);
+		} catch (e) {
+			// A failure is reported, and the next try waits an interval: a failing read must not repeat, and be reported, every minute.
+			deps.store.state.set(USAGE_KEY, {
+				at: new Date(now).toISOString(),
+				...(deps.store.state.get<UsageState>(USAGE_KEY) ?? prior),
+				waitUntil: now + USAGE_INTERVAL_MS,
+			} satisfies UsageState);
+			throw e;
 		} finally {
 			busy = false;
 		}

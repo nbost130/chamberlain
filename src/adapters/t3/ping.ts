@@ -252,19 +252,23 @@ export function createRpcPing(
 	};
 }
 
+/** What became of one fresh wake sent over RPC: it `sent`, it was `refused` (T3 answered that it ran no such command, so nothing landed), it was `unsent` (no token, no connection: nothing was ever dispatched by this attempt), or its fate is `unknown` (dispatched, no answer). */
+export type WakeSend = { outcome: "sent" | "refused" | "unsent" | "unknown"; detail: string };
+
 /**
  * A fresh-context wake over RPC (the relay's, src/core/delivery/relay-fresh.ts): one daemon-signed `message.dispatch` with `freshContext`,
  * queued after whatever is running, its ids fixed by the delivery id so T3 drops a repeat. Unlike a daemon ping it asks nothing of the thread's
- * last run: it is a wake, not a recovery. A failure that sent nothing starts with NOT_SENT, so the caller can send the plain webhook instead.
+ * last run: it is a wake, not a recovery. The outcome is classified by what this attempt did: only an `RpcFailure` (T3's own refusal, never
+ * a message that merely contains the words) proves nothing landed after the dispatch began; a timeout or a dropped socket is `unknown`.
  */
 export function createRpcWakeSend(
 	d: Pick<RpcPingDeps, "server" | "conf" | "connect" | "timeoutMs">,
-): (threadId: string, text: string, seed: string) => Promise<PingResult> {
+): (threadId: string, text: string, seed: string) => Promise<WakeSend> {
 	const conn = d.connect ?? (connect as unknown as NonNullable<RpcPingDeps["connect"]>);
 	const ms = d.timeoutMs ?? CALL_TIMEOUT_MS;
 	return async (threadId, text, seed) => {
 		const token = readToken(d.conf, d.server.operateTokenFile);
-		if (!token) return missingOperateToken(d as RpcPingDeps);
+		if (!token) return { outcome: "unsent", detail: `${d.server.name} has no operate token here` };
 		let dispatched = false;
 		try {
 			const rpc = await openWithin(conn, d.server.origin, token, ms);
@@ -278,12 +282,14 @@ export function createRpcWakeSend(
 					ms,
 					"send",
 				);
-				return { ok: true, detail: `sent to ${d.server.name}:${threadId}` };
+				return { outcome: "sent", detail: `sent to ${d.server.name}:${threadId}` };
 			} finally {
 				closePing(rpc);
 			}
 		} catch (e) {
-			return { ok: false, detail: sendFailure(e, dispatched, [token]) };
+			const detail = redact(String(e), [token]).slice(0, 200);
+			if (!dispatched) return { outcome: "unsent", detail };
+			return { outcome: e instanceof RpcFailure ? "refused" : "unknown", detail };
 		}
 	};
 }

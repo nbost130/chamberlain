@@ -9,6 +9,7 @@
  * every wake the retired Steward had already handled.
  */
 import { Database } from "bun:sqlite";
+import { stableId } from "./ping.ts";
 
 /**
  * Approved outer line: matching open/close fence tokens, exact fenced content (no trim).
@@ -134,16 +135,86 @@ function hitFromRow(c: ReceiptCandidate, row: MsgRow): ReceiptMatch | undefined 
 	return { outboxId: c.outboxId, runId: row.run_id, thread: row.thread_id, recordedAt: at };
 }
 
+/**
+ * A fresh wake sent over RPC (fresh-wake.ts) is no scheduled-task message: it has no `scheduledTaskId`, and its message id is not the webhook's.
+ * Its id is a function of its delivery id (`stableId`, the seed the send used), so the candidate's own id is looked for directly, and the text
+ * must still name this delivery id in the same fenced final line a webhook wake has.
+ */
+const RPC_EVIDENCE_SQL = `
+SELECT m.message_id AS message_id, m.thread_id AS thread_id, m.role AS role,
+	json_extract(m.payload_json, '$.text') AS text,
+	json_extract(m.payload_json, '$.scheduledTaskId') AS scheduled,
+	COALESCE(r.run_id, json_extract(r.payload_json, '$.id')) AS run_id,
+	r.status AS status,
+	json_extract(r.payload_json, '$.userMessageId') AS user_msg,
+	json_extract(r.payload_json, '$.completedAt') AS completed_at
+FROM orchestration_v2_projection_messages m
+JOIN orchestration_v2_projection_runs r
+	ON r.thread_id = m.thread_id
+	AND json_extract(r.payload_json, '$.userMessageId') = m.message_id
+WHERE m.role = 'user' AND m.message_id = ?1 AND r.status = 'completed' AND (?2 IS NULL OR m.thread_id = ?2)
+`;
+
+/** The message id a fresh wake of this delivery id carries (ping.ts `messageCommand`: `stableId("msg\0" + seed)`, the seed being the delivery id). */
+export const rpcWakeMessageId = (deliveryId: string): string => stableId(`msg\0${deliveryId}`);
+
+function matchRpcRow(row: MsgRow, deliveryId: string): boolean {
+	return (
+		row.user_msg === row.message_id &&
+		row.message_id === rpcWakeMessageId(deliveryId) &&
+		lastFencedDeliveryId(row.text ?? "") === deliveryId
+	);
+}
+
 function scanDb(db: Database, c: ReceiptCandidate): ReceiptMatch | undefined {
 	const since = new Date(c.landedAt - 3600_000).toISOString();
-	const threads = c.threads?.length ? c.threads : [null];
-	for (const thread of threads) {
-		for (const row of db.query(EVIDENCE_SQL).all(thread, since) as MsgRow[]) {
-			const hit = matchRow(row, c.deliveryId) ? hitFromRow(c, row) : undefined;
-			if (hit) return hit;
-		}
+	const first = <T>(rows: MsgRow[], matches: (r: MsgRow) => boolean, hit: (r: MsgRow) => T | undefined) =>
+		rows
+			.filter(matches)
+			.map(hit)
+			.find((h) => h !== undefined);
+	for (const thread of c.threads?.length ? c.threads : [null]) {
+		const webhook = db.query(EVIDENCE_SQL).all(thread, since) as MsgRow[];
+		const rpc = db.query(RPC_EVIDENCE_SQL).all(rpcWakeMessageId(c.deliveryId), thread) as MsgRow[];
+		const found =
+			first(
+				webhook,
+				(r) => matchRow(r, c.deliveryId),
+				(r) => hitFromRow(c, r),
+			) ??
+			first(
+				rpc,
+				(r) => matchRpcRow(r, c.deliveryId),
+				(r) => hitFromRow(c, r),
+			);
+		if (found) return found;
 	}
 	return undefined;
+}
+
+/**
+ * Whether the message of a fresh wake is in the thread, in any state: `yes` it landed (T3 accepted it, whether or not its run has ended),
+ * `no` it is not there, `unknown` the database could not be read. Only this decides what an unknown RPC outcome became.
+ */
+export function rpcWakeLanded(dbPath: string, thread: string, deliveryId: string): "yes" | "no" | "unknown" {
+	let db: Database;
+	try {
+		db = new Database(dbPath, { readonly: true });
+	} catch {
+		return "unknown";
+	}
+	try {
+		const row = db
+			.query(
+				"SELECT 1 AS x FROM orchestration_v2_projection_messages WHERE message_id = ?1 AND thread_id = ?2 AND role = 'user'",
+			)
+			.get(rpcWakeMessageId(deliveryId), thread);
+		return row ? "yes" : "no";
+	} catch {
+		return "unknown";
+	} finally {
+		db.close();
+	}
 }
 
 /** Finds a completed-run receipt for one candidate. Unreadable DB → no match (unseen). */

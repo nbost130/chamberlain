@@ -214,9 +214,14 @@ Safety regressions cover stale recovered-source failures, unreadable source hold
 | FRESH-2 | A fresh wake is sent without the rights in full, without the pointer to both files, a hand-off or an unreadable-rights wake goes fresh, or a transport that cannot start fresh is asked. `bun test src/core/delivery/relay.fresh-context.test.ts` |
 | FRESH-3 | `threshold` resets under the line, fails to reset at it, or resets on a size nobody read. `bun test src/core/steward/fresh-context.test.ts src/core/delivery/relay.fresh-context.test.ts` |
 | FRESH-4 | A fresh wake over RPC repeats through the webhook after an unknown outcome, is lost after a refusal, or carries different text than the wake task would. `bun test src/adapters/t3/fresh-wake.test.ts` |
+| FRESH-5 | One delivery id reaches the Steward by two transports: an unanswered RPC send followed by a connection error falls back to the webhook, an error that merely contains "rpc failure" counts as not sent, an unknown outcome is not settled against T3's record, or the record of an unanswered send is lost at restart. `bun test src/adapters/t3/fresh-wake.test.ts` |
+| FRESH-6 | A finished RPC wake has no receipt (so a Steward switch replays it), or a message that only looks like one (another id, a forged fence) has. `bun test src/adapters/t3/receipts.rpc-wake.test.ts` |
+| FRESH-7 | A digest carrying a transfer, hand-off or prerequisite goes fresh; the RPC prompt differs from T3's webhook render (fences, trailer, word joiners) or rewrites a placeholder inside the message. `bun test src/core/delivery/relay.fresh-context.test.ts src/adapters/t3/wake-render.test.ts` |
+| FRESH-8 | The first fresh wake runs before the Steward has written both continuity files, an oversized or credential-bearing file is relied on, or any file text reaches a wake, log or alarm. `bun test src/core/steward/fresh-context.test.ts src/core/delivery/relay.fresh-context.test.ts` |
+| USAGE-1 | A delivered Claude wake writes no `steward_wake_usage` row, an RPC wake's turn has no delivery id, a Steward with no transcript makes an error, or an unresolvable transcript is reported every minute. `bun test src/core/engine/engine-usage-table.test.ts src/adapters/t3/meter.rpc-wake.test.ts src/core/steward/steward-tokens.idle.test.ts` |
 
 ### Test strategy
 
 | ISC | Type | Probe |
 | --- | --- | --- |
-| FRESH-1..4 | bun-test | `bun test src/core/delivery/relay.fresh-context.test.ts src/core/steward src/adapters/t3/fresh-wake.test.ts src/adapters/t3/index.test.ts` |
+| FRESH-1..8, USAGE-1 | bun-test | `bun test src/core/delivery/relay.fresh-context.test.ts src/core/steward src/core/engine/engine-usage-table.test.ts src/adapters/t3` |

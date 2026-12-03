@@ -11,7 +11,8 @@
  *   threshold             a wake starts fresh only when the session's context is at or over `freshContextTokens` (default 120000).
  *   off                   no wake is sent fresh: the old behaviour, and the rollback.
  */
-import { closeSync, existsSync, mkdirSync, openSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
+import { RULES } from "../obs/scrub.ts";
 
 export type FreshPolicy = "every-wake" | "threshold" | "off";
 export const FRESH_POLICIES: readonly FreshPolicy[] = ["every-wake", "threshold", "off"];
@@ -51,10 +52,54 @@ export function freshDecision(c: FreshConfig, tokens: number | undefined): Fresh
 
 const STARTER: Record<string, string> = {
 	"steward-open-loops.md":
-		"# Steward open loops\n\nOne line per loop still open: what, who owns the next step, and the next step. Rewritten by the Steward before each wake ends.\n",
+		"# Steward open loops\n\nNot written yet. One line per loop still open: what, who owns the next step, and the next step.\n",
 	"steward-recent-conversation.md":
-		"# Recent conversation with the operator\n\nThe operator's last few direct messages and your replies, about 20 lines. Updated after each exchange.\n",
+		"# Recent conversation with the operator\n\nNot written yet. The operator's last few direct messages and your replies, about 20 lines.\n",
 };
+
+/** The most each file may hold, in bytes: a fresh start reads both first, so their size is a cost every wake pays. */
+export const OPEN_LOOPS_CAP = 8 * 1024;
+const RECENT_CONVERSATION_CAP = 4 * 1024;
+const CAPS: Record<string, number> = {
+	"steward-open-loops.md": OPEN_LOOPS_CAP,
+	"steward-recent-conversation.md": RECENT_CONVERSATION_CAP,
+};
+
+/** Credential shapes, from the log scrubber's own rules (src/core/obs/scrub.ts) plus the ones it has no row for. A file holding one is never relied on. */
+const SECRET_RULES = RULES.filter((r) => r.value && ["bearer", "jwt", "sk-key", "github-token"].includes(r.name)).map(
+	(r) => r.value as RegExp,
+);
+const MORE_SECRETS = [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bxox[abprs]-[A-Za-z0-9-]{10,}/, /\bAKIA[0-9A-Z]{16}\b/];
+const looksSecret = (text: string): boolean => [...SECRET_RULES, ...MORE_SECRETS].some((re) => re.test(text));
+
+/**
+ * Whether a fresh start may rely on the two files: each written by the Steward (not still the starter this daemon made), within its size cap,
+ * and free of credential-shaped text. Nothing of either file's CONTENT ever reaches a wake, a log or an alarm from here: only the verdict.
+ * An empty list means ready. Otherwise the wake goes on the current session with a note, so a first fresh wake can never lose an open loop
+ * the Steward holds only in its conversation, and an oversized or credential-bearing file is fixed before it is relied on.
+ */
+export function continuityProblems(state: string): string[] {
+	const problems: string[] = [];
+	for (const [name, starter] of Object.entries(STARTER)) {
+		const path = `${state}/${name}`;
+		let text: string;
+		try {
+			if (statSync(path).size > (CAPS[name] ?? 0) * 4) {
+				problems.push(`${name}: over its ${CAPS[name]} byte cap`);
+				continue;
+			}
+			text = readFileSync(path, "utf8");
+		} catch {
+			problems.push(`${name}: missing`);
+			continue;
+		}
+		if (text.trim() === starter.trim()) problems.push(`${name}: not written yet`);
+		else if (Buffer.byteLength(text, "utf8") > (CAPS[name] ?? 0))
+			problems.push(`${name}: over its ${CAPS[name]} byte cap`);
+		else if (looksSecret(text)) problems.push(`${name}: holds credential-shaped text`);
+	}
+	return problems;
+}
 
 /** Creates either file that is missing, with a header; never touches a file that exists. Mode 0600. Returns the names it created. */
 export function ensureFreshFiles(state: string): string[] {
@@ -79,13 +124,22 @@ export function ensureFreshFiles(state: string): string[] {
 	return made;
 }
 
-/** Pure: the block a fresh wake carries, after the rights: where the two files are and the two rules that keep them current. */
+/** Pure: the block a fresh wake carries, after the rights: where the two files are and the rules that keep them current. */
 export function freshPointer(state: string): string {
 	return [
 		"[chamberlain] fresh context: this wake starts a new session, so nothing of the earlier conversation is in your context.",
 		"Read both files FIRST, before anything else in this wake:",
-		`- open loops: ${openLoopsPath(state)}`,
-		`- recent conversation: ${recentConversationPath(state)}`,
-		"Before this wake ends, rewrite the open-loops file with every loop still open. After each exchange with the operator, update the recent-conversation file (their last few messages and your replies, about 20 lines).",
+		`- open loops: ${openLoopsPath(state)} (at most ${OPEN_LOOPS_CAP} bytes)`,
+		`- recent conversation: ${recentConversationPath(state)} (at most ${RECENT_CONVERSATION_CAP} bytes)`,
+		"Before this wake ends, rewrite the open-loops file with every loop still open. After each exchange with the operator, update the recent-conversation file (their last few messages and your replies, about 20 lines). Never put a token, password, key or credential URL in either file.",
+	].join("\n");
+}
+
+/** Pure: what a wake carries while the files cannot yet be relied on: the wake continues the session, and the Steward is told what to write. No file content, only the verdicts. */
+export function continuityNote(state: string, problems: string[]): string {
+	return [
+		"[chamberlain] fresh-context wakes are on, but this wake continues your current session: the continuity files are not ready.",
+		...problems.map((p) => `- ${p}`),
+		`Before this wake ends, write every loop you hold to ${openLoopsPath(state)} (at most ${OPEN_LOOPS_CAP} bytes) and the operator's last few messages with your replies to ${recentConversationPath(state)} (about 20 lines, at most ${RECENT_CONVERSATION_CAP} bytes). Never put a token, password, key or credential URL in either. Wakes start fresh once both are written.`,
 	].join("\n");
 }

@@ -8,6 +8,8 @@ export const FRESH_EVENTS = {
 	"wake-fresh-skipped": e("info"),
 	/** A fresh send that was certainly not sent went through the webhook as an ordinary wake. */
 	"wake-fresh-fallback": e("warn"),
+	/** An unanswered fresh send was found in the thread: the wake landed, and is delivered without a second send. */
+	"wake-fresh-landed": e("info"),
 	/** `freshContext` is none of every-wake, threshold, off: the default is used. */
 	"fresh-context-unknown-policy": e("warn"),
 } satisfies Record<string, EventSpec>;
