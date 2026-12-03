@@ -157,7 +157,7 @@ WHERE m.role = 'user' AND m.message_id IN (SELECT value FROM json_each(?1)) AND 
 `;
 
 /** The message id the FIRST fresh command of this delivery id carries (ping.ts `messageCommand`: `stableId("msg\\0" + seed)`, the seed being the delivery id): what the freshContext-off path's transport (fresh-wake.ts) sends. */
-export const rpcWakeMessageId = (deliveryId: string): string => stableId(`msg\0${deliveryId}`);
+const rpcWakeMessageId = (deliveryId: string): string => stableId(`msg\0${deliveryId}`);
 
 /** How many commands of one wake the receipts look for: a wake needs a new one only after T3 rejected the one before it, and a few retries at most. */
 const COMMANDS_LOOKED_FOR = 16;

@@ -53,4 +53,15 @@ busy/queued state read and a "thread is waiting on input" event first among them
   schema 17 and exits 3. To reopen that file on 0.5.0 after a bad upgrade, restore a pre-migration copy, or run
   `DROP TABLE run_handoffs; DELETE FROM migrations WHERE version = 17;` (the indexes drop with the table; only in-flight
   queued-run handoffs are lost). Prefer a `VACUUM INTO` copy before applying a migration when a rollback may be needed.
+- **Rolling back past migration 22 (fresh wake commands, #151).** Main (and any build before it) refuses a database at schema 22 with `DatabaseTooNewError` and exits 3. Migration 22 is additive (`wake_command`, `wake_command_result`, `wake_command_left`), and nothing reads them unless `freshContext` is on or a command is still unanswered.
+  - **Before the upgrade, take a copy.** With the daemon and the page still running, from the state directory (`~/.local/state/chamberlain` for a default install), `VACUUM INTO` writes a whole, consistent database with no `-wal` or `-shm` beside it:
+
+    ```
+    mkdir -p backup-pre-migration-22
+    bun -e 'import { Database } from "bun:sqlite"; new Database("chamberlain.db").exec("VACUUM INTO \"backup-pre-migration-22/chamberlain.db\"")'
+    ```
+
+  - **Deploy order.** Back up; stop the daemon AND the page (both open the database, and an old page would refuse it once the daemon has migrated it); deploy the new build for both; start the daemon (it migrates), then the page. `freshContext` stays `off`.
+  - **Restore, to go back to the old build.** Stop both; move `chamberlain.db`, `chamberlain.db-wal` and `chamberlain.db-shm` out of the way; copy `backup-pre-migration-22/chamberlain.db` to `chamberlain.db`; start the old build. Every wake, claim and decision since the copy was taken is lost with it.
+  - **Or drop the tables in place** (nothing since the upgrade is lost), only after checking that no command is unanswered: `SELECT count(*) FROM wake_command c LEFT JOIN wake_command_result r ON r.command_id = c.command_id WHERE r.command_id IS NULL;` must print 0. Then, with the daemon and the page stopped: `DROP TABLE wake_command_left; DROP TABLE wake_command_result; DROP TABLE wake_command; DELETE FROM migrations WHERE version = 22;`. With a command unanswered, dropping the tables would release the news it claims and forget a command that may already have landed, so the same news or wake could be sent again: restore the copy instead, or let the new build finish the command first.
 - **Your checks run as you.** The `sweep` commands in `config.json` are executed directly (no shell) by the daemon's user; keep the file yours alone to write.
