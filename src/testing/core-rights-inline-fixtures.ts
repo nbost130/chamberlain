@@ -1,3 +1,4 @@
+import type { FreshConfig } from "../core/steward/fresh-context.ts";
 import { RIGHTS_SENT_KEY, rightsEpoch } from "../core/steward/rights-sent.ts";
 import type { useCoreRelayFixtures } from "./core-relay-fixtures.ts";
 import { memStore } from "./store.ts";
@@ -9,7 +10,15 @@ type Fixtures = ReturnType<typeof useCoreRelayFixtures>;
  * engine's does. Built over a test file's own relay fixtures (`useCoreRelayFixtures(createRelay)`).
  */
 export function inlineWorldOf({ rig, H1, stamp, BLOCK }: Fixtures) {
-	return function inlineWorld(o: { inline?: boolean; block?: string; noticeRetries?: number } = {}) {
+	return function inlineWorld(
+		o: {
+			inline?: boolean;
+			block?: string;
+			noticeRetries?: number;
+			freshContext?: FreshConfig;
+			canFresh?: boolean;
+		} = {},
+	) {
 		const store = memStore();
 		const st: {
 			steward: string;
@@ -61,6 +70,8 @@ export function inlineWorldOf({ rig, H1, stamp, BLOCK }: Fixtures) {
 			rightsNow,
 			rightsInline: o.inline ?? true,
 			...(o.noticeRetries !== undefined ? { noticeRetries: o.noticeRetries } : {}),
+			...(o.freshContext ? { freshContext: o.freshContext } : {}),
+			...(o.canFresh !== undefined ? { canFresh: o.canFresh } : {}),
 		});
 		const record = () => store.state.get(RIGHTS_SENT_KEY) as Record<string, unknown> | undefined;
 		const pointer = (id: string) => r.outbox.deliver(`text of ${id}`, id, { kind: "needs_input", rights: [stamp] });

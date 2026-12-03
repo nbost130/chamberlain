@@ -205,3 +205,18 @@ Source scope verified; publication/cutover is separate. `docs/MODELS.md` invento
 Real acceptance used the checkout's `bun src/decisions.ts repost` with an isolated central configuration importing the existing explicit Grok selection. The live pinned page remained in service: a Grok run completed `html_render`; the synthetic question was present in its queue API; choosing its test option persisted exactly one view-key answer claim and one delivered relay; the receiving Grok run completed with the requested acceptance acknowledgement. This verifies the checkout's configured repost interoperating with the pinned page, not a deployment of the new page. The live configuration hash stayed unchanged throughout. The older-reader compatibility probe confirms why deployment must precede schema migration.
 
 Safety regressions cover stale recovered-source failures, unreadable source holds, generation switches during preparation, failed-provider work retention, no-tools isolation, missing credentials, quota refusal, encoded capability redaction before truncation, migration preservation and honest null/import reporting. No unsupported Desk operation is silently redirected to Claude. Final command outputs and private live-run evidence are retained outside the public source tree.
+
+## Fresh-context wakes (#151)
+
+| Criterion | Falsifier and probe |
+| --- | --- |
+| FRESH-1 | The default policy is not `every-wake`, a wake under it is not sent with `freshContext`, or `off` still sends one fresh or adds the pointer. `bun test src/core/delivery/relay.fresh-context.test.ts src/core/steward/fresh-context.test.ts` |
+| FRESH-2 | A fresh wake is sent without the rights in full, without the pointer to both files, a hand-off or an unreadable-rights wake goes fresh, or a transport that cannot start fresh is asked. `bun test src/core/delivery/relay.fresh-context.test.ts` |
+| FRESH-3 | `threshold` resets under the line, fails to reset at it, or resets on a size nobody read. `bun test src/core/steward/fresh-context.test.ts src/core/delivery/relay.fresh-context.test.ts` |
+| FRESH-4 | A fresh wake over RPC repeats through the webhook after an unknown outcome, is lost after a refusal, or carries different text than the wake task would. `bun test src/adapters/t3/fresh-wake.test.ts` |
+
+### Test strategy
+
+| ISC | Type | Probe |
+| --- | --- | --- |
+| FRESH-1..4 | bun-test | `bun test src/core/delivery/relay.fresh-context.test.ts src/core/steward src/adapters/t3/fresh-wake.test.ts src/adapters/t3/index.test.ts` |

@@ -44,6 +44,7 @@ import {
 	type Lane,
 	laneOf,
 	makeLane,
+	type PostOptions,
 	type RelayDeps,
 	relayed,
 	relayPollMs,
@@ -140,10 +141,19 @@ function sanitizeResult(res: WakeResult): WakeResult {
 }
 
 /** The POST of one row under its frozen delivery id; a transport that throws is a failed attempt with its text URL-redacted. */
-async function post(l: Lane, row: OutboxRow, target?: string, message = row.message): Promise<WakeResult> {
+async function post(l: Lane, row: OutboxRow, o: PostOptions = {}): Promise<WakeResult> {
+	const { target, message = row.message, fresh } = o;
+	const opts = {
+		...(target ? { target } : {}),
+		...(fresh ? { freshContext: true, ...(fresh.thread ? { thread: fresh.thread } : {}) } : {}),
+	};
 	try {
 		return sanitizeResult(
-			await l.wake.send(row.deliveryId, finalSendMessage(message, row.deliveryId), target ? { target } : undefined),
+			await l.wake.send(
+				row.deliveryId,
+				finalSendMessage(message, row.deliveryId),
+				Object.keys(opts).length ? opts : undefined,
+			),
 		);
 	} catch (e) {
 		return { ok: false, error: redactUrls(e instanceof Error ? e.message : String(e)) };

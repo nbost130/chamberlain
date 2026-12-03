@@ -2,10 +2,11 @@ import { afterEach, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Gate } from "../core/decide/hold.ts";
-import type { WakeTransport } from "../core/delivery/deliver.ts";
+import type { WakeSendOptions, WakeTransport } from "../core/delivery/deliver.ts";
 import { createOutbox, type WakeResult } from "../core/delivery/deliver.ts";
 import type { Relay } from "../core/delivery/relay.ts";
 import type { RelayDeps } from "../core/delivery/relay-ctx.ts";
+import type { FreshConfig } from "../core/steward/fresh-context.ts";
 import { RIGHTS_SENT_KEY, rightsEpoch, rightsFirstId, rightsStateKey } from "../core/steward/rights-sent.ts";
 import type { Store } from "../core/store/store.ts";
 import { testRelayLock } from "./lock.ts";
@@ -19,6 +20,9 @@ type RigOptions = {
 	rightsInline?: boolean;
 	debounceMs?: number;
 	noticeRetries?: number;
+	/** The fresh-context policy, and whether the transport can start a wake fresh (default true when a policy is given). */
+	freshContext?: FreshConfig;
+	canFresh?: boolean;
 };
 
 /** Registers this suite's scratch cleanup for the test file that calls it, and returns its fixtures. */
@@ -39,7 +43,7 @@ export function useCoreRelayFixtures(makeRelay: (d: RelayDeps) => Relay) {
 	function rig(o: RigOptions = {}) {
 		const store = o.store ?? memStore();
 		const clock = { t: 1_000_000 };
-		const posts: { id: string; message: string }[] = [];
+		const posts: { id: string; message: string; opts?: WakeSendOptions }[] = [];
 		const alarms: string[] = [];
 		const events: { event: string; data?: Record<string, unknown> }[] = [];
 		const w = {
@@ -61,11 +65,13 @@ export function useCoreRelayFixtures(makeRelay: (d: RelayDeps) => Relay) {
 				...(o.compact ? { compact: o.compact } : {}),
 				...(o.rightsInline ? { rightsInline: true } : {}),
 				...(o.noticeRetries !== undefined ? { noticeRetries: o.noticeRetries } : {}),
+				...(o.freshContext ? { freshContext: o.freshContext } : {}),
 				...(o.debounceMs !== undefined ? { debounceMs: o.debounceMs } : {}),
 				wake: {
 					ready: () => w.ready,
-					send: async (id, message) => {
-						posts.push({ id, message });
+					...(o.freshContext && o.canFresh !== false ? { fresh: true } : {}),
+					send: async (id, message, opts) => {
+						posts.push({ id, message, ...(opts ? { opts } : {}) });
 						return w.answer(id);
 					},
 				},

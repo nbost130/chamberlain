@@ -31,6 +31,12 @@ import { startReconciler } from "./core/obs/ledger.ts";
 import { maintain } from "./core/ops/maintain.ts";
 import { overheadSettings, ownThreads } from "./core/overhead/settings.ts";
 import { overheadTicker } from "./core/overhead/tick.ts";
+import {
+	DEFAULT_FRESH_TOKENS,
+	ensureFreshFiles,
+	type FreshConfig,
+	parseFreshPolicy,
+} from "./core/steward/fresh-context.ts";
 import { evidencePass } from "./core/steward/steward-evidence.ts";
 import { checkSwitchNotice } from "./core/steward/steward-notice.ts";
 import { recoverSteward } from "./core/steward/steward-recover.ts";
@@ -144,6 +150,18 @@ function overheadTick(store: ReturnType<typeof defaultStore>, log: Logger) {
 	});
 }
 
+/**
+ * The fresh-context policy (`freshContext`: every-wake, threshold or off; default every-wake) with its threshold (`freshContextTokens`, default 120000),
+ * and the two files a fresh start reads, made if missing. See src/core/steward/fresh-context.ts.
+ */
+function freshContextConfig(log: Logger): FreshConfig {
+	const { policy, unknown } = parseFreshPolicy(setting("freshContext", CONF));
+	if (unknown !== undefined) log("fresh-context-unknown-policy", { value: unknown.slice(0, 40), using: policy });
+	const cfg = { policy, thresholdTokens: setting("freshContextTokens", CONF) ?? DEFAULT_FRESH_TOKENS, state: STATE };
+	if (policy !== "off") ensureFreshFiles(STATE);
+	return cfg;
+}
+
 /** What the engine is made of: the real config, the lock, the store and the servers, and the daemon's own settings and hooks. */
 function engineDeps(
 	store: ReturnType<typeof defaultStore>,
@@ -168,6 +186,7 @@ function engineDeps(
 		// and idle turn ends, notes and sweeps wait `wakeDebounceMs` for company so they go as one digest. Each is off with false / 0.
 		relay: {
 			rightsInline: setting("rightsInline", CONF) !== false,
+			freshContext: freshContextConfig(log),
 			...(setting("rightsNoticeRetries", CONF) !== undefined
 				? { noticeRetries: setting("rightsNoticeRetries", CONF) as number }
 				: {}),

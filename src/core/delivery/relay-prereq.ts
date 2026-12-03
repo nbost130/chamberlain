@@ -96,7 +96,11 @@ async function noticeAlone(
 	inline: InlineRights,
 	{ l, target }: { l: Lane; target: string | undefined },
 ): Promise<boolean> {
-	const res = await r.post(l, { ...row, deliveryId: `${row.deliveryId}:rights-notice` }, target, noticeOf(inline));
+	const res = await r.post(
+		l,
+		{ ...row, deliveryId: `${row.deliveryId}:rights-notice` },
+		{ target, message: noticeOf(inline) },
+	);
 	if (!res.ok)
 		r.d.log("rights-notice-failed", {
 			deliveryId: row.deliveryId,

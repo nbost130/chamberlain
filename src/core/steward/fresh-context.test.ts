@@ -1,0 +1,77 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import {
+	DEFAULT_FRESH_POLICY,
+	DEFAULT_FRESH_TOKENS,
+	ensureFreshFiles,
+	FRESH_POLICIES,
+	type FreshConfig,
+	freshDecision,
+	freshPointer,
+	openLoopsPath,
+	parseFreshPolicy,
+	recentConversationPath,
+} from "./fresh-context.ts";
+
+const dirs: string[] = [];
+afterEach(() => {
+	for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+const cfg = (policy: FreshConfig["policy"]): FreshConfig => ({
+	policy,
+	thresholdTokens: DEFAULT_FRESH_TOKENS,
+	state: "/s",
+});
+
+describe("the policy setting", () => {
+	test("defaults to every-wake, with a 120k threshold", () => {
+		expect(DEFAULT_FRESH_POLICY).toBe("every-wake");
+		expect(DEFAULT_FRESH_TOKENS).toBe(120_000);
+		expect(parseFreshPolicy(undefined)).toEqual({ policy: "every-wake" });
+		expect(parseFreshPolicy("  ")).toEqual({ policy: "every-wake" });
+	});
+	test("takes exactly the three names, case-insensitively", () => {
+		for (const p of FRESH_POLICIES) expect(parseFreshPolicy(p).policy).toBe(p);
+		expect(parseFreshPolicy("OFF").policy).toBe("off");
+	});
+	test("a value that is none of them is the default, and is reported", () => {
+		expect(parseFreshPolicy("always")).toEqual({ policy: "every-wake", unknown: "always" });
+	});
+});
+
+describe("the decision", () => {
+	test("every-wake is fresh whatever the size, even unread", () => {
+		expect(freshDecision(cfg("every-wake"), undefined).fresh).toBe(true);
+		expect(freshDecision(cfg("every-wake"), 5).fresh).toBe(true);
+	});
+	test("off is never fresh", () => {
+		expect(freshDecision(cfg("off"), 10_000_000).fresh).toBe(false);
+	});
+	test("threshold: the line itself is fresh, one under is not, unread is not", () => {
+		expect(freshDecision(cfg("threshold"), 119_999).fresh).toBe(false);
+		expect(freshDecision(cfg("threshold"), 120_000).fresh).toBe(true);
+		expect(freshDecision(cfg("threshold"), undefined).fresh).toBe(false);
+	});
+});
+
+describe("the two files and the pointer", () => {
+	test("the pointer names both files, in the state directory, and says to read them first", () => {
+		const p = freshPointer("/state");
+		expect(p).toContain(openLoopsPath("/state"));
+		expect(p).toContain(recentConversationPath("/state"));
+		expect(openLoopsPath("/state")).toBe("/state/steward-open-loops.md");
+		expect(recentConversationPath("/state")).toBe("/state/steward-recent-conversation.md");
+		expect(p).toContain("FIRST");
+		expect(p).toContain("about 20 lines");
+	});
+	test("ensureFreshFiles creates what is missing at mode 0600 and never touches a file that exists", () => {
+		const d = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);
+		dirs.push(d);
+		writeFileSync(openLoopsPath(d), "- keep me\n");
+		expect(ensureFreshFiles(d)).toEqual(["steward-recent-conversation.md"]);
+		expect(readFileSync(openLoopsPath(d), "utf8")).toBe("- keep me\n");
+		expect(statSync(recentConversationPath(d)).mode & 0o777).toBe(0o600);
+		expect(ensureFreshFiles(d)).toEqual([]);
+	});
+});

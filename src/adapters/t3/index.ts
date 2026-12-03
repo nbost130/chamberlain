@@ -4,6 +4,7 @@
  * state database (read-only), posts questions to the configured Decisions model with T3 RPC, and, where the page has been
  * granted an operate token, answers cards and renames the Decisions thread through T3's own commands.
  */
+import { existsSync, readFileSync } from "node:fs";
 import type {
 	Adapter,
 	AdapterEntry,
@@ -15,15 +16,17 @@ import type { Inspector } from "../../core/adapter/adapter-inspect.ts";
 import { setting } from "../../core/config/layout.ts";
 import type { ServerEntry } from "../../core/config/servers.ts";
 import type { Gate } from "../../core/decide/hold.ts";
+import { WAKE_PROMPT_FILE } from "../../embedded.ts";
 import { t3Brief } from "./brief.ts";
 import { probeT3Builder } from "./builder-probe.ts";
 import { guardDesk, guardDeskAnswer } from "./desk-policy.ts";
 import { deskProjectHook, deskTurns } from "./desk-record.ts";
+import { freshWake } from "./fresh-wake.ts";
 import { historyGet } from "./history.ts";
 import { t3Linker } from "./links.ts";
 import { t3Meter } from "./meter.ts";
 import { modelWake } from "./model-wake.ts";
-import { createRpcPing } from "./ping.ts";
+import { createRpcPing, createRpcWakeSend } from "./ping.ts";
 import { t3Post } from "./post.ts";
 import { countPrincipalMessages } from "./principal.ts";
 import { queueGate, readStewardQueue } from "./queue.ts";
@@ -120,10 +123,19 @@ export const createT3Adapter: AdapterFactory = (env: AdapterEnv): Adapter => {
 	const linker = t3Linker(srv);
 	const waiting = createT3Waiting({ server: srv, conf: env.conf, log: env.log, linker });
 	const compactThread = guardDesk(deskGuard(env), createRpcPing({ server: srv, conf: env.conf, purpose: "compact" }));
-	const wake = modelWake(
-		webhookWake(() => env.readPrivate("wake-url")),
-		env.conf,
-		"steward",
+	// The Steward's wake: the webhook, which can also start a wake on a fresh context over RPC when the relay asks (fresh-wake.ts).
+	const wake = freshWake(
+		modelWake(
+			webhookWake(() => env.readPrivate("wake-url")),
+			env.conf,
+			"steward",
+		),
+		{
+			template: () => (existsSync(WAKE_PROMPT_FILE) ? readFileSync(WAKE_PROMPT_FILE, "utf8") : ""),
+			steward: env.steward,
+			send: createRpcWakeSend({ server: srv, conf: env.conf }),
+			log: env.log,
+		},
 	);
 	const compactWake = modelWake(
 		webhookWake(() => env.readPrivate("compact-url")),

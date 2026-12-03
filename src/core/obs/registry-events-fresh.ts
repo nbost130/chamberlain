@@ -1,0 +1,13 @@
+/** The events of the fresh-context wakes (#151, src/core/steward/fresh-context.ts), kept beside the main registry so it stays under its size cap. */
+import { type EventSpec, e } from "./registry-spec.ts";
+
+export const FRESH_EVENTS = {
+	/** A wake went with `freshContext`: the policy, why, and the context size read (when it was). */
+	"wake-fresh": e("info"),
+	/** The policy asked for a fresh start and this wake went without one, or the policy declined it. */
+	"wake-fresh-skipped": e("info"),
+	/** A fresh send that was certainly not sent went through the webhook as an ordinary wake. */
+	"wake-fresh-fallback": e("warn"),
+	/** `freshContext` is none of every-wake, threshold, off: the default is used. */
+	"fresh-context-unknown-policy": e("warn"),
+} satisfies Record<string, EventSpec>;

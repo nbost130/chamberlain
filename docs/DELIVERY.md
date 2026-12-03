@@ -42,6 +42,10 @@ A note is at most 8000 characters and must fit the relay's 24,000-byte bound onc
 header; put longer detail in a file and send its path. `--from` is one line of at most 120 characters, and `--thread` and `--server` are
 single tokens: they sit outside the report's fence, so anything else is refused.
 
+## Fresh-context wakes
+
+Per the `freshContext` setting ([CONFIGURATION.md](CONFIGURATION.md)), a Steward wake can start a new provider session on the Steward's thread. T3's scheduled-task webhook cannot take `freshContext` per POST (only the task's own fixed `freshSession` mode), so a fresh wake is one `message.dispatch` over RPC with `freshContext: true`, queued after any running turn, its command and message ids fixed by the delivery id (T3 drops a repeat), carrying the text the wake task's prompt (`docs/steward-wake-prompt.md`) would have made of it. The relay drops the rights record first (as a compaction does), so the full rights ride inside the wake, and appends the pointer to the open-loops and recent-conversation files. A fresh send that was certainly not sent (no operate token, refused) falls back to the webhook as an ordinary wake (`wake-fresh-fallback`); one whose outcome is unknown is not repeated through the webhook: it fails, and the retry sends the same ids. Compaction, the Alert Desk and every non-Steward wake are unchanged.
+
 ## Dead letters
 
 Only the daemon sends wakes (no other process calls a wake transport or opens a connection to the webhook, and a test fails if one does): the page, the sweep and `chamberlain debug synthetic-wake` write rows, and the daemon's relay POSTs them on its next poll (one second by default) when it is not busy sending an earlier row (sends are one at a time, so a stuck send, up to the 15 second deadline, delays the rows behind it). If

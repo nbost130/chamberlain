@@ -80,6 +80,8 @@ export type MessageOptions = {
 	/** The run a message steers. Without one, or with `start`, the message starts a run. */
 	activeRunId?: string;
 	start?: boolean;
+	/** Start a new provider session on the thread, without its earlier conversation (T3's own `freshContext`; it never steers). */
+	freshContext?: boolean;
 };
 
 /** Pure: the one `message.dispatch` command. This is the only place that builds it. */
@@ -92,6 +94,7 @@ export function messageCommand(o: MessageOptions): Record<string, unknown> {
 		messageId: o.seed ? stableId(`msg\0${o.seed}`) : crypto.randomUUID(),
 		text: o.text,
 		attachments: [],
+		...(o.freshContext ? { freshContext: true } : {}),
 		...(o.modelSelection ? { modelSelection: o.modelSelection } : {}),
 		createdBy: who.createdBy,
 		creationSource: who.creationSource,
@@ -244,6 +247,42 @@ export function createRpcPing(
 			}
 		} catch (e) {
 			if (d.safeDiagnostics) return configuredSendFailure(e, dispatched);
+			return { ok: false, detail: sendFailure(e, dispatched, [token]) };
+		}
+	};
+}
+
+/**
+ * A fresh-context wake over RPC (the relay's, src/core/delivery/relay-fresh.ts): one daemon-signed `message.dispatch` with `freshContext`,
+ * queued after whatever is running, its ids fixed by the delivery id so T3 drops a repeat. Unlike a daemon ping it asks nothing of the thread's
+ * last run: it is a wake, not a recovery. A failure that sent nothing starts with NOT_SENT, so the caller can send the plain webhook instead.
+ */
+export function createRpcWakeSend(
+	d: Pick<RpcPingDeps, "server" | "conf" | "connect" | "timeoutMs">,
+): (threadId: string, text: string, seed: string) => Promise<PingResult> {
+	const conn = d.connect ?? (connect as unknown as NonNullable<RpcPingDeps["connect"]>);
+	const ms = d.timeoutMs ?? CALL_TIMEOUT_MS;
+	return async (threadId, text, seed) => {
+		const token = readToken(d.conf, d.server.operateTokenFile);
+		if (!token) return missingOperateToken(d as RpcPingDeps);
+		let dispatched = false;
+		try {
+			const rpc = await openWithin(conn, d.server.origin, token, ms);
+			try {
+				dispatched = true;
+				await within(
+					rpc.request(
+						"orchestration.dispatchCommand",
+						messageCommand({ threadId, text, seed, identity: "daemon", freshContext: true }),
+					),
+					ms,
+					"send",
+				);
+				return { ok: true, detail: `sent to ${d.server.name}:${threadId}` };
+			} finally {
+				closePing(rpc);
+			}
+		} catch (e) {
 			return { ok: false, detail: sendFailure(e, dispatched, [token]) };
 		}
 	};

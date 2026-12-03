@@ -25,6 +25,8 @@ export type WakeResult = {
 	error?: string;
 	prepareReason?: PrepareReason;
 };
+/** What the relay may ask of one send besides the text (see `WakeTransport.send`). */
+export type WakeSendOptions = { target?: string; freshContext?: boolean; thread?: string };
 export type WakeTransport = {
 	/** Is there a place to send to right now? Read fresh on every call. False means nothing is attempted: rows wait (the `wake-not-ready` alarm says why) and no attempt is used. */
 	ready: () => boolean;
@@ -32,8 +34,14 @@ export type WakeTransport = {
 	target?: () => string | undefined;
 	/** Async capability/configuration preflight. Failure retains work without spending a delivery attempt. */
 	prepare?: (threadId?: string, target?: string) => Promise<PrepareResult>;
-	/** One attempt, with its own deadline. Optional `target` pins the URL to the send's generation snapshot (B1). */
-	send: (deliveryId: string, message: string, opts?: { target?: string }) => Promise<WakeResult>;
+	/**
+	 * One attempt, with its own deadline. Optional `target` pins the URL to the send's generation snapshot (B1). `freshContext` asks the
+	 * backend to start this wake on a new session, without the thread's earlier conversation; only a transport that says `fresh` is asked,
+	 * and `thread` is the Steward thread of the send's generation snapshot, when there is one.
+	 */
+	send: (deliveryId: string, message: string, opts?: WakeSendOptions) => Promise<WakeResult>;
+	/** True when `send` honours `freshContext`. Absent: the relay never asks, and the wake continues the session as before. */
+	fresh?: boolean;
 };
 /** A wake ready to enter the outbox: the text, its one delivery id and what it is about. */
 export type WakeDraft = { message: string; deliveryId: string; meta?: WakeMeta };

@@ -47,6 +47,8 @@ export const SCALARS = {
 	healthFormatPattern: "string",
 	stewardTokens: "boolean",
 	rightsInline: "boolean",
+	freshContext: "string",
+	freshContextTokens: "posnum",
 	rightsNoticeRetries: "posint",
 	wakeDebounceMs: "nonneg",
 	preflightAlarmAfterMs: "nonneg",
