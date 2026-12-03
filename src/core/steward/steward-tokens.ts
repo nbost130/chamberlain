@@ -108,39 +108,47 @@ export const TURN_USAGE_KEY = "steward-turn-usage";
  * `waitUntil`: a run that failed (or found no transcript to read) is not tried again before this time (epoch ms), so a Steward with no
  * resolvable transcript costs one report an hour, not one a minute. `at` stays the last SUCCESSFUL run: it bounds what the next one reads.
  */
-type UsageState = { at: string; path?: string; retry?: string[]; waitUntil?: number };
+type UsageState = { at: string; path?: string; retry?: string[]; waitUntil?: number; resume?: Resume; more?: boolean };
 
 type UsageDeps = { store: Store; find: () => Promise<Transcript>; now?: () => number };
 
-/** How far back the first run looks for earlier wake sessions, and how many session files one run reads at most. */
+/** How far back the first run looks for earlier wake sessions, and how many session files one run examines at most. */
 const FIRST_LOOKBACK_MS = 24 * 60 * 60_000;
 const MAX_SESSIONS_PER_RUN = 200;
 const OVERLAP_MS = 10 * 60_000;
 
+/** Where the last run stopped in the session files, oldest first: the modification time of the last one examined, and its name to break a tie. */
+type Resume = { ms: number; name: string };
+
+type Page = { paths: string[]; resume?: Resume; more: boolean };
+
 /**
- * The Steward transcripts in `dir` written since `since`, newest first: a fresh-context wake (#151) is a new session, so a wake is no longer in
- * "the current transcript or the one before it". A file counts only if its text names a wake header, so another session in the same project
- * folder is never read into the usage rows.
+ * One page of the Steward transcripts in `dir` after `after` (or, with none, written since `since`), OLDEST first: a fresh-context wake (#151)
+ * is a new session, so a wake is no longer in "the current transcript or the one before it". At most MAX_SESSIONS_PER_RUN files are examined; the
+ * resume is the last one examined and `more` says the rest wait for the next run, so no session is skipped however many were written. A file
+ * counts only if its text names a wake header, so another session in the same project folder is never read into the usage rows.
  */
-async function recentStewardTranscripts(dir: string, since: number): Promise<string[]> {
+async function stewardTranscriptsPage(dir: string, after: Resume | undefined, since: number): Promise<Page> {
 	const names = (await readdir(dir)).filter((f) => f.endsWith(".jsonl"));
 	const dated = await Promise.all(
-		names.map(async (f) => ({
-			path: join(dir, f),
-			at: (await stat(join(dir, f)).catch(() => undefined))?.mtimeMs ?? 0,
-		})),
+		names.map(async (name) => ({ name, at: (await stat(join(dir, name)).catch(() => undefined))?.mtimeMs ?? 0 })),
 	);
-	const recent = dated
-		.filter((f) => f.at >= since)
-		.sort((a, b) => b.at - a.at)
-		.slice(0, MAX_SESSIONS_PER_RUN);
+	const next = dated
+		.filter((f) => (after ? f.at > after.ms || (f.at === after.ms && f.name > after.name) : f.at >= since))
+		.sort((a, b) => a.at - b.at || a.name.localeCompare(b.name));
+	const batch = next.slice(0, MAX_SESSIONS_PER_RUN);
 	const wakes = await Promise.all(
-		recent.map(async (f) => {
-			const text = await readFile(f.path, "utf8").catch(() => "");
-			return text.includes("[chamberlain] ") || text.includes("[t3-wake] ") ? f.path : undefined;
+		batch.map(async (f) => {
+			const text = await readFile(join(dir, f.name), "utf8").catch(() => "");
+			return text.includes("[chamberlain] ") || text.includes("[t3-wake] ") ? join(dir, f.name) : undefined;
 		}),
 	);
-	return wakes.filter((p): p is string => p !== undefined);
+	const last = batch.at(-1);
+	return {
+		paths: wakes.filter((p): p is string => p !== undefined),
+		...(last ? { resume: { ms: last.at, name: last.name } } : {}),
+		more: next.length > batch.length,
+	};
 }
 
 /** Reads and stores one transcript. A failed read is reported, and an earlier transcript that is not gone is kept for the next run. */
@@ -182,14 +190,20 @@ async function collectUsage(deps: UsageDeps, now: number, prior: UsageState | un
 	}
 	const earlier = [...(prior?.retry ?? []), ...(prior?.path ? [prior.path] : [])].filter((p) => p !== t.path);
 	const since = prior ? Date.parse(prior.at) - OVERLAP_MS : now - FIRST_LOOKBACK_MS;
-	const recent = await recentStewardTranscripts(dirname(t.path), since).catch(() => [] as string[]);
+	const page = await stewardTranscriptsPage(dirname(t.path), prior?.resume, since).catch(
+		(): Page => ({ paths: [], more: false }),
+	);
 	const out = { retry: [] as string[], failed: [] as string[] };
-	for (const p of [...new Set([...earlier, ...recent.filter((p) => p !== t.path), t.path])])
+	for (const p of [...new Set([...earlier, ...page.paths.filter((p) => p !== t.path), t.path])])
 		await collectTranscript(deps.store, p, t, out);
+	const resume = page.resume ?? prior?.resume;
 	deps.store.state.set(USAGE_KEY, {
 		at: new Date(now).toISOString(),
 		path: t.path,
 		...(out.retry.length ? { retry: out.retry } : {}),
+		// The next run starts after the last session examined, and at once when sessions are left over.
+		...(resume ? { resume } : {}),
+		...(page.more ? { more: true } : {}),
 	} satisfies UsageState);
 	return out.failed;
 }
@@ -203,7 +217,12 @@ export function usageTicker(deps: UsageDeps) {
 	return async () => {
 		const now = (deps.now ?? Date.now)();
 		const prior = deps.store.state.get<UsageState>(USAGE_KEY);
-		if (busy || (prior && now - Date.parse(prior.at) < USAGE_INTERVAL_MS) || (prior?.waitUntil ?? 0) > now) return;
+		if (
+			busy ||
+			(prior && !prior.more && now - Date.parse(prior.at) < USAGE_INTERVAL_MS) ||
+			(prior?.waitUntil ?? 0) > now
+		)
+			return;
 		busy = true;
 		try {
 			const failed = await collectUsage(deps, now, prior);

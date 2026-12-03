@@ -263,21 +263,27 @@ export type WakeSend = { outcome: "sent" | "refused" | "unsent" | "unknown"; det
  */
 export function createRpcWakeSend(
 	d: Pick<RpcPingDeps, "server" | "conf" | "connect" | "timeoutMs">,
-): (threadId: string, text: string, seed: string) => Promise<WakeSend> {
+): (
+	threadId: string,
+	text: string,
+	seed: string,
+	o?: { fresh?: boolean; onDispatch?: () => void },
+) => Promise<WakeSend> {
 	const conn = d.connect ?? (connect as unknown as NonNullable<RpcPingDeps["connect"]>);
 	const ms = d.timeoutMs ?? CALL_TIMEOUT_MS;
-	return async (threadId, text, seed) => {
+	return async (threadId, text, seed, o = {}) => {
 		const token = readToken(d.conf, d.server.operateTokenFile);
 		if (!token) return { outcome: "unsent", detail: `${d.server.name} has no operate token here` };
 		let dispatched = false;
 		try {
 			const rpc = await openWithin(conn, d.server.origin, token, ms);
 			try {
+				o.onDispatch?.();
 				dispatched = true;
 				await within(
 					rpc.request(
 						"orchestration.dispatchCommand",
-						messageCommand({ threadId, text, seed, identity: "daemon", freshContext: true }),
+						messageCommand({ threadId, text, seed, identity: "daemon", freshContext: o.fresh ?? true }),
 					),
 					ms,
 					"send",

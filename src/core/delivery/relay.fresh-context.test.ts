@@ -233,6 +233,17 @@ describe("fresh-context wakes", () => {
 			expect(r.posts[0]!.message).toContain(`over its ${OPEN_LOOPS_CAP} byte cap`);
 		});
 
+		test("an empty file is not relied on, and neither is one holding a URL with credentials in it", async () => {
+			const empty = await first(stateDir({ openLoops: "  \n" }));
+			expect(empty.posts[0]!.opts).toBeUndefined();
+			expect(empty.posts[0]!.message).toContain("steward-open-loops.md: empty");
+			const url = `https://${"user"}:${"pa55word"}@example.com/x`;
+			const withUrl = await first(stateDir({ recent: `see ${url}\n` }));
+			expect(withUrl.posts[0]!.opts).toBeUndefined();
+			expect(withUrl.posts[0]!.message).toContain("holds credential-shaped text");
+			expect(JSON.stringify([withUrl.posts, withUrl.events])).not.toContain("pa55word");
+		});
+
 		test("a file holding credential-shaped text is not relied on, and none of its text reaches the wake or the log", async () => {
 			const secret = `ghp_${"a1b2c3d4e5".repeat(4)}`;
 			const r = await first(stateDir({ recent: `Operator pasted ${secret} by mistake\n` }));

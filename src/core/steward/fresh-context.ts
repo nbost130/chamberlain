@@ -69,7 +69,13 @@ const CAPS: Record<string, number> = {
 const SECRET_RULES = RULES.filter((r) => r.value && ["bearer", "jwt", "sk-key", "github-token"].includes(r.name)).map(
 	(r) => r.value as RegExp,
 );
-const MORE_SECRETS = [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bxox[abprs]-[A-Za-z0-9-]{10,}/, /\bAKIA[0-9A-Z]{16}\b/];
+/** Credential shapes the scrubber has no row for: a private key block, Slack and AWS keys, and a URL with credentials in its userinfo (`scheme://user:secret@host`, or a bare token before the `@`). */
+const MORE_SECRETS = [
+	/-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+	/\bxox[abprs]-[A-Za-z0-9-]{10,}/,
+	/\bAKIA[0-9A-Z]{16}\b/,
+	/\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s/?#@]+@/i,
+];
 const looksSecret = (text: string): boolean => [...SECRET_RULES, ...MORE_SECRETS].some((re) => re.test(text));
 
 /**
@@ -93,7 +99,8 @@ export function continuityProblems(state: string): string[] {
 			problems.push(`${name}: missing`);
 			continue;
 		}
-		if (text.trim() === starter.trim()) problems.push(`${name}: not written yet`);
+		if (text.trim() === "") problems.push(`${name}: empty`);
+		else if (text.trim() === starter.trim()) problems.push(`${name}: not written yet`);
 		else if (Buffer.byteLength(text, "utf8") > (CAPS[name] ?? 0))
 			problems.push(`${name}: over its ${CAPS[name]} byte cap`);
 		else if (looksSecret(text)) problems.push(`${name}: holds credential-shaped text`);

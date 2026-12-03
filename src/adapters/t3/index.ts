@@ -21,7 +21,7 @@ import { t3Brief } from "./brief.ts";
 import { probeT3Builder } from "./builder-probe.ts";
 import { guardDesk, guardDeskAnswer } from "./desk-policy.ts";
 import { deskProjectHook, deskTurns } from "./desk-record.ts";
-import { type Attempted, freshWake } from "./fresh-wake.ts";
+import { freshWake, type TransportRecord, type Transports } from "./fresh-wake.ts";
 import { historyGet } from "./history.ts";
 import { t3Linker } from "./links.ts";
 import { t3Meter } from "./meter.ts";
@@ -103,14 +103,14 @@ function stewardReads(env: AdapterEnv): Pick<Adapter, "stewardProbe" | "stewardM
 	};
 }
 
-/** The delivery ids whose fresh RPC send got no answer, kept in the database under this adapter's own key (a restart must not forget), or in memory without one. */
-const FRESH_ATTEMPTS_KEY = "t3:fresh-wake-attempted";
-function freshAttempts(store: AdapterEnv["store"]): Attempted {
-	let memory: Record<string, number> = {};
+/** Which transport each wake's delivery id uses, kept in the database under this adapter's own key (a restart must not forget it), or in memory without one. */
+const WAKE_TRANSPORT_KEY = "t3:wake-transport";
+function wakeTransports(store: AdapterEnv["store"]): Transports {
+	let memory: Record<string, TransportRecord> = {};
 	return {
-		read: () => (store ? (store.state.get<Record<string, number>>(FRESH_ATTEMPTS_KEY) ?? {}) : memory),
+		read: () => (store ? (store.state.get<Record<string, TransportRecord>>(WAKE_TRANSPORT_KEY) ?? {}) : memory),
 		write: (all) => {
-			if (store) store.state.set(FRESH_ATTEMPTS_KEY, all);
+			if (store) store.state.set(WAKE_TRANSPORT_KEY, all);
 			else memory = all;
 		},
 	};
@@ -144,7 +144,7 @@ const stewardWake = (env: AdapterEnv, srv: T3Server) =>
 			steward: env.steward,
 			send: createRpcWakeSend({ server: srv, conf: env.conf }),
 			landed: (thread, id) => rpcWakeLanded(t3StateDbPath(), thread, id),
-			attempted: freshAttempts(env.store),
+			transports: wakeTransports(env.store),
 			log: env.log,
 		},
 	);

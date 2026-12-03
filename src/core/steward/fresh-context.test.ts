@@ -107,4 +107,36 @@ describe("the two files and the pointer", () => {
 			expect(problems[0]).not.toContain("ghp_");
 		}
 	});
+
+	test("continuity: an empty or whitespace-only file is not ready", () => {
+		const d = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);
+		dirs.push(d);
+		for (const text of ["", "   \n\t\n"]) {
+			writeFileSync(openLoopsPath(d), text);
+			writeFileSync(recentConversationPath(d), "Operator: hold. Steward: held.\n");
+			expect(continuityProblems(d)).toEqual(["steward-open-loops.md: empty"]);
+			writeFileSync(openLoopsPath(d), "- a real loop\n");
+			writeFileSync(recentConversationPath(d), text);
+			expect(continuityProblems(d)).toEqual(["steward-recent-conversation.md: empty"]);
+		}
+	});
+	test("continuity: a URL with credentials in its userinfo is credential-shaped; an ordinary link is not", () => {
+		const d = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);
+		dirs.push(d);
+		writeFileSync(recentConversationPath(d), "fine\n");
+		const userinfo = [
+			`https://${"user"}:${"pa55word"}@example.com/repo`,
+			`ssh://${"tok3n"}@example.com`,
+			`postgres://${"app"}:${"hunter2"}@db:5432/x`,
+		];
+		for (const url of userinfo) {
+			writeFileSync(openLoopsPath(d), `- see ${url} for the repo\n`);
+			expect(continuityProblems(d)).toEqual(["steward-open-loops.md: holds credential-shaped text"]);
+		}
+		writeFileSync(
+			openLoopsPath(d),
+			"- review https://github.com/nbost130/chamberlain/pull/152 and mail me@example.com\n",
+		);
+		expect(continuityProblems(d)).toEqual([]);
+	});
 });
