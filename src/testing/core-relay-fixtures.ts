@@ -23,6 +23,8 @@ type RigOptions = {
 	/** The fresh-context policy, and whether the transport can start a wake fresh (default true when a policy is given). */
 	freshContext?: FreshConfig;
 	canFresh?: boolean;
+	/** The transport's own preparation gate (the relay calls it before an attempt is counted). */
+	prepare?: WakeTransport["prepare"];
 };
 
 /** Registers this suite's scratch cleanup for the test file that calls it, and returns its fixtures. */
@@ -70,6 +72,7 @@ export function useCoreRelayFixtures(makeRelay: (d: RelayDeps) => Relay) {
 				wake: {
 					ready: () => w.ready,
 					...(o.freshContext && o.canFresh !== false ? { fresh: true } : {}),
+					...(o.prepare ? { prepare: o.prepare } : {}),
 					send: async (id, message, opts) => {
 						posts.push({ id, message, ...(opts ? { opts } : {}) });
 						return w.answer(id);

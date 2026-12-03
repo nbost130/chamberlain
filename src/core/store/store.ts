@@ -211,6 +211,8 @@ interface StateStore {
 	get<T = unknown>(key: string): T | undefined;
 	set(key: string, value: unknown): void;
 	delete(key: string): void;
+	/** The keys that start with `prefix`, in order. */
+	keys(prefix: string): string[];
 	/** A read-modify-write in one transaction. Returning undefined deletes the key. */
 	update<T>(key: string, fn: (prior: T | undefined) => T | undefined): T | undefined;
 }

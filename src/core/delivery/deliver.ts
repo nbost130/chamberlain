@@ -24,6 +24,17 @@ export type WakeResult = {
 	status?: number;
 	error?: string;
 	prepareReason?: PrepareReason;
+	/**
+	 * Nothing was sent by this call and nothing is settled by it (a transport that is waiting on the backend's own record): the attempt is
+	 * given back, never counted toward the dead letter, and the row is tried again after `retryAfterMs` (default 30 seconds).
+	 */
+	unsent?: true;
+	retryAfterMs?: number;
+	/**
+	 * The wake was already delivered by an EARLIER attempt, which the backend's own record shows, and this call sent nothing. The row is
+	 * delivered; what rode in THIS attempt's text (the rights, held news) was not sent and is not recorded as delivered.
+	 */
+	settled?: true;
 };
 /** What the relay may ask of one send besides the text (see `WakeTransport.send`). */
 export type WakeSendOptions = { target?: string; freshContext?: boolean; thread?: string };
@@ -33,13 +44,18 @@ export type WakeTransport = {
 	/** Capture the destination before async preparation, including transports without a Steward generation. */
 	target?: () => string | undefined;
 	/** Async capability/configuration preflight. Failure retains work without spending a delivery attempt. */
-	prepare?: (threadId?: string, target?: string) => Promise<PrepareResult>;
+	prepare?: (threadId?: string, target?: string, deliveryId?: string) => Promise<PrepareResult>;
 	/**
 	 * One attempt, with its own deadline. Optional `target` pins the URL to the send's generation snapshot (B1). `freshContext` asks the
 	 * backend to start this wake on a new session, without the thread's earlier conversation; only a transport that says `fresh` is asked,
 	 * and `thread` is the Steward thread of the send's generation snapshot, when there is one.
 	 */
 	send: (deliveryId: string, message: string, opts?: WakeSendOptions) => Promise<WakeResult>;
+	/**
+	 * Whether a send of this wake was ever really started: false when the transport knows none was, undefined when it cannot say. A wake is
+	 * never dead-lettered while this is false: its attempt budget is given back instead.
+	 */
+	attempted?: (deliveryId: string) => boolean | undefined;
 	/** True when `send` honours `freshContext`. Absent: the relay never asks, and the wake continues the session as before. */
 	fresh?: boolean;
 };

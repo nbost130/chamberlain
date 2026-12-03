@@ -1,56 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import type { WakeResult, WakeSendOptions, WakeTransport } from "../../core/delivery/deliver.ts";
-import { freshWake, LANDING_GRACE_MS, type TransportRecord, type Transports } from "./fresh-wake.ts";
-import { createRpcWakeSend, messageCommand, type WakeSend } from "./ping.ts";
+import { FRESH, TEMPLATE, world } from "../../testing/fresh-wake-fixtures.ts";
+import { freshWake, LANDING_GRACE_MS } from "./fresh-wake.ts";
+import { createRpcWakeSend, messageCommand } from "./ping.ts";
 import { RpcFailure } from "./rpc.ts";
-
-const TEMPLATE = "/steward-wake\n\nhook\n\n{{body.message}}\n\nDelivery id: {{body.deliveryId}}\n";
-const FRESH = { freshContext: true, thread: "gen-thread" } satisfies WakeSendOptions;
-type Step = { outcome: WakeSend["outcome"]; dispatches?: boolean };
-
-/** A transport pair over ONE set of persisted records, so a "restart" is a second `make()` over the same `transports`. */
-function world(
-	over: { rpc?: Step[]; web?: WakeResult[]; landed?: ("yes" | "no" | "unknown")[]; transports?: Transports } = {},
-) {
-	const webSends: { id: string; message: string; opts?: unknown }[] = [];
-	const rpcSends: { thread: string; text: string; seed: string; fresh: boolean }[] = [];
-	const events: string[] = [];
-	const clock = { t: 1_000_000 };
-	let memory: Record<string, TransportRecord> = {};
-	const transports: Transports = over.transports ?? { read: () => memory, write: (a) => (memory = a) };
-	const rpc = [...(over.rpc ?? [])];
-	const web = [...(over.web ?? [])];
-	const landed = [...(over.landed ?? [])];
-	/** What the records said at the moment each send began: the choice must already be on disk. */
-	const seenAtSend: (TransportRecord | undefined)[] = [];
-	const inner: WakeTransport = {
-		ready: () => true,
-		send: async (id, message, opts) => {
-			seenAtSend.push(transports.read()[id]);
-			webSends.push({ id, message, opts });
-			return web.shift() ?? { ok: true, status: 202 };
-		},
-	};
-	const make = () =>
-		freshWake(inner, {
-			template: () => TEMPLATE,
-			steward: () => "steward-thread",
-			send: async (thread, text, seed, o) => {
-				seenAtSend.push(transports.read()[seed]);
-				rpcSends.push({ thread, text, seed, fresh: o.fresh });
-				const step = rpc.shift() ?? { outcome: "sent" };
-				if (step.dispatches ?? step.outcome !== "unsent") o.onDispatch();
-				return { outcome: step.outcome, detail: step.outcome };
-			},
-			landed: () => landed.shift() ?? "no",
-			transports,
-			now: () => clock.t,
-			log: (e) => events.push(e),
-		});
-	return { wake: make(), make, webSends, rpcSends, events, clock, transports, seenAtSend };
-}
 
 describe("the fresh wake transport", () => {
 	test("it says it can start fresh", () => {
@@ -76,7 +30,7 @@ describe("the fresh wake transport", () => {
 		expect(w.rpcSends[0]!.text).toContain("hello");
 		expect(w.seenAtSend[0]).toMatchObject({ via: "rpc" });
 		expect(w.seenAtSend[0]?.dispatchedAt).toBeUndefined();
-		expect(w.transports.read().d1?.dispatchedAt).toBeDefined();
+		expect(w.transports.get("d1")?.dispatchedAt).toBeDefined();
 	});
 
 	test("with no thread in the send, the Steward's own thread is used", async () => {
@@ -90,7 +44,7 @@ describe("the fresh wake transport", () => {
 			const w = world({ rpc: [{ outcome }] });
 			expect((await w.wake.send("d1", "hello", { ...FRESH, target: "https://hook" })).ok).toBe(true);
 			expect(w.webSends).toEqual([{ id: "d1", message: "hello", opts: { target: "https://hook" } }]);
-			expect(w.transports.read().d1).toMatchObject({ via: "webhook" });
+			expect(w.transports.get("d1")).toMatchObject({ via: "webhook" });
 			await w.wake.send("d1", "hello", FRESH);
 			expect(w.rpcSends).toHaveLength(1);
 			expect(w.webSends).toHaveLength(2);
@@ -182,7 +136,7 @@ describe("one transport per delivery id (fix round 2)", () => {
 			},
 		);
 		await expect(boom.send("d9", "x", {})).rejects.toThrow("socket");
-		expect(w.transports.read().d9).toMatchObject({ via: "webhook" });
+		expect(w.transports.get("d9")).toMatchObject({ via: "webhook" });
 	});
 });
 

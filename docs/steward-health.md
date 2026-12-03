@@ -84,7 +84,7 @@ Two collectors run when `stewardTokens` is on. The turn records above are provid
 `state` table. A Claude Code Steward also has a native transcript, and that collector fills the table `steward_wake_usage` with what a turn
 record lacks: the model requests per wake and the context size at the first and last of them (`context_start`, `context_end`). Under
 fresh-context wakes every wake is its own session, so each run reads every Steward transcript written since the last run, not only the
-current one, oldest first and at most 200 files a run; the checkpoint is the last file examined, and a run that leaves some over is followed by the next one at once, so no session is skipped however many were written. A Steward whose provider keeps no Claude transcript is skipped without an error.
+current one, oldest first and at most 200 files a run; the checkpoint is the last file examined, and a run that leaves some over is followed by the next one at once, so no session is skipped however many were written. The current transcript is the newest file and is read with the last page, so no session is written twice. A Steward whose provider keeps no Claude transcript is skipped without an error.
 
 | T3 driver | Turn spend counters | Repeat thread reads | Own transcript / format hook | Context |
 | --- | --- | --- | --- | --- |

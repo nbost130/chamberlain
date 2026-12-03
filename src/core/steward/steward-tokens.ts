@@ -194,7 +194,9 @@ async function collectUsage(deps: UsageDeps, now: number, prior: UsageState | un
 		(): Page => ({ paths: [], more: false }),
 	);
 	const out = { retry: [] as string[], failed: [] as string[] };
-	for (const p of [...new Set([...earlier, ...page.paths.filter((p) => p !== t.path), t.path])])
+	// The current transcript is the newest file, so it comes in the last page: with pages left it is not read now, and so never twice.
+	const current = page.more ? [] : [t.path];
+	for (const p of [...new Set([...earlier, ...page.paths.filter((p) => p !== t.path), ...current])])
 		await collectTranscript(deps.store, p, t, out);
 	const resume = page.resume ?? prior?.resume;
 	deps.store.state.set(USAGE_KEY, {

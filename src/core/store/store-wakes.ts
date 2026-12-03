@@ -124,10 +124,12 @@ export interface WakeStore {
 	 * When `expectGen` is set (Steward lane), refuses if MAX(gen) ≠ expectGen and otherwise stamps attempt_gen.
 	 */
 	beginAttempt(id: number, now: number, expectGen?: number): number | undefined;
+	/** Gives one attempt back on a pending row (never below 0): the attempt was counted and nothing was sent. */
+	refundAttempt(id: number): void;
 	/** Moves a pending row to delivered or dead_letter. False when it was not pending (an operator cancelled it meanwhile). */
 	finish(id: number, status: "delivered" | "dead_letter", now: number): boolean;
 	/**
-	 * The operator's retry: a dead_letter row only, back to pending with attempts at 0.
+	 * The operator's retry: a dead_letter row only, back to pending with attempts at 0 (the time of its last attempt is kept: the row has a history).
 	 * Oversized frozen payloads (above the encoded replay bound, framing included) stay dead_letter and are not re-armed:
 	 * returns `"oversized"` so callers can distinguish refusal from a successful re-arm (which returns `"dead_letter"`).
 	 * What it found, or undefined when no row has the id.

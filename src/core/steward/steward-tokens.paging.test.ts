@@ -54,6 +54,13 @@ test("202 new sessions are all collected, oldest first, in two runs: the checkpo
 	const paths = Array.from({ length: 202 }, (_, i) => session(dir, i + 1, base + i * 1000));
 	const current = paths.at(-1) as string;
 	const store = memStore();
+	// Every row the collector writes, by session: the same session written twice is a duplicate write.
+	const written: string[] = [];
+	const upsert = store.usage.upsert.bind(store.usage);
+	store.usage.upsert = (rows) => {
+		written.push(...rows.map((r) => r.session));
+		upsert(rows);
+	};
 	let now = base + 3 * 60 * 60_000;
 	const tick = usageTicker({
 		store,
@@ -69,6 +76,9 @@ test("202 new sessions are all collected, oldest first, in two runs: the checkpo
 	now += 60_000;
 	await tick();
 	expect(seen().size).toBe(202);
+	// 200 on the first run and the last 2 on the second, the current session among them: each written exactly once, none twice.
+	expect(written).toHaveLength(202);
+	expect(new Set(written).size).toBe(202);
 	expect(store.state.get<{ more?: boolean }>(USAGE_KEY)?.more).toBeUndefined();
 	// and a finished pass waits its interval again
 	const before = store.state.get(USAGE_KEY);

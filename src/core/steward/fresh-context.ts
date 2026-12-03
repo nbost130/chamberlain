@@ -75,7 +75,7 @@ const MORE_SECRETS = [
 	/-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 	/\bxox[abprs]-[A-Za-z0-9-]{10,}/,
 	/\bAKIA[0-9A-Z]{16}\b/,
-	/\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s/?#@]+@/i,
+	/\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#@]+@/i,
 ];
 const looksSecret = (text: string): boolean => [...SECRET_RULES, ...MORE_SECRETS].some((re) => re.test(text));
 
