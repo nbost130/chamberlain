@@ -14,7 +14,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readTokenFile, scratchGuard } from "./contract-env.ts";
 import { messageCommand, stableId } from "./ping.ts";
 import { previouslyRejected as proof } from "./rejection.ts";
 
@@ -32,8 +32,12 @@ const tokenFile = env.CHAMBERLAIN_T3_CONTRACT_TOKEN_FILE ?? "";
 
 type Answer = { ok: true } | { ok: false; exit: unknown; error: string };
 
+/** Set once the token is read: throws unless every target thread is a scratch thread of the server. Every send awaits it, so no test sends past a failed check. */
+let allowed: () => Promise<void> = () => Promise.reject(new Error("the scratch-thread check has not been set up"));
+
 /** One raw `orchestration.dispatchCommand` of a command, on a socket of its own. */
 async function send(token: string, command: Record<string, unknown>): Promise<Answer> {
+	await allowed();
 	const rpc = await connect(origin, token);
 	try {
 		await rpc.request("orchestration.dispatchCommand", command);
@@ -67,26 +71,40 @@ async function holds(token: string, threadId: string, seed: string): Promise<{ i
 	}
 }
 
-describe.skipIf(!on)("the T3 contract of the fresh lane (live, opt-in)", () => {
-	const token = on && tokenFile ? readFileSync(tokenFile, "utf8").trim() : "";
-	const seed = (what: string) => `contract-${what}-${randomUUID()}`;
+/** How many messages of a thread carry a marker in their text, whatever their ids: a duplicate under another id is counted. */
+async function carrying(token: string, threadId: string, marker: string): Promise<number> {
+	const rpc = await connect(origin, token);
+	try {
+		const proj = (await rpc.request("orchestration.getThreadProjection", { threadId })) as {
+			messages?: { text?: string }[];
+		};
+		return (proj.messages ?? []).filter((m) => (m.text ?? "").includes(marker)).length;
+	} finally {
+		rpc.ws.close();
+		rpc.fail();
+	}
+}
 
-	test("the test is pointed at a throwaway thread, never the Steward's", () => {
-		expect(thread).not.toBe("");
+describe.skipIf(!on)("the T3 contract of the fresh lane (live, opt-in)", () => {
+	const token = on ? readTokenFile(tokenFile) : "";
+	const seed = (what: string) => `contract-${what}-${randomUUID()}`;
+	if (on) allowed = scratchGuard(origin, token, [thread, thread2]);
+
+	test("the test is pointed at scratch threads (by title), never the Steward's, and the token file is private", async () => {
 		expect(token).not.toBe("");
-		const steward = env.CHAMBERLAIN_STEWARD_THREAD ?? "";
-		if (steward) expect(thread).not.toBe(steward);
-		expect(thread).not.toBe(thread2);
+		await allowed();
 	});
 
 	test("an accepted command answers success again, creates no second message, and ignores the text of the replay", async () => {
 		const s = seed("replay");
-		expect(await dispatch(token, thread, s, "contract: the first text")).toEqual({ ok: true });
-		expect(await dispatch(token, thread, s, "contract: the first text")).toEqual({ ok: true });
-		expect(await dispatch(token, thread, s, "contract: a DIFFERENT text")).toEqual({ ok: true });
+		expect(await dispatch(token, thread, s, `contract ${s}: the first text`)).toEqual({ ok: true });
+		expect(await dispatch(token, thread, s, `contract ${s}: the first text`)).toEqual({ ok: true });
+		expect(await dispatch(token, thread, s, `contract ${s}: a DIFFERENT text`)).toEqual({ ok: true });
 		const held = await holds(token, thread, s);
 		expect(held).toHaveLength(1);
 		expect(held[0]?.text).toContain("the first text");
+		// no second message under any id: everything in the thread that carries this test's unique marker
+		expect(await carrying(token, thread, s)).toBe(1);
 	});
 
 	test.skipIf(!thread2)(

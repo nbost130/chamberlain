@@ -32,7 +32,8 @@ export function compatWarning(env: ServerEnvironment | undefined, tested = T3_TE
 	if (!env) return "could not read the server's version, so compatibility is unchecked";
 	const v = env.serverVersion;
 	const out: string[] = [];
-	if (typeof v !== "string" || !/^\d+\.\d+\.\d+/.test(v))
+	// The whole string must be a version: Bun's comparison reads a prefix, so "0.1.13garbage" would pass as 0.1.13 and silence the warning.
+	if (typeof v !== "string" || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.test(v))
 		out.push(`the server reports no usable version (${JSON.stringify(v)})`);
 	else if (Bun.semver.order(v, tested.min) < 0 || Bun.semver.order(v, tested.max) > 0)
 		out.push(`T3 ${v} is outside the tested range ${tested.min} to ${tested.max}`);

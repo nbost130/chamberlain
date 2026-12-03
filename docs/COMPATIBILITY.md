@@ -36,11 +36,12 @@ A warning that fires on every restart carries no signal, so the range moves when
 checks pass on that build. Do this when `chamberlain-t3` logs `compat-warning` for a T3 you mean to keep running.
 
 1. **Scratch threads.** On each T3 server you will test, make two throwaway threads with no project (the T3 UI or its `t3_thread_launch`
-   tool, `scratch: true`). Never the Steward's thread or a working one: the contract test sends real messages and each starts an agent turn.
-   Answer nothing in them.
-2. **A token file per server.** Each server's operate token, in a file readable only by you (mode 0600). Point the tests at the file by path;
-   never paste a token, and never copy one to another machine. A server you cannot reach with a token from where you run is not proved:
-   say so in the PR.
+   tool, `scratch: true`), each **titled with the word "throwaway"**. The tests read the title from the server before they send anything and
+   refuse a thread without it, a thread that is the Steward's, and two targets that are the same thread. Never a working thread: the contract
+   test sends real messages and each starts an agent turn. Answer nothing in them.
+2. **A token file per server.** Each server's operate token, in a file with mode exactly 0600 (the tests refuse any other mode). Point the
+   tests at the file by path; never paste a token, and never copy one to another machine. A server you cannot reach with a token from where
+   you run is not proved: say so in the PR.
 3. **This host's database, and every other host's schema.** The tests open this host's `statev2.sqlite` read-only. For another host, take
    its schema only, no rows: `ssh <host> 'sqlite3 -readonly ~/.t3/userdata/statev2.sqlite .schema' > schema-<host>.sql`.
 4. **Run both live files**, once per server (the preload keeps `CHAMBERLAIN_T3_CONTRACT*` and drops every other `CHAMBERLAIN_*` variable):
@@ -49,9 +50,9 @@ checks pass on that build. Do this when `chamberlain-t3` logs `compat-warning` f
    CHAMBERLAIN_T3_CONTRACT=1 \
    CHAMBERLAIN_T3_CONTRACT_ORIGIN=http://127.0.0.1:3773 \
    CHAMBERLAIN_T3_CONTRACT_TOKEN_FILE=/path/to/operate-token \
-   CHAMBERLAIN_T3_CONTRACT_THREAD=<scratch thread 1> CHAMBERLAIN_T3_CONTRACT_THREAD2=<scratch thread 2> \
-   CHAMBERLAIN_T3_CONTRACT_STATE_DB=$HOME/.t3/userdata/statev2.sqlite \
-   CHAMBERLAIN_T3_CONTRACT_STATE_THREAD=<a scratch thread that is in that database> \
+   CHAMBERLAIN_T3_CONTRACT_THREAD='<scratch thread 1>' CHAMBERLAIN_T3_CONTRACT_THREAD2='<scratch thread 2>' \
+   CHAMBERLAIN_T3_CONTRACT_STATE_DB="$HOME/.t3/userdata/statev2.sqlite" \
+   CHAMBERLAIN_T3_CONTRACT_STATE_THREAD='<a scratch thread that is in that database and has run a turn>' \
    CHAMBERLAIN_T3_CONTRACT_SCHEMA=schema-<host>.sql \
    bun test --timeout 60000 src/adapters/t3/command-contract.test.ts src/adapters/t3/internals-contract.test.ts
    ```
@@ -60,12 +61,15 @@ checks pass on that build. Do this when `chamberlain-t3` logs `compat-warning` f
    decoding). `internals-contract.test.ts` proves the environment document, the shell stream, a thread projection and the `/bounded` view
    through the adapter's own readers, T3's wait-kind names when a card is pending on the scratch thread (and against the database's item
    types), and that every SQL statement the readers of `statev2.sqlite` run compiles against this host's schema and against each other
-   host's.
+   host's. The run must reach every table named above (a thread that never ran a turn skips some queries, and the test says which table was
+   missed). It does not ask whether the build is inside the range: that is the step after the bump, so these files can run on a build the
+   range does not cover yet.
 5. **A failure is a finding.** Fix it in the same change if it is small; otherwise file an issue and leave `max` below that build. Never
    widen the range around a failure.
 6. **Move the range.** Set `T3_TESTED.max` in `compat.ts` to the newest build that passed, written in full (`0.1.14-nightly.20261201.5580`,
    not `0.1.14`), so a later nightly or the stable release warns. Move `min` only to a build you ran. Update the range sentence at the top
-   of this page, and `compat.test.ts` (the builds you ran are inside; the next nightly is outside).
+   of this page, and `compat.test.ts` (the builds you ran are inside; the next nightly is outside). Then, for each server you proved,
+   `bun src/adapters/t3/compat.ts <origin>` must print `inside the tested range` (exit 0), and `compat.test.ts` must pass.
 7. **Record it.** In the PR: a table of version, each check, pass or fail, and which servers you could not reach. Archive the scratch threads.
 
 What the live checks do not prove: the `/history` pages (they need a thread past one `/bounded` window, which a scratch thread never has;

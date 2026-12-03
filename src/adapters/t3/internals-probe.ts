@@ -41,15 +41,39 @@ export function uncompiled(db: Database, sql: string[]): { sql: string; error: s
 	return bad;
 }
 
-/** A database with the schema and no rows: `sqlite3 .schema` output run into memory. A statement that cannot run (a virtual table) is skipped. */
+/**
+ * `.schema` also prints tables the engine makes itself and refuses to have created by hand: SQLite's bookkeeping table (from AUTOINCREMENT)
+ * and the shadow tables of a virtual table (an FTS5 index has `_data`, `_idx`, `_docsize`, `_config`, `_content`). Creating the virtual table
+ * makes its shadows, so these lines are dropped; nothing else is.
+ */
+function withoutEngineTables(schema: string): string {
+	const virtuals = [...schema.matchAll(/^CREATE VIRTUAL TABLE\s+["'`]?(\w+)["'`]?\s+USING/gim)].map(
+		(m) => m[1] as string,
+	);
+	let out = schema.replace(/^CREATE TABLE sqlite_(sequence|stat\d)\([^)]*\);?\s*$/gim, "");
+	for (const v of virtuals)
+		out = out.replace(
+			new RegExp(`^CREATE TABLE ["'\`]?${v}_(data|idx|docsize|config|content)["'\`]?\\(.*$`, "gim"),
+			"",
+		);
+	return out;
+}
+
+/**
+ * A database with the schema and no rows: `sqlite3 .schema` output (CREATE statements only) run whole into memory, so a multi-line trigger
+ * arrives intact. Anything else is refused, and so is a schema that does not load: a silently skipped object would let a missing table pass.
+ */
 export function schemaOnly(schema: string): Database {
+	if (!/^\s*create\s/im.test(schema)) throw new Error("the schema file holds no CREATE statement");
+	// A trigger body legitimately holds BEGIN, INSERT, UPDATE, DELETE and SELECT, so those are not refused; what could reach outside memory is.
+	if (/^\s*(attach|detach|pragma|vacuum|drop)\b/im.test(schema))
+		throw new Error("the schema file must hold schema (CREATE) statements only, as `sqlite3 .schema` prints them");
 	const db = new Database(":memory:");
-	for (const stmt of schema.split(/;\s*\n/)) {
-		try {
-			db.exec(stmt);
-		} catch {
-			// not something the readers use
-		}
+	try {
+		db.exec(withoutEngineTables(schema));
+	} catch (e) {
+		db.close();
+		throw new Error(`the schema did not load: ${String(e).slice(0, 200)}`);
 	}
 	return db;
 }

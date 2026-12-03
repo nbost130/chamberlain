@@ -28,6 +28,9 @@ describe("compatWarning", () => {
 		expect(compatWarning(undefined)).toContain("compatibility is unchecked");
 		expect(compatWarning({ ...ok, serverVersion: undefined })).toContain("no usable version");
 		expect(compatWarning({ ...ok, serverVersion: "dev" })).toContain("no usable version");
+		// a prefix that parses must not read as a version (#161 review): it would sit inside the range and silence the warning
+		for (const serverVersion of ["0.1.13garbage", "0.1.13 ", "v0.1.13", "0.1.13-"])
+			expect(compatWarning({ ...ok, serverVersion })).toContain("no usable version");
 	});
 	test("the warning points at the docs", () => expect(compatWarning(undefined, T3_TESTED)).toBeDefined());
 	test("the range is a well-formed, ordered pair", () => {
