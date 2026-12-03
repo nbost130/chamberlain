@@ -49,6 +49,8 @@ export type TransportRecord = {
 	attemptedAt?: number;
 	dispatchedAt?: number;
 	thread?: string;
+	/** The delivery ids of the held news that rode in that dispatch, so a receipt settles exactly those. */
+	carried?: string[];
 };
 /**
  * The records, persisted by the caller (a restart must not forget them), ONE PER WAKE: a write touches only its own wake's record, however
@@ -93,7 +95,7 @@ const waiting = (error: string, retryAfterMs = RECHECK_MS): WakeResult => ({
 	retryAfterMs,
 });
 
-type Attempt = { id: string; message: string; thread: string | undefined; fresh: boolean };
+type Attempt = { id: string; message: string; thread: string | undefined; fresh: boolean; carried: string[] };
 type Ctx = {
 	d: FreshWakeDeps;
 	now: () => number;
@@ -126,7 +128,7 @@ function settled(c: Ctx, a: Attempt, rec: TransportRecord): WakeResult | undefin
 	const out = outcomeOf(c, rec, a.id, a.thread);
 	if (out === "landed") {
 		c.d.log?.("wake-fresh-landed", { deliveryId: a.id });
-		return { ok: true, settled: true };
+		return { ok: true, settled: true, carried: rec.carried ?? [] };
 	}
 	return out === "gone" ? undefined : waiting("an earlier send of this wake over RPC is unconfirmed");
 }
@@ -172,7 +174,7 @@ async function viaRpc(
 	const text = renderWakePrompt(template, { message: a.message, deliveryId: a.id });
 	const res = await c.d.send(thread, text, a.id, {
 		fresh: a.fresh,
-		onDispatch: () => c.mark(a.id, { via: "rpc", dispatchedAt: c.now(), thread }),
+		onDispatch: () => c.mark(a.id, { via: "rpc", dispatchedAt: c.now(), thread, carried: a.carried }),
 	});
 	return afterRpc(c, a, res, byWebhook);
 }
@@ -218,9 +220,12 @@ export function freshWake(transport: WakeTransport, d: FreshWakeDeps): WakeTrans
 	};
 	return Object.assign(transport, {
 		fresh: true,
-		attempted: (id: string): boolean | undefined => {
+		attempted: (id: string, since = 0): boolean | undefined => {
 			const rec = d.transports.get(id);
-			return rec ? (rec.via === "rpc" ? rec.dispatchedAt !== undefined : rec.attemptedAt !== undefined) : undefined;
+			if (!rec) return undefined;
+			// A send started in the LATEST counted attempt (at or after it began): an earlier attempt's send does not pay for a later attempt's crash.
+			const at = rec.via === "rpc" ? rec.dispatchedAt : rec.attemptedAt;
+			return at !== undefined && at >= since;
 		},
 		prepare: async (threadId?: string, target?: string, deliveryId?: string): Promise<PrepareResult> => {
 			const base = web.prepare ? await web.prepare(threadId, target, deliveryId) : { ok: true as const };
@@ -232,7 +237,7 @@ export function freshWake(transport: WakeTransport, d: FreshWakeDeps): WakeTrans
 		},
 		send: async (deliveryId: string, message: string, opts?: WakeSendOptions): Promise<WakeResult> => {
 			const thread = opts?.thread ?? d.steward();
-			const { freshContext, thread: _thread, ...plain } = opts ?? {};
+			const { freshContext, thread: _thread, carried, ...plain } = opts ?? {};
 			const webhook = () => {
 				// Just before the request: a send of this wake has really been started (a recorded wake only; off, nothing is written).
 				if (c.get(deliveryId)) c.mark(deliveryId, { via: "webhook", attemptedAt: now() });
@@ -247,7 +252,12 @@ export function freshWake(transport: WakeTransport, d: FreshWakeDeps): WakeTrans
 				c.put(deliveryId, rec);
 			}
 			if (rec.via === "webhook") return webhook();
-			return viaRpc(c, { id: deliveryId, message, thread, fresh: freshContext === true }, rec, webhook);
+			return viaRpc(
+				c,
+				{ id: deliveryId, message, thread, fresh: freshContext === true, carried: [...(carried ?? [])] },
+				rec,
+				webhook,
+			);
 		},
 	});
 }

@@ -140,7 +140,13 @@ export type Carried = { now: number; members: string[]; text: string; rights: Ri
 export type Landing = { l: Lane; inline?: InlineRights; carried?: Carried };
 
 /** What one POST is given besides its row: the generation's URL (B1), the text when it is not the row's own, and a fresh start (relay-fresh.ts) with the thread it is for. */
-export type PostOptions = { target?: string; message?: string; fresh?: { thread?: string } };
+export type PostOptions = {
+	target?: string;
+	message?: string;
+	fresh?: { thread?: string };
+	/** The delivery ids of the held news riding in this POST. */
+	carried?: readonly string[];
+};
 
 /** The Steward and the rights in force now, as `rightsNow` answers them, with the epoch read from the database. */
 export type RightsNow = Awaited<ReturnType<NonNullable<RelayDeps["rightsNow"]>>>;
@@ -172,6 +178,8 @@ export type Ctx = {
 	reported: Set<string>;
 	/** Most recent reported preflight reason per pending row. */
 	preflightReasons: Map<number, PrepareReason>;
+	/** When each wake first waited on a transport that sent nothing (`deliver-waiting`), by row id: a wake's own clock, so other wakes' deliveries never reset it. */
+	heldSince: Map<number, number>;
 	/** The one POST of a row to its lane's transport. Optional target pins the generation snapshot's wake URL (B1). */
 	post: (l: Lane, row: OutboxRow, send?: PostOptions) => Promise<WakeResult>;
 	run: {

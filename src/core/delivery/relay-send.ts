@@ -1,12 +1,11 @@
 /** One attempt of one row, counted and committed before the POST, and what follows an acceptance or a refusal. */
 import { crashPoint } from "../crash.ts";
-import { alarms } from "../messages.ts";
 import { loadRightsSent, needsRights, rightsFirstKey, rightsGap, rightsStateKey } from "../steward/rights-sent.ts";
 import type { GenSnapshot } from "../steward/steward-gens.ts";
 import { exceedsEncodedCap } from "../steward/steward-types.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import type { Posted } from "./relay.ts";
-import { landWith, previewCarry, withNews } from "./relay-carry.ts";
+import { landWith, previewCarry, settledCarry, withNews } from "./relay-carry.ts";
 import { deadLetter, readRightsNow } from "./relay-compose.ts";
 import {
 	type Carried,
@@ -16,7 +15,6 @@ import {
 	type Lane,
 	type RelayDeps,
 	ROUNDS,
-	raise,
 } from "./relay-ctx.ts";
 import { deliveredLog } from "./relay-delivered-log.ts";
 import { type FreshStart, freshStart, settleFresh } from "./relay-fresh.ts";
@@ -33,7 +31,7 @@ import {
 	unreadableRights,
 	withInlineRights,
 } from "./relay-prereq.ts";
-import { atLimit, held, refuseOversized } from "./relay-refuse.ts";
+import { atLimit, held, noteFailure, refuseOversized } from "./relay-refuse.ts";
 
 /**
  * One attempt of one row: counted and committed first, then the POST. The rows delivered: any prerequisite sent ahead of it, then the
@@ -98,6 +96,7 @@ async function posted(
 		...(target ? { target } : {}),
 		...(text !== undefined ? { message: text } : {}),
 		...(fresh ? { fresh: { ...(a.thread ? { thread: a.thread } : {}) } } : {}),
+		...(carried ? { carried: carried.members } : {}),
 	});
 	const p: Posted = { l, row, n, res, before, ...(inline ? { inline } : {}), ...(carried ? { carried } : {}) };
 	return res.ok ? accepted(r, p) : refused(r, p);
@@ -113,11 +112,13 @@ function accepted(r: Ctx, { l, row, n, res, before, inline, carried }: Posted): 
 	r.d.log("delivered", deliveredLog(l, row, n, res));
 	// The rights and the held news that rode in this POST are recorded in the SAME commit as the wake (relay-carry.ts `landWith`), and on every retry of it.
 	// A wake settled by an earlier attempt's receipt sent nothing now: the rights and news this text would have carried were not sent, and stay owed.
-	const sent = !res.settled;
+	// What it DID settle is the news that rode in that earlier dispatch (the transport recorded which): exactly those items, never later news.
+	r.heldSince.delete(row.id);
+	const news = res.settled ? settledCarry(r, l, res.carried) : carried;
 	const landing: Landing = {
 		l,
-		...(inline && sent ? { inline } : {}),
-		...(carried && sent ? { carried } : {}),
+		...(inline && !res.settled ? { inline } : {}),
+		...(news ? { carried: news } : {}),
 	};
 	r.landing.set(row.id, landing);
 	return landWith(r, row, landing) ? [...before, row] : before;
@@ -128,14 +129,7 @@ function refused(r: Ctx, p: Posted): OutboxRow[] {
 	const { l, row, n, res, before } = p;
 	r.store.tx(() => r.store.steward.clearAttemptGen(row.id));
 	if (res.unsent) return held(r, p);
-	r.d.log("deliver-error", {
-		deliveryId: row.deliveryId,
-		attempt: n,
-		...(l.name ? { receiver: l.name } : {}),
-		...(res.status !== undefined ? { http: res.status } : {}),
-		...(res.error ? { error: res.error.slice(0, 200) } : {}),
-	});
-	if (++l.failures >= 2) raise(r, l.akey("wake-delivery"), alarms.wakeUnreachable(l.desk, l.failures, r.max));
+	noteFailure(r, p, "deliver-error");
 	if (n >= r.max) deadLetter(r, l, row, n);
 	else r.notBefore.set(row.id, r.clock() + r.pause(n));
 	return before;

@@ -35,9 +35,12 @@ export type WakeResult = {
 	 * delivered; what rode in THIS attempt's text (the rights, held news) was not sent and is not recorded as delivered.
 	 */
 	settled?: true;
+	/** With `settled`: the delivery ids of the held news that rode in that EARLIER dispatch, which the receipt shows delivered with it. */
+	carried?: readonly string[];
 };
 /** What the relay may ask of one send besides the text (see `WakeTransport.send`). */
-export type WakeSendOptions = { target?: string; freshContext?: boolean; thread?: string };
+/** `carried`: the delivery ids of the held news riding in this POST, so a transport that settles it later by receipt can say which items it carried. */
+export type WakeSendOptions = { target?: string; freshContext?: boolean; thread?: string; carried?: readonly string[] };
 export type WakeTransport = {
 	/** Is there a place to send to right now? Read fresh on every call. False means nothing is attempted: rows wait (the `wake-not-ready` alarm says why) and no attempt is used. */
 	ready: () => boolean;
@@ -52,10 +55,11 @@ export type WakeTransport = {
 	 */
 	send: (deliveryId: string, message: string, opts?: WakeSendOptions) => Promise<WakeResult>;
 	/**
-	 * Whether a send of this wake was ever really started: false when the transport knows none was, undefined when it cannot say. A wake is
-	 * never dead-lettered while this is false: its attempt budget is given back instead.
+	 * Whether a send of this wake was really started in its LATEST counted attempt, which began at `since`: false when the transport knows
+	 * none was (an attempt spent by a crash before its send, whatever sends came before it), undefined when it cannot say. A wake is never
+	 * dead-lettered while this is false: the attempt is given back instead.
 	 */
-	attempted?: (deliveryId: string) => boolean | undefined;
+	attempted?: (deliveryId: string, since?: number) => boolean | undefined;
 	/** True when `send` honours `freshContext`. Absent: the relay never asks, and the wake continues the session as before. */
 	fresh?: boolean;
 };

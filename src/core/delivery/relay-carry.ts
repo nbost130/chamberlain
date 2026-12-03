@@ -39,6 +39,19 @@ export function previewCarry(r: Ctx, l: Lane, row: OutboxRow): Carried | undefin
 }
 
 /**
+ * The news a wake settled by an earlier dispatch's receipt carried: exactly the items that dispatch carried (the transport recorded their ids),
+ * and only those still held. News queued after that dispatch is not among them and stays held.
+ */
+export function settledCarry(r: Ctx, l: Lane, ids: readonly string[] | undefined): Carried | undefined {
+	if (!ids?.length) return undefined;
+	const held = new Set(r.store.wakes.held(l.name).map((h) => h.deliveryId));
+	const members = ids.filter((id) => held.has(id));
+	return members.length
+		? { now: r.clock(), members, text: "", rights: [], maxBytes: TRANSFER_DIGEST_MAX_BYTES }
+		: undefined;
+}
+
+/**
  * The row as it is POSTed with the news: its own text, then the news (the delivery-id line stays last), and the news's rights stamps beside its
  * own. A row that already carries the full block satisfies the news's pointers (they say "unchanged"; the block is in the same wake), so only the
  * news's own full stamps join it, to be checked for staleness like any other.

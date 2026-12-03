@@ -104,8 +104,16 @@ function stewardReads(env: AdapterEnv): Pick<Adapter, "stewardProbe" | "stewardM
 	};
 }
 
-/** Which transport each wake's delivery id uses: one record per wake in the database under this adapter's own keys (a restart must not forget it), or in memory without a store. */
+/**
+ * Which transport each wake's delivery id uses: one record per wake in the database under this adapter's own keys (a restart must not forget
+ * it), or in memory without a store.
+ *
+ * Before #154 ALL the records lived in ONE entry, `t3:wake-transport`. A database upgraded in place still has it, so a lookup reads both shapes:
+ * the wake's own key first, then the old entry. A record found only there is used as it is (one with no thread is "unknown", see fresh-wake.ts).
+ * It moves to its own key the next time it is written, and the old entry is emptied as its records go.
+ */
 const WAKE_TRANSPORT_PREFIX = "t3:wake-transport:";
+const WAKE_TRANSPORT_OLD = "t3:wake-transport";
 export function wakeTransports(store: AdapterEnv["store"]): Transports {
 	const memory = new Map<string, TransportRecord>();
 	if (!store) {
@@ -118,14 +126,25 @@ export function wakeTransports(store: AdapterEnv["store"]): Transports {
 		};
 	}
 	const { state } = store;
+	const old = () => state.get<Record<string, TransportRecord>>(WAKE_TRANSPORT_OLD);
+	/** Rewrites the old entry without the records `gone` names; none left, no entry. */
+	const prune = (gone: (id: string, rec: TransportRecord) => boolean) =>
+		state.update<Record<string, TransportRecord>>(WAKE_TRANSPORT_OLD, (all) => {
+			const kept = Object.entries(all ?? {}).filter(([id, rec]) => !gone(id, rec));
+			return kept.length ? Object.fromEntries(kept) : undefined;
+		});
 	return {
-		get: (id) => state.get<TransportRecord>(`${WAKE_TRANSPORT_PREFIX}${id}`),
-		put: (id, rec) => state.set(`${WAKE_TRANSPORT_PREFIX}${id}`, rec),
+		get: (id) => state.get<TransportRecord>(`${WAKE_TRANSPORT_PREFIX}${id}`) ?? old()?.[id],
+		put: (id, rec) => {
+			state.set(`${WAKE_TRANSPORT_PREFIX}${id}`, rec);
+			if (old()?.[id]) prune((other) => other === id);
+		},
 		sweep: (drop) => {
 			for (const key of state.keys(WAKE_TRANSPORT_PREFIX)) {
 				const rec = state.get<TransportRecord>(key);
 				if (rec && drop(key.slice(WAKE_TRANSPORT_PREFIX.length), rec)) state.delete(key);
 			}
+			if (old()) prune(drop);
 		},
 	};
 }
