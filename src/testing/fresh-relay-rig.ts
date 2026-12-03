@@ -14,7 +14,12 @@ import { commandSeed, type WakeResult } from "../core/delivery/deliver.ts";
 import { type PrepareReason, preparationFailed } from "../core/delivery/preflight.ts";
 import type { Relay } from "../core/delivery/relay.ts";
 import { repeatEvery } from "../core/items/notification.ts";
-import { type FreshPolicy, openLoopsPath, recentConversationPath } from "../core/steward/fresh-context.ts";
+import {
+	type FreshPolicy,
+	freshLaneMode,
+	openLoopsPath,
+	recentConversationPath,
+} from "../core/steward/fresh-context.ts";
 import { rightsEpoch } from "../core/steward/rights-sent.ts";
 import type { Store } from "../core/store/store.ts";
 import { testRelay } from "./relay.ts";
@@ -121,6 +126,8 @@ export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 		const { relay } = testRelay(guarded, wake, {
 			gate: () => (world.busy ? "busy" : "idle"),
 			freshContext: { policy: world.policy, thresholdTokens: 120_000, state: root },
+			// Chosen once per start, as the daemon does: a restart with the policy off and nothing unanswered is main's own relay.
+			...(freshLaneMode(store, world.policy) ? { freshLane: freshLaneMode(store, world.policy) } : {}),
 			rightsInline: true,
 			rightsNow: async () => ({
 				steward: "steward-1",

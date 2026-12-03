@@ -59,6 +59,11 @@ export type WakeTransport = {
 	 * and `thread` is the Steward thread of the send's generation snapshot, when there is one.
 	 */
 	send: (deliveryId: string, message: string, opts?: WakeSendOptions) => Promise<WakeResult>;
+	/**
+	 * Whether a send of this wake was ever really started: false when the transport knows none was, undefined when it cannot say. A wake is
+	 * never dead-lettered while this is false: its attempt budget is given back instead.
+	 */
+	attempted?: (deliveryId: string) => boolean | undefined;
 	/** True when `send` honours `freshContext` and `command`. Absent: the relay never asks, and the wake continues the session as before. */
 	fresh?: boolean;
 	/**

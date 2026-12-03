@@ -111,6 +111,7 @@ function begin(
 		}
 		const n = r.store.wakes.beginAttempt(cur.id, r.clock(), o.expectGen);
 		if (n === undefined) return "gone";
+		crashPoint("command-minting");
 		if (o.mint) r.store.fresh.mint(o.mint);
 		crashPoint("attempt-begun");
 		return n;
@@ -161,9 +162,10 @@ function landed(r: Ctx, row: OutboxRow, cmd: WakeCommand, n: number): boolean {
 /** T3's receipt says the command never landed and never will: ONE transaction records it, which releases its news, and ends the wake when the budget is used. */
 function rejected(r: Ctx, row: OutboxRow, cmd: WakeCommand): OutboxRow[] {
 	r.store.tx(() => {
-		if (!r.store.fresh.record(cmd.commandId, "rejected", r.clock())) return;
-		resolveAlarm(r, unresolvedKey(cmd));
 		const cur = r.store.wakes.find(row.deliveryId);
+		// With the time of the wake's last attempt: a later attempt by another path shows in it (mayMint).
+		if (!r.store.fresh.record(cmd.commandId, "rejected", r.clock(), cur?.lastAttemptAt)) return;
+		resolveAlarm(r, unresolvedKey(cmd));
 		if (cur?.status === "pending" && cur.attempts >= r.max) deadLetter(r, cur, undefined);
 	});
 	r.d.log("wake-command-rejected", { deliveryId: row.deliveryId, seq: cmd.seq, news: cmd.newsIds.length });
@@ -279,14 +281,24 @@ function scanOne(r: Ctx, c: WakeCommand): void {
 	}
 }
 
+/**
+ * Whether the lane may give this wake a command: it has never been tried; or its last command has no result (it is resent, not replaced); or its last
+ * command was proven rejected and NOTHING ELSE has tried the wake since (its `lastAttemptAt` is still the one the rejection recorded). Any other
+ * attempt (the webhook's, while freshContext was off and the lane could write nothing, or after the lane handed the wake over: `leave`) means the
+ * wake may already have landed another way, and it is never given another command.
+ */
+function mayMint(r: Ctx, row: OutboxRow): boolean {
+	if (r.store.fresh.left(row.deliveryId)) return false;
+	const last = r.store.fresh.commands(row.deliveryId).at(-1);
+	if (!last) return row.attempts === 0 && row.lastAttemptAt === undefined;
+	return !last.result || (last.result.outcome === "rejected" && row.lastAttemptAt === last.result.lastAttemptAt);
+}
+
 function createLane(r: Ctx, minting: boolean): FreshLane {
 	const lane: FreshLane = {
 		fails: new Map(),
 		minting,
-		eligible: (row) =>
-			minting &&
-			!r.store.fresh.left(row.deliveryId) &&
-			((row.attempts === 0 && row.lastAttemptAt === undefined) || r.store.fresh.commands(row.deliveryId).length > 0),
+		eligible: (row) => minting && mayMint(r, row),
 		resume: (l, row, prerequisite) => (prerequisite || l.desk ? Promise.resolve(undefined) : resume(r, lane, l, row)),
 		mint: async (a) => {
 			const out = await mint(r, lane, a);
@@ -301,16 +313,18 @@ function createLane(r: Ctx, minting: boolean): FreshLane {
 }
 
 /**
- * Called once, when the relay is built (it holds the lock): fences what an earlier build left (relay-fresh-legacy.ts), then starts the lane when the
- * policy is on, or only to finish commands T3 has not answered when it is off. With it off and nothing unanswered there is no lane at all.
+ * Called once, when the relay is built (it holds the lock). Without `freshLane` it does nothing at all. With it: fences what an earlier build left
+ * (relay-fresh-legacy.ts: only here, never on the off path, where main's own transport settles its records), makes the claim on the news visible to this
+ * connection, and starts the lane (minting only for "mint").
  */
 export function withFresh(r: Ctx): Ctx {
+	const mode = r.d.freshLane;
+	if (!mode) return r;
 	fenceLegacy(r);
-	const on = Boolean(r.d.freshContext && r.d.freshContext.policy !== "off");
-	const open = r.store.fresh.unresolved().length;
-	if (!on && !open) return r;
-	r.fresh = createLane(r, on);
-	if (!on) {
+	r.store.fresh.claimNews();
+	r.fresh = createLane(r, mode === "mint");
+	if (mode === "drain") {
+		const open = r.store.fresh.unresolved().length;
 		r.d.log("fresh-draining", { unresolved: open });
 		raise(r, "fresh-draining", freshAlarms.draining(open));
 	}

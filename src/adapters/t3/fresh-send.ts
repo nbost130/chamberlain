@@ -9,7 +9,7 @@
  * command is unanswered the adapter does not use this at all: the Steward's wake is the bare webhook (index.ts).
  */
 import type { WakeResult, WakeSendOptions, WakeTransport } from "../../core/delivery/deliver.ts";
-import type { CommandAnswer } from "./ping.ts";
+import type { CommandAnswer } from "./rejection.ts";
 import { renderWakePrompt } from "./wake-render.ts";
 
 export type CommandWakeDeps = {

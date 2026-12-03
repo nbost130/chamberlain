@@ -35,6 +35,7 @@ import {
 	DEFAULT_FRESH_TOKENS,
 	ensureFreshFiles,
 	type FreshConfig,
+	freshLaneMode,
 	parseFreshPolicy,
 } from "./core/steward/fresh-context.ts";
 import { evidencePass } from "./core/steward/steward-evidence.ts";
@@ -169,6 +170,7 @@ function engineDeps(
 	lock: RelayLock,
 	servers: Parameters<typeof createEngine>[0]["servers"],
 ): Parameters<typeof createEngine>[0] {
+	const freshCfg = freshContextConfig(log);
 	return {
 		conf: CONF,
 		lock,
@@ -186,7 +188,9 @@ function engineDeps(
 		// and idle turn ends, notes and sweeps wait `wakeDebounceMs` for company so they go as one digest. Each is off with false / 0.
 		relay: {
 			rightsInline: setting("rightsInline", CONF) !== false,
-			freshContext: freshContextConfig(log),
+			freshContext: freshCfg,
+			// Chosen once, here: the relay and the Steward's wake (the adapter makes the same choice) are main's own when this is undefined.
+			...(freshLaneMode(store, freshCfg.policy) ? { freshLane: freshLaneMode(store, freshCfg.policy) } : {}),
 			...(setting("rightsNoticeRetries", CONF) !== undefined
 				? { noticeRetries: setting("rightsNoticeRetries", CONF) as number }
 				: {}),

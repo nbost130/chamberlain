@@ -95,7 +95,13 @@ describe("a poison wake kills the process on every start", () => {
 			"delivered",
 		]);
 		expect(read(dir, "alerts.log").filter((k) => k.includes("poison"))).toEqual(["wake-crashing:poison"]);
-		expect(db(dir, (s) => [s.fresh.commands("poison")[0]?.result, s.wakes.held().length])).toEqual([undefined, 0]);
+		// read through a connection that runs the lane, the only one that composes news (claimNews)
+		expect(
+			db(dir, (s) => {
+				s.fresh.claimNews();
+				return [s.fresh.commands("poison")[0]?.result, s.wakes.held().length];
+			}),
+		).toEqual([undefined, 0]);
 		expect(read(dir, "web.log")).toEqual([]);
 	}, 60_000);
 

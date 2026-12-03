@@ -6,8 +6,14 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { commandSeed, type WakeSendOptions, type WakeTransport } from "../../core/delivery/deliver.ts";
+import { createRpcCommandSend } from "./command-send.ts";
 import { commandWake } from "./fresh-send.ts";
-import { createRpcCommandSend, previouslyRejected, stableId } from "./ping.ts";
+import { stableId } from "./ping.ts";
+import { previouslyRejected as proof } from "./rejection.ts";
+
+/** The proof for a message dispatch, which is the only command the lane sends. */
+const previouslyRejected = (exit: unknown, id: string) => proof(exit, id, "message.dispatch");
+
 import { rpcWakeMessageIds } from "./receipts.ts";
 import { RpcFailure } from "./rpc.ts";
 

@@ -34,7 +34,7 @@ import {
 	unreadableRights,
 	withInlineRights,
 } from "./relay-prereq.ts";
-import { held, refuseOversized } from "./relay-refuse.ts";
+import { atLimit, held, refuseOversized } from "./relay-refuse.ts";
 
 /**
  * One attempt of one row: counted and committed first, then the POST. The rows delivered: any prerequisite sent ahead of it, then the
@@ -77,10 +77,7 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 
 /** The refusals of the send gate: a row at its attempt limit is dead-lettered, and one over the encoded replay bound is refused on finalSendMessage size before rights/CAS/POST (R2). */
 function refusedAtGate(r: Ctx, l: Lane, row: OutboxRow): boolean {
-	if (row.attempts >= r.max) {
-		deadLetter(r, l, row, row.attempts);
-		return true;
-	}
+	if (row.attempts >= r.max && atLimit(r, l, row)) return true;
 	if (!exceedsEncodedCap(row.message, row.deliveryId)) return false;
 	refuseOversized(r, l, row);
 	return true;

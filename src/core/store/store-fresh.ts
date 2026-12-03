@@ -28,7 +28,7 @@ export type WakeCommand = {
 	/** The full-rights stamp whose block rode in the text: the rights record is written from it when the command lands. */
 	stamp?: RightsStamp;
 	createdAt: number;
-	result?: { outcome: CommandOutcome; at: number };
+	result?: { outcome: CommandOutcome; at: number; lastAttemptAt?: number };
 };
 
 export interface FreshStore {
@@ -41,8 +41,13 @@ export interface FreshStore {
 	 * a news id is not held now or is claimed by an unresolved command.
 	 */
 	mint(c: Omit<WakeCommand, "result">): void;
-	/** Records what T3 proved. False (nothing written) when the command already has a result: a result is never changed. */
-	record(commandId: string, outcome: CommandOutcome, at: number): boolean;
+	/**
+	 * Records what T3 proved, with the wake's `lastAttemptAt` at that moment. False (nothing written) when the command already has a result: a result is
+	 * never changed.
+	 */
+	record(commandId: string, outcome: CommandOutcome, at: number, lastAttemptAt?: number): boolean;
+	/** From now on this connection's reads of the held news leave a claimed item out. Called once, by the relay that runs the lane; no other reader composes news. */
+	claimNews(): void;
 	/** Binds a landed command's news, exactly its `newsIds`, as one delivered row, in the caller's transaction. Throws when an item is not held. */
 	bindNews(c: WakeCommand, now: number): OutboxRow | undefined;
 	/** Records that the wake left the lane for the webhook: it is never given another command. Written BEFORE the webhook attempt is counted. */

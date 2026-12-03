@@ -193,7 +193,7 @@ function missingOperateToken(d: RpcPingDeps): PingResult {
 }
 
 /** A socket cleanup failure cannot undo a dispatch the server accepted. */
-function closePing(rpc: { ws: { close(): void } }): void {
+export function closePing(rpc: { ws: { close(): void } }): void {
 	try {
 		rpc.ws.close();
 	} catch {
@@ -252,64 +252,50 @@ export function createRpcPing(
 	};
 }
 
-/** What T3 said to one fresh wake command: `accepted` (a first delivery or a replay of one it accepted), `rejected` (its receipt PROVES it never landed), or `failed` (anything else: nothing is proven). */
-export type CommandAnswer = { kind: "accepted" } | { kind: "rejected" } | { kind: "failed"; detail: string };
-
-const DISPATCH_ERROR = "OrchestrationV2DispatchCommandError";
-const PREVIOUSLY_REJECTED = "OrchestratorCommandPreviouslyRejectedError";
+/** What became of one fresh wake sent over RPC: it `sent`, it was `refused` (T3 answered that it ran no such command, so nothing landed), it was `unsent` (no token, no connection: nothing was ever dispatched by this attempt), or its fate is `unknown` (dispatched, no answer). */
+export type WakeSend = { outcome: "sent" | "refused" | "unsent" | "unknown"; detail: string };
 
 /**
- * Pure: whether the failure exit T3 sent PROVES that this command was rejected before and never will be. T3 wraps a refusal of `message.dispatch` in
- * `OrchestrationV2DispatchCommandError` (commandId, commandType, message, cause) and its cause encoder keeps only `{name, message}` of the original error. So the proof is
- * structural and exact: a dispatch error for THIS command id and type whose cause is named `OrchestratorCommandPreviouslyRejectedError`, found anywhere in the exit. Text that merely
- * contains those words (a message, a thread title, an error about another command) is no proof, and neither is any other refusal, a conflict included.
+ * A fresh-context wake over RPC (the relay's, src/core/delivery/relay-fresh.ts): one daemon-signed `message.dispatch` with `freshContext`,
+ * queued after whatever is running, its ids fixed by the delivery id so T3 drops a repeat. Unlike a daemon ping it asks nothing of the thread's
+ * last run: it is a wake, not a recovery. The outcome is classified by what this attempt did: only an `RpcFailure` (T3's own refusal, never
+ * a message that merely contains the words) proves nothing landed after the dispatch began; a timeout or a dropped socket is `unknown`.
  */
-export function previouslyRejected(exit: unknown, commandId: string): boolean {
-	const seen = new Set<unknown>();
-	const walk = (v: unknown): boolean => {
-		if (typeof v !== "object" || v === null || seen.has(v)) return false;
-		seen.add(v);
-		const o = v as Record<string, unknown>;
-		if (o._tag === DISPATCH_ERROR && o.commandId === commandId && o.commandType === "message.dispatch") {
-			const cause = o.cause as Record<string, unknown> | null | undefined;
-			if (
-				typeof cause === "object" &&
-				cause !== null &&
-				(cause.name === PREVIOUSLY_REJECTED || cause._tag === PREVIOUSLY_REJECTED)
-			)
-				return true;
-		}
-		return Object.values(o).some(walk);
-	};
-	return walk(exit);
-}
-
-/**
- * The fresh lane's send (src/core/delivery/relay-fresh-lane.ts): one daemon-signed `message.dispatch` with `freshContext`, queued after whatever is
- * running, whose command and message ids are fixed by `seed`. The same seed is the same command, and T3 answers a repeat from its receipt: success
- * again when it was accepted (no second message), "previously rejected" when it never will be. A wake, not a recovery: it asks nothing of the thread's last run.
- */
-export function createRpcCommandSend(
+export function createRpcWakeSend(
 	d: Pick<RpcPingDeps, "server" | "conf" | "connect" | "timeoutMs">,
-): (c: { seed: string; threadId: string; text: string }) => Promise<CommandAnswer> {
+): (
+	threadId: string,
+	text: string,
+	seed: string,
+	o?: { fresh?: boolean; onDispatch?: () => void },
+) => Promise<WakeSend> {
 	const conn = d.connect ?? (connect as unknown as NonNullable<RpcPingDeps["connect"]>);
 	const ms = d.timeoutMs ?? CALL_TIMEOUT_MS;
-	return async ({ seed, threadId, text }) => {
+	return async (threadId, text, seed, o = {}) => {
 		const token = readToken(d.conf, d.server.operateTokenFile);
-		if (!token) return { kind: "failed", detail: `${d.server.name} has no operate token here` };
-		const command = messageCommand({ threadId, text, seed, identity: "daemon", freshContext: true });
+		if (!token) return { outcome: "unsent", detail: `${d.server.name} has no operate token here` };
+		let dispatched = false;
 		try {
 			const rpc = await openWithin(conn, d.server.origin, token, ms);
 			try {
-				await within(rpc.request("orchestration.dispatchCommand", command), ms, "send");
-				return { kind: "accepted" };
+				o.onDispatch?.();
+				dispatched = true;
+				await within(
+					rpc.request(
+						"orchestration.dispatchCommand",
+						messageCommand({ threadId, text, seed, identity: "daemon", freshContext: o.fresh ?? true }),
+					),
+					ms,
+					"send",
+				);
+				return { outcome: "sent", detail: `sent to ${d.server.name}:${threadId}` };
 			} finally {
 				closePing(rpc);
 			}
 		} catch (e) {
-			if (e instanceof RpcFailure && previouslyRejected(e.exit, command.commandId as string))
-				return { kind: "rejected" };
-			return { kind: "failed", detail: redact(String(e), [token]).slice(0, 200) };
+			const detail = redact(String(e), [token]).slice(0, 200);
+			if (!dispatched) return { outcome: "unsent", detail };
+			return { outcome: e instanceof RpcFailure ? "refused" : "unknown", detail };
 		}
 	};
 }

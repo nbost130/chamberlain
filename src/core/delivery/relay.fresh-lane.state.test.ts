@@ -129,8 +129,8 @@ describe("the legacy transport records of #152 and #154", () => {
 		for (const id of ["singleton-rpc", "singleton-web", "perwake-rpc"]) r.enqueue(id, "handoff");
 	};
 
-	test("the exact key, with no trailing colon, and the per-wake keys are both found: a wake that may have landed over RPC is never sent by the webhook", async () => {
-		const r = make({ policy: "off" });
+	test("the exact key, with no trailing colon, and the per-wake keys are both found when the lane runs: a wake that may have landed over RPC is never sent by the webhook", async () => {
+		const r = make();
 		expect(legacyKeys(r.store)).toEqual([]);
 		seedLegacy(r);
 		r.restart();
@@ -144,12 +144,26 @@ describe("the legacy transport records of #152 and #154", () => {
 		expect(LEGACY_KEY.endsWith(":")).toBe(false);
 	});
 
-	test("on or off, the fence is the same", async () => {
-		const r = make({ policy: "every-wake" });
+	test("it is the same while the lane only finishes a command (freshContext off, one unanswered)", async () => {
+		const r = make();
+		r.enqueue("w1");
+		r.plan.t3.push("down");
+		await r.pass();
 		seedLegacy(r);
+		r.world.policy = "off";
 		r.restart();
 		await drain(r, 3);
 		expect(r.row("singleton-rpc")?.status).toBe("dead_letter");
 		expect(r.truth.web.some((m) => m.id === "singleton-rpc" || m.id === "perwake-rpc")).toBe(false);
+	});
+
+	test("with freshContext off and nothing unanswered the relay is main's own: it neither reads nor fences the records (main's transport settles them)", async () => {
+		const r = make({ policy: "off" });
+		seedLegacy(r);
+		r.restart();
+		await drain(r, 3);
+		expect(legacyKeys(r.store).sort()).toEqual(["t3:wake-transport", "t3:wake-transport:perwake-rpc"]);
+		expect(r.row("singleton-rpc")?.status).not.toBe("dead_letter");
+		expect(alarmCount(r, "wake-legacy-fenced")).toBe(0);
 	});
 });

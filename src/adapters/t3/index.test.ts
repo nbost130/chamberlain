@@ -15,9 +15,10 @@ const env = (over: Partial<AdapterEnv> = {}): AdapterEnv => ({
 });
 
 describe("createT3Adapter", () => {
-	test("with freshContext off the Steward's wake is the bare webhook: it cannot start fresh and nothing is wrapped around it (#151)", () => {
+	test("with freshContext off the Steward's wake is main's own transport, not the command path (#151)", () => {
 		const a = createT3Adapter(env());
-		expect(a.wake.fresh).toBeUndefined();
+		// main's decorator: it settles saved transport records and says whether a send was started; it renders no command and mints none
+		expect(typeof a.wake.attempted).toBe("function");
 		expect(a.wake.render).toBeUndefined();
 		expect(a.compact?.fresh).toBeUndefined();
 		expect(a.alertDesk?.wake.fresh).toBeUndefined();
@@ -30,6 +31,7 @@ describe("createT3Adapter", () => {
 			const a = createT3Adapter(env());
 			expect(a.wake.fresh).toBe(true);
 			expect(typeof a.wake.render).toBe("function");
+			expect(a.wake.attempted).toBeUndefined();
 			expect(a.compact?.fresh).toBeUndefined();
 			expect(a.alertDesk?.wake.fresh).toBeUndefined();
 		} finally {

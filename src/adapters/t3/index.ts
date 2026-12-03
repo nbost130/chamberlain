@@ -16,21 +16,24 @@ import type { Inspector } from "../../core/adapter/adapter-inspect.ts";
 import { setting } from "../../core/config/layout.ts";
 import type { ServerEntry } from "../../core/config/servers.ts";
 import type { Gate } from "../../core/decide/hold.ts";
-import { parseFreshPolicy } from "../../core/steward/fresh-context.ts";
+import { freshLaneMode, parseFreshPolicy } from "../../core/steward/fresh-context.ts";
 import { WAKE_PROMPT_FILE } from "../../embedded.ts";
 import { t3Brief } from "./brief.ts";
 import { probeT3Builder } from "./builder-probe.ts";
+import { createRpcCommandSend } from "./command-send.ts";
 import { guardDesk, guardDeskAnswer } from "./desk-policy.ts";
 import { deskProjectHook, deskTurns } from "./desk-record.ts";
 import { commandWake } from "./fresh-send.ts";
+import { freshWake, type TransportRecord, type Transports } from "./fresh-wake.ts";
 import { historyGet } from "./history.ts";
 import { t3Linker } from "./links.ts";
 import { t3Meter } from "./meter.ts";
 import { modelWake } from "./model-wake.ts";
-import { createRpcCommandSend, createRpcPing, readToken } from "./ping.ts";
+import { createRpcPing, createRpcWakeSend, readToken } from "./ping.ts";
 import { t3Post } from "./post.ts";
 import { countPrincipalMessages } from "./principal.ts";
 import { queueGate, readStewardQueue } from "./queue.ts";
+import { rpcWakeLanded } from "./receipts.ts";
 import { type T3Server, t3Server } from "./server.ts";
 import { t3BaseDir, t3StateDbPath } from "./settings.ts";
 import { t3Probe } from "./steward.ts";
@@ -103,6 +106,32 @@ function stewardReads(env: AdapterEnv): Pick<Adapter, "stewardProbe" | "stewardM
 	};
 }
 
+/** Which transport each wake's delivery id uses: one record per wake in the database under this adapter's own keys (a restart must not forget it), or in memory without a store. */
+const WAKE_TRANSPORT_PREFIX = "t3:wake-transport:";
+export function wakeTransports(store: AdapterEnv["store"]): Transports {
+	const memory = new Map<string, TransportRecord>();
+	if (!store) {
+		return {
+			get: (id) => memory.get(id),
+			put: (id, rec) => void memory.set(id, rec),
+			sweep: (drop) => {
+				for (const [id, rec] of memory) if (drop(id, rec)) memory.delete(id);
+			},
+		};
+	}
+	const { state } = store;
+	return {
+		get: (id) => state.get<TransportRecord>(`${WAKE_TRANSPORT_PREFIX}${id}`),
+		put: (id, rec) => state.set(`${WAKE_TRANSPORT_PREFIX}${id}`, rec),
+		sweep: (drop) => {
+			for (const key of state.keys(WAKE_TRANSPORT_PREFIX)) {
+				const rec = state.get<TransportRecord>(key);
+				if (rec && drop(key.slice(WAKE_TRANSPORT_PREFIX.length), rec)) state.delete(key);
+			}
+		},
+	};
+}
+
 const hooked = (threadId: string | undefined) => deskProjectHook(t3StateDbPath(), threadId) !== undefined;
 const deskGuard = (env: AdapterEnv) => ({ conf: env.conf, desk: () => env.readPrivate("desk-thread"), hooked });
 
@@ -119,26 +148,34 @@ const deskLane = (env: AdapterEnv): NonNullable<Adapter["alertDesk"]> => ({
 });
 
 /**
- * Whether the Steward's wake can send fresh commands, decided ONCE, at start: `freshContext` is on, or an earlier run left a command T3 has not answered
- * (it must be finished by sending that same command, never by the webhook, which could send the wake twice). Otherwise it is the bare webhook, with
- * nothing around it: with `freshContext` off the wake path is exactly what it was before fresh wakes existed.
+ * The Steward's wake, chosen ONCE, when the adapter is made (`freshLaneMode`, steward/fresh-context.ts, the same answer the relay is built from):
+ *  - the fresh lane is on, or a command T3 has not answered must still be finished: the bare webhook with the command path beside it (fresh-send.ts);
+ *  - otherwise `freshContext` is off and the wake is main's own transport, byte for byte: the webhook inside the transport-record decorator
+ *    (fresh-wake.ts), held to a constant "off", which reads any saved record and settles it exactly as it always did. No fresh table is read by it.
  */
-const freshWanted = (env: AdapterEnv): boolean =>
-	parseFreshPolicy(setting("freshContext", env.conf)).policy !== "off" ||
-	(env.store?.fresh.unresolved().length ?? 0) > 0;
-
-/** The Steward's wake: the webhook, and, when the fresh lane is on, the command path (fresh-send.ts). */
 const stewardWake = (env: AdapterEnv, srv: T3Server) => {
 	const web = modelWake(
 		webhookWake(() => env.readPrivate("wake-url")),
 		env.conf,
 		"steward",
 	);
-	if (!freshWanted(env)) return web;
-	return commandWake(web, {
-		template: () => (existsSync(WAKE_PROMPT_FILE) ? readFileSync(WAKE_PROMPT_FILE, "utf8") : ""),
-		canSend: () => readToken(env.conf, srv.operateTokenFile) !== undefined,
-		send: createRpcCommandSend({ server: srv, conf: env.conf }),
+	const template = () => (existsSync(WAKE_PROMPT_FILE) ? readFileSync(WAKE_PROMPT_FILE, "utf8") : "");
+	if (freshLaneMode(env.store, parseFreshPolicy(setting("freshContext", env.conf)).policy))
+		return commandWake(web, {
+			template,
+			canSend: () => readToken(env.conf, srv.operateTokenFile) !== undefined,
+			send: createRpcCommandSend({ server: srv, conf: env.conf }),
+		});
+	return freshWake(web, {
+		template,
+		steward: env.steward,
+		send: createRpcWakeSend({ server: srv, conf: env.conf }),
+		landed: (thread, id) => rpcWakeLanded(t3StateDbPath(), thread, id),
+		transports: wakeTransports(env.store),
+		enabled: () => false,
+		live: (id) => ["pending", "dead_letter"].includes(env.store?.wakes.find(id)?.status ?? ""),
+		earlier: (id) => env.store?.wakes.find(id)?.lastAttemptAt !== undefined,
+		log: env.log,
 	});
 };
 

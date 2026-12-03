@@ -15,7 +15,12 @@
 import { describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { messageCommand, previouslyRejected, stableId } from "./ping.ts";
+import { messageCommand, stableId } from "./ping.ts";
+import { previouslyRejected as proof } from "./rejection.ts";
+
+/** The proof for a message dispatch, which is the only command the lane sends. */
+const previouslyRejected = (exit: unknown, id: string) => proof(exit, id, "message.dispatch");
+
 import { connect, RpcFailure } from "./rpc.ts";
 
 const env = process.env;

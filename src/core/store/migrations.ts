@@ -684,7 +684,10 @@ CREATE TABLE wake_command (
 CREATE TABLE wake_command_result (
 	command_id TEXT PRIMARY KEY REFERENCES wake_command (command_id),
 	outcome TEXT NOT NULL CHECK (outcome IN ('landed', 'rejected')),
-	at INTEGER NOT NULL
+	at INTEGER NOT NULL,
+	-- The time of the wake's last attempt when T3's rejection was recorded. A later attempt by any other path (the webhook, while freshContext was off and the
+	-- lane could write nothing) changes it, and the wake is then never given another command.
+	last_attempt_at INTEGER
 );
 -- A wake whose commands were all proven rejected may still go by the webhook (freshContext turned off, or it does not fit). The webhook can accept a post
 -- and its reply be lost, so from the moment the relay lets such a wake go that way it is never given another command: one transport after that.

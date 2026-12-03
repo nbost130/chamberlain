@@ -15,10 +15,18 @@ const toCommand = (r: Row): WakeCommand => ({
 	...(r.news_row ? { news: parse<Composed>(r.news_row) as Composed } : {}),
 	...(r.stamp ? { stamp: parse<RightsStamp>(r.stamp) as RightsStamp } : {}),
 	createdAt: r.created_at as number,
-	...(r.outcome ? { result: { outcome: r.outcome as "landed" | "rejected", at: r.result_at as number } } : {}),
+	...(r.outcome
+		? {
+				result: {
+					outcome: r.outcome as "landed" | "rejected",
+					at: r.result_at as number,
+					...(r.result_seen != null ? { lastAttemptAt: r.result_seen as number } : {}),
+				},
+			}
+		: {}),
 });
 
-const SELECT = `SELECT c.*, r.outcome AS outcome, r.at AS result_at FROM wake_command c
+const SELECT = `SELECT c.*, r.outcome AS outcome, r.at AS result_at, r.last_attempt_at AS result_seen FROM wake_command c
 	LEFT JOIN wake_command_result r ON r.command_id = c.command_id`;
 
 /** Commands whose wake ended before `?` with every command of the wake resolved. */
@@ -90,13 +98,17 @@ export const makeFresh = (c: Db, claims: Claims): FreshStore => ({
 	commands: (deliveryId) => c.all(`${SELECT} WHERE c.delivery_id = ? ORDER BY c.seq`, deliveryId).map(toCommand),
 	unresolved: () => c.all(`${SELECT} WHERE r.command_id IS NULL ORDER BY c.created_at, c.seq`).map(toCommand),
 	mint: (cmd) => mint(c, claims, cmd),
-	record: (commandId, outcome, at) =>
+	record: (commandId, outcome, at, lastAttemptAt) =>
 		c.run(
-			"INSERT OR IGNORE INTO wake_command_result (command_id, outcome, at) VALUES (?, ?, ?)",
+			"INSERT OR IGNORE INTO wake_command_result (command_id, outcome, at, last_attempt_at) VALUES (?, ?, ?, ?)",
 			commandId,
 			outcome,
 			at,
+			lastAttemptAt ?? null,
 		).changes === 1,
+	claimNews: () => {
+		claims.active = true;
+	},
 	leave: (deliveryId, at) => {
 		c.run("INSERT OR IGNORE INTO wake_command_left (delivery_id, at) VALUES (?, ?)", deliveryId, at);
 	},

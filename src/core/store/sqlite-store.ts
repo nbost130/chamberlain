@@ -47,8 +47,8 @@ export function openStore(path: string, o: OpenOptions = {}): Store {
 	try {
 		ensureUsageIndex(c);
 	} catch {}
-	// The one read of the fresh tables outside the lane: whether the held-wakes reads must leave a claimed item out (sqlite-wakes.ts `Claims`).
-	const claims: Claims = { active: c.one("SELECT 1 AS x FROM wake_command LIMIT 1") !== undefined };
+	// Off until the relay that runs the fresh lane asks (`store.fresh.claimNews`): until then no read of the held news touches a fresh table.
+	const claims: Claims = { active: false };
 	const closers: (() => void)[] = [];
 	return {
 		path,

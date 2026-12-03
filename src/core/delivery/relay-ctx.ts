@@ -77,6 +77,11 @@ export type RelayDeps = {
 	 * no rights, so the rights must ride inside the wake) and a transport that says `fresh`; without any of them every wake continues the session.
 	 */
 	freshContext?: FreshConfig;
+	/**
+	 * Which fresh lane this relay is built with, chosen ONCE by whoever builds it (`freshLaneMode`, steward/fresh-context.ts): "mint" (the policy is on), "drain"
+	 * (it is off but a command T3 has not answered must be finished), or absent: the relay is main's own, with no fresh or legacy reader reachable from it.
+	 */
+	freshLane?: "mint" | "drain";
 	/** Config dir: used with store to resolve a generation's wake URL when `genSnapshot` is absent. */
 	conf?: string;
 	/** One-generation snapshot for rights/CAS/transport; default reads store (+ conf). */

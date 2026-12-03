@@ -73,6 +73,7 @@ export function useCoreRelayFixtures(makeRelay: (d: RelayDeps) => Relay) {
 				...(o.rightsInline ? { rightsInline: true } : {}),
 				...(o.noticeRetries !== undefined ? { noticeRetries: o.noticeRetries } : {}),
 				...(o.freshContext ? { freshContext: o.freshContext } : {}),
+				...(o.freshContext && o.freshContext.policy !== "off" ? { freshLane: "mint" as const } : {}),
 				...(o.debounceMs !== undefined ? { debounceMs: o.debounceMs } : {}),
 				wake: {
 					ready: () => w.ready,

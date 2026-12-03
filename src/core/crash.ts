@@ -15,6 +15,8 @@
  *   composed         the relay's composition has committed: held items are bound to one new pending row (src/core/delivery/relay.ts).
  *   rights-first-queued  the relay's standalone full-rights prerequisite (`<id>:rights-first:<state key>`) for a Steward row that depends on the rights has committed, and
  *                    neither it nor the row has been sent.
+ *   command-minting  inside a fresh wake's try transaction (relay-fresh-lane.ts), after the attempt is counted and before its command is inserted: a kill here
+ *                    leaves neither, because they are one transaction.
  *   attempt-begun    inside the relay's attempt transaction, before it commits: the count is not raised and nothing is sent.
  *   attempt-counted  the attempt is committed and the POST has not been made.
  *   accepted         the transport accepted the POST and the row is not yet delivered: the documented window.
@@ -29,6 +31,7 @@ export const CRASH_STEPS = [
 	"enqueued",
 	"composed",
 	"rights-first-queued",
+	"command-minting",
 	"attempt-begun",
 	"attempt-counted",
 	"accepted",

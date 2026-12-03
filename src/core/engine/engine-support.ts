@@ -79,6 +79,7 @@ export type EngineDeps = {
 			| "ceilingMs"
 			| "rightsInline"
 			| "freshContext"
+			| "freshLane"
 			| "debounceMs"
 			| "noticeRetries"
 		>

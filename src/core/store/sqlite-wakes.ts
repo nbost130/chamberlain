@@ -107,8 +107,9 @@ export function insertRow(c: Db, w: WakeRow & { folded?: number }, members: Held
 }
 
 /**
- * Whether any fresh command exists in this database (migration 22). Until one does, every held-wakes read is main's exact query and nothing of the
- * fresh tables is read; the first command (minted here, or found when the database was opened) makes it true for good.
+ * Whether this connection's held-wakes reads leave out the news a fresh command claims (migration 22). Until the relay that runs the fresh lane turns it on
+ * (`FreshStore.claimNews`, or minting a command) every read is main's exact query and no fresh table is read; it stays on. Only that relay composes, carries
+ * or hands over held news, so no other connection (the page, the command line, which only display it) needs it.
  */
 export type Claims = { active: boolean };
 
