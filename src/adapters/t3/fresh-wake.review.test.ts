@@ -7,39 +7,6 @@ describe("#153: the review findings", () => {
 	const DAY = 24 * 60 * 60_000;
 	const seed = (w: ReturnType<typeof world>, id: string, rec: TransportRecord) => w.transports.put(id, rec);
 
-	test("finding 1: a crash after the dispatch was recorded, with T3's record unreadable, holds the wake before any attempt is counted, however long it lasts", async () => {
-		const w = world({ landed: ["unknown", "unknown", "unknown"] });
-		seed(w, "d1", { via: "rpc", at: w.clock.t, dispatchedAt: w.clock.t, thread: "gen-thread" });
-		w.clock.t += LANDING_GRACE_MS + 1;
-		for (let i = 0; i < 3; i++) {
-			const held = await w.wake.prepare?.("gen-thread", undefined, "d1");
-			expect(held).toMatchObject({ ok: false, reason: "unreachable" });
-			expect(held && !held.ok && held.retryAfterMs).toBeGreaterThan(0);
-		}
-		expect(w.rpcSends).toEqual([]);
-		expect(w.webSends).toEqual([]);
-	});
-
-	test("finding 1: inside the grace the wake waits too, and once T3 can say it either lands or is sent again over RPC", async () => {
-		const w = world({ landed: ["no", "yes", "no"] });
-		seed(w, "d1", { via: "rpc", at: w.clock.t, dispatchedAt: w.clock.t, thread: "gen-thread" });
-		expect(await w.wake.prepare?.("gen-thread", undefined, "d1")).toMatchObject({ ok: false, reason: "busy" });
-		expect(await w.wake.prepare?.("gen-thread", undefined, "d1")).toEqual({ ok: true });
-		w.clock.t += LANDING_GRACE_MS;
-		expect(await w.wake.prepare?.("gen-thread", undefined, "d1")).toEqual({ ok: true });
-		expect(w.rpcSends).toEqual([]);
-	});
-
-	test("finding 1: a wake with nothing recorded, or on the webhook, is never held; the transport's own preparation still runs first", async () => {
-		const w = world({ prepare: async () => ({ ok: false, reason: "auth", detail: "x" }) });
-		expect(await w.wake.prepare?.("t", undefined, "d1")).toMatchObject({ ok: false, reason: "auth" });
-		expect(w.prepareCalls).toEqual(["d1"]);
-		const ok = world();
-		seed(ok, "d2", { via: "webhook", at: ok.clock.t });
-		expect(await ok.wake.prepare?.("t", undefined, "d2")).toEqual({ ok: true });
-		expect(await ok.wake.prepare?.("t", undefined, "never-seen")).toEqual({ ok: true });
-	});
-
 	test("finding 2: a record of a live wake is not pruned by an unrelated write, and its retry still goes by the webhook", async () => {
 		const live = new Set(["old"]);
 		const w = world({ live: (id) => live.has(id) });
@@ -61,26 +28,6 @@ describe("#153: the review findings", () => {
 		w.clock.t += 2 * DAY;
 		await w.wake.send("b", "x", {});
 		expect(w.transports.get("done")).toBeUndefined();
-	});
-
-	test("finding 3: after a Steward switch the earlier dispatch is looked for in the thread it went to, not the new one", async () => {
-		const w = world({ rpc: [{ outcome: "unknown" }], landed: ["yes"] });
-		await w.wake.send("d1", "hello", { freshContext: true, thread: "old-thread" });
-		expect(w.transports.get("d1")).toMatchObject({ thread: "old-thread" });
-		const res = await w.wake.send("d1", "hello", { freshContext: true, thread: "new-thread" });
-		expect(res.ok).toBe(true);
-		expect(w.landedAsked).toEqual(["old-thread"]);
-		expect(w.rpcSends).toHaveLength(1);
-	});
-
-	test("finding 3: absent from the old thread after the grace, it goes again to the new thread, which is then the one on record", async () => {
-		const w = world({ rpc: [{ outcome: "unknown" }], landed: ["no"] });
-		await w.wake.send("d1", "hello", { freshContext: true, thread: "old-thread" });
-		w.clock.t += LANDING_GRACE_MS;
-		expect((await w.wake.send("d1", "hello", { freshContext: true, thread: "new-thread" })).ok).toBe(true);
-		expect(w.landedAsked).toEqual(["old-thread"]);
-		expect(w.rpcSends.map((x) => x.thread)).toEqual(["old-thread", "new-thread"]);
-		expect(w.transports.get("d1")).toMatchObject({ thread: "new-thread" });
 	});
 
 	test("off: a wake with no record goes by the webhook exactly as before, even when the relay asks fresh, and nothing is written", async () => {
@@ -115,5 +62,75 @@ describe("#153: the review findings", () => {
 		const w = world({ enabled: false, earlier: () => true });
 		await w.wake.prepare?.("gen-thread", undefined, "d1");
 		expect(w.records()).toEqual({});
+	});
+});
+
+describe("#155: the transport reports its start and settles an answerless dispatch (the relay keeps the ledger)", () => {
+	const dispatched = (w: ReturnType<typeof world>, thread?: string): TransportRecord => ({
+		via: "rpc",
+		at: w.clock.t,
+		dispatchedAt: w.clock.t,
+		...(thread ? { thread } : {}),
+	});
+
+	test("settle asks the thread the dispatch went to, never the one the new Steward uses, and says landed, wait, gone or unknown", async () => {
+		const w = world({ landed: ["yes", "no", "no", "unknown"] });
+		w.transports.put("d1", dispatched(w, "old-thread"));
+		expect(await w.wake.settle?.("d1")).toBe("landed");
+		expect(await w.wake.settle?.("d1")).toBe("wait");
+		w.clock.t += LANDING_GRACE_MS;
+		expect(await w.wake.settle?.("d1")).toBe("gone");
+		expect(await w.wake.settle?.("d1")).toBe("unknown");
+		expect(w.landedAsked).toEqual(["old-thread", "old-thread", "old-thread", "old-thread"]);
+	});
+
+	test("a record with no thread is unknown, never gone: only the current thread showing the message settles it", async () => {
+		const w = world({ landed: ["no", "yes"] });
+		w.transports.put("legacy", dispatched(w));
+		w.clock.t += LANDING_GRACE_MS * 10;
+		expect(await w.wake.settle?.("legacy")).toBe("unknown");
+		expect(await w.wake.settle?.("legacy")).toBe("landed");
+	});
+
+	test("a wake with nothing recorded, or on the webhook, has nothing to settle", async () => {
+		const w = world();
+		expect(await w.wake.settle?.("none")).toBeUndefined();
+		w.transports.put("web", { via: "webhook", at: w.clock.t });
+		expect(await w.wake.settle?.("web")).toBeUndefined();
+	});
+
+	test("the start is reported just before the request: after the dispatch is recorded for RPC, before the webhook's request, and never when nothing was dispatched", async () => {
+		const order: string[] = [];
+		const w = world({ rpc: [{ outcome: "unsent" }, { outcome: "sent" }] });
+		const onStart = () =>
+			order.push(`start:${w.transports.get("d1")?.dispatchedAt === undefined ? "unrecorded" : "recorded"}`);
+		// RPC unsent: no dispatch began, the wake moves to the webhook, whose start is reported before its request
+		await w.wake.send("d1", "hello", { ...FRESH, onStart });
+		expect(order).toEqual(["start:unrecorded"]);
+		expect(w.webSends).toHaveLength(1);
+		const x = world({ rpc: [{ outcome: "sent" }] });
+		const seen: string[] = [];
+		await x.wake.send("d2", "hello", {
+			...FRESH,
+			onStart: () =>
+				seen.push(`start:${x.transports.get("d2")?.dispatchedAt === undefined ? "unrecorded" : "recorded"}`),
+		});
+		expect(seen).toEqual(["start:recorded"]);
+	});
+
+	test("an RPC send without an answer says unknown; one that dispatched nothing says unsent", async () => {
+		const w = world({ rpc: [{ outcome: "unknown" }, { outcome: "unsent" }] });
+		expect(await w.wake.send("d1", "hello", FRESH)).toMatchObject({ ok: false, unknown: true });
+		// a second attempt of the same wake (the relay settled the first as gone): the connection fails, nothing is dispatched by it
+		expect(await w.wake.send("d1", "hello", FRESH)).toMatchObject({ ok: false, unsent: true });
+		expect(w.webSends).toEqual([]);
+	});
+
+	test("after a dispatch is settled as gone, the next send goes to the thread the relay names now, which is then the one on record", async () => {
+		const w = world({ rpc: [{ outcome: "unknown" }, { outcome: "sent" }] });
+		await w.wake.send("d1", "hello", { freshContext: true, thread: "old-thread" });
+		expect(await w.wake.send("d1", "hello", { freshContext: true, thread: "new-thread" })).toMatchObject({ ok: true });
+		expect(w.rpcSends.map((x) => x.thread)).toEqual(["old-thread", "new-thread"]);
+		expect(w.transports.get("d1")).toMatchObject({ thread: "new-thread" });
 	});
 });

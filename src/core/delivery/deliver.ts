@@ -25,22 +25,30 @@ export type WakeResult = {
 	error?: string;
 	prepareReason?: PrepareReason;
 	/**
-	 * Nothing was sent by this call and nothing is settled by it (a transport that is waiting on the backend's own record): the attempt is
-	 * given back, never counted toward the dead letter, and the row is tried again after `retryAfterMs` (default 30 seconds).
+	 * Nothing was sent by this call (a transport that could not start its send): the attempt is given back, never counted toward the dead
+	 * letter, and the row is tried again after `retryAfterMs` (default 30 seconds).
 	 */
 	unsent?: true;
 	retryAfterMs?: number;
 	/**
-	 * The wake was already delivered by an EARLIER attempt, which the backend's own record shows, and this call sent nothing. The row is
-	 * delivered; what rode in THIS attempt's text (the rights, held news) was not sent and is not recorded as delivered.
+	 * A send STARTED and ended without an answer (a timeout, a lost reply), on a transport that can ask the backend afterwards whether it landed
+	 * (`settle`). The row is not dead-lettered or sent again until it has: the backend's own record decides.
 	 */
-	settled?: true;
-	/** With `settled`: the delivery ids of the held news that rode in that EARLIER dispatch, which the receipt shows delivered with it. */
-	carried?: readonly string[];
+	unknown?: true;
 };
-/** What the relay may ask of one send besides the text (see `WakeTransport.send`). */
-/** `carried`: the delivery ids of the held news riding in this POST, so a transport that settles it later by receipt can say which items it carried. */
-export type WakeSendOptions = { target?: string; freshContext?: boolean; thread?: string; carried?: readonly string[] };
+/**
+ * What the relay may ask of one send besides the text (see `WakeTransport.send`). `onStart` is called by a transport that `reports` its start,
+ * just before the request itself is made: that is the moment a send of this attempt has started, which the relay records.
+ */
+export type WakeSendOptions = {
+	target?: string;
+	freshContext?: boolean;
+	thread?: string;
+	onStart?: () => void;
+};
+
+/** What the backend's own record says became of a send that ended without an answer. */
+export type SettleVerdict = "landed" | "gone" | "wait" | "unknown";
 export type WakeTransport = {
 	/** Is there a place to send to right now? Read fresh on every call. False means nothing is attempted: rows wait (the `wake-not-ready` alarm says why) and no attempt is used. */
 	ready: () => boolean;
@@ -55,11 +63,15 @@ export type WakeTransport = {
 	 */
 	send: (deliveryId: string, message: string, opts?: WakeSendOptions) => Promise<WakeResult>;
 	/**
-	 * Whether a send of this wake was really started in its LATEST counted attempt, which began at `since`: false when the transport knows
-	 * none was (an attempt spent by a crash before its send, whatever sends came before it), undefined when it cannot say. A wake is never
-	 * dead-lettered while this is false: the attempt is given back instead.
+	 * True when `send` calls `opts.onStart` just before its request. Absent: the relay records the start itself, before it calls `send`.
 	 */
-	attempted?: (deliveryId: string, since?: number) => boolean | undefined;
+	reports?: boolean;
+	/**
+	 * Asked of a wake whose send started and ended without an answer (or was cut short by a crash), before it is sent again or dead-lettered:
+	 * `landed` (it is delivered), `gone` (it is not there: the attempt failed), `wait` (not yet), `unknown` (cannot be told). Undefined: this
+	 * transport cannot say, and the attempt counts as failed.
+	 */
+	settle?: (deliveryId: string) => Promise<SettleVerdict | undefined>;
 	/** True when `send` honours `freshContext`. Absent: the relay never asks, and the wake continues the session as before. */
 	fresh?: boolean;
 };

@@ -9,6 +9,7 @@ import type { OutboxRow } from "../store/store-wakes.ts";
 import { DELIVERY_ID_LINE } from "./deliver.ts";
 import { digestOf, land } from "./relay-compose.ts";
 import type { Carried, Ctx, Landing, Lane } from "./relay-ctx.ts";
+import { claimed } from "./relay-ledger.ts";
 
 /** Room kept in the POST for the full rights, which may ride in it too (the largest block in use was 9 KB). */
 const RIGHTS_RESERVE_BYTES = 10_000;
@@ -21,7 +22,11 @@ const immediate = (row: OutboxRow) => row.members.length === 1 && row.members[0]
 /** The held news (never a transfer) that fits beside this row and its rights in one POST, or undefined. Writes nothing. */
 export function previewCarry(r: Ctx, l: Lane, row: OutboxRow): Carried | undefined {
 	if (l.desk || (row.kind && NOT_CARRYING.has(row.kind)) || !immediate(row)) return undefined;
-	const held = r.store.wakes.held(l.name).filter((h) => h.kind !== "transfer");
+	// Not news another wake's unanswered send is carrying (relay-ledger.ts CLAIM); this wake's own, from an earlier attempt, may ride again.
+	const taken = claimed(r);
+	const held = r.store.wakes
+		.held(l.name)
+		.filter((h) => h.kind !== "transfer" && (taken.get(h.deliveryId) ?? row.deliveryId) === row.deliveryId);
 	const room = TRANSFER_DIGEST_MAX_BYTES - encodedSendBytes(row.message, row.deliveryId) - RIGHTS_RESERVE_BYTES;
 	if (!held.length || room <= 0) return undefined;
 	const now = r.clock();

@@ -72,15 +72,6 @@ describe("one transport per delivery id (fix round 2)", () => {
 		expect(first.webSends).toEqual([]);
 	});
 
-	test("case A, and the accepted wake is in T3's record: it is settled as delivered with nothing sent again", async () => {
-		const first = world({ rpc: [{ outcome: "sent" }] });
-		await first.wake.send("d1", "hello", FRESH);
-		const after = world({ transports: first.transports, landed: ["yes"] });
-		expect((await after.wake.send("d1", "hello", FRESH)).ok).toBe(true);
-		expect(after.rpcSends).toEqual([]);
-		expect(after.webSends).toEqual([]);
-	});
-
 	test("case B: the webhook is accepted but its reply is lost, RPC has recovered: the retry still goes by the webhook, never RPC", async () => {
 		const first = world({ web: [{ ok: false, error: "timeout" }] });
 		expect((await first.wake.send("d1", "hello", { target: "https://hook" })).ok).toBe(false);
@@ -96,26 +87,6 @@ describe("one transport per delivery id (fix round 2)", () => {
 		const after = world({ transports: first.transports });
 		expect((await after.wake.send("d1", "hello", FRESH)).ok).toBe(true);
 		expect(after.rpcSends).toEqual([]);
-	});
-
-	test("an unconfirmed RPC send waits for T3's projection, then goes again over RPC, never by webhook, as the relay's current attempt asks", async () => {
-		const w = world({ rpc: [{ outcome: "unknown" }], landed: ["no", "no"] });
-		await w.wake.send("d1", "hello", FRESH);
-		expect((await w.wake.send("d1", "hello", FRESH)).ok).toBe(false);
-		expect(w.rpcSends).toHaveLength(1);
-		w.clock.t += LANDING_GRACE_MS;
-		expect((await w.wake.send("d1", "hello", {})).ok).toBe(true);
-		expect(w.rpcSends).toHaveLength(2);
-		expect(w.rpcSends[1]).toMatchObject({ seed: "d1", fresh: false });
-		expect(w.webSends).toEqual([]);
-	});
-
-	test("an unreadable T3 record holds the wake back rather than guessing", async () => {
-		const w = world({ rpc: [{ outcome: "unknown" }], landed: ["unknown", "yes"] });
-		await w.wake.send("d1", "hello", FRESH);
-		expect((await w.wake.send("d1", "hello", FRESH)).ok).toBe(false);
-		expect((await w.wake.send("d1", "hello", FRESH)).ok).toBe(true);
-		expect(w.webSends).toEqual([]);
 	});
 
 	test("a record is written before the first send: a webhook send that throws leaves the choice on disk", async () => {

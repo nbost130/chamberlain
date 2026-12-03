@@ -68,8 +68,10 @@ describe("a Steward row that waits on the rights: what stops it, and what is lef
 				...s,
 				state: {
 					...s.state,
-					get: () => {
-						throw Error("db locked");
+					// The rights state cannot be read; the relay's own delivery ledger, in the same table, can.
+					get: <T>(key: string) => {
+						if (key.startsWith("rights")) throw Error("db locked");
+						return s.state.get<T>(key);
 					},
 				},
 			}),

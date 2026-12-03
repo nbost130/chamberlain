@@ -19,8 +19,10 @@ describe("a Steward row that depends on the rights goes only when the durable re
 			...r.store,
 			state: {
 				...r.store.state,
-				set: () => {
-					throw Error("SQLITE_FULL: database or disk is full");
+				// The disk fills at the rights record; the relay's own delivery ledger, in the same table, is written as ever.
+				set: (key, value) => {
+					if (key === RIGHTS_SENT_KEY) throw Error("SQLITE_FULL: database or disk is full");
+					r.store.state.set(key, value);
 				},
 			},
 		};

@@ -44,6 +44,13 @@ export const CRASH_STEPS = [
 ] as const;
 export type CrashStep = (typeof CRASH_STEPS)[number];
 
+/** A test's way to kill a process that shares its own: called at every step, before the real kill, and free to throw. Never set outside a test. */
+let crashHook: ((step: CrashStep) => void) | undefined;
+export function setCrashHook(hook: ((step: CrashStep) => void) | undefined): void {
+	crashHook = hook;
+}
+
 export function crashPoint(step: CrashStep) {
+	crashHook?.(step);
 	if (process.env.CHAMBERLAIN_CRASH_AT === step) process.kill(process.pid, "SIGKILL");
 }

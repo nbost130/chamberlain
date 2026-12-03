@@ -99,7 +99,6 @@ function relayContext(d: RelayDeps): Ctx {
 		waitingOn: new Set(),
 		reported: new Set(),
 		preflightReasons: new Map(),
-		heldSince: new Map(),
 		run: {
 			lockLost: false,
 			queueTail: Promise.resolve(),
@@ -143,9 +142,9 @@ function sanitizeResult(res: WakeResult): WakeResult {
 
 /** The POST of one row under its frozen delivery id; a transport that throws is a failed attempt with its text URL-redacted. */
 async function post(l: Lane, row: OutboxRow, o: PostOptions = {}): Promise<WakeResult> {
-	const { target, message = row.message, fresh, carried } = o;
+	const { target, message = row.message, fresh, onStart } = o;
 	const opts = {
-		...(carried?.length ? { carried } : {}),
+		...(onStart ? { onStart } : {}),
 		...(target ? { target } : {}),
 		...(fresh ? { freshContext: true, ...(fresh.thread ? { thread: fresh.thread } : {}) } : {}),
 	};

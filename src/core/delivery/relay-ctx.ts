@@ -144,8 +144,8 @@ export type PostOptions = {
 	target?: string;
 	message?: string;
 	fresh?: { thread?: string };
-	/** The delivery ids of the held news riding in this POST. */
-	carried?: readonly string[];
+	/** Called by a transport that reports its start, just before its request. */
+	onStart?: () => void;
 };
 
 /** The Steward and the rights in force now, as `rightsNow` answers them, with the epoch read from the database. */
@@ -178,8 +178,6 @@ export type Ctx = {
 	reported: Set<string>;
 	/** Most recent reported preflight reason per pending row. */
 	preflightReasons: Map<number, PrepareReason>;
-	/** When each wake first waited on a transport that sent nothing (`deliver-waiting`), by row id: a wake's own clock, so other wakes' deliveries never reset it. */
-	heldSince: Map<number, number>;
 	/** The one POST of a row to its lane's transport. Optional target pins the generation snapshot's wake URL (B1). */
 	post: (l: Lane, row: OutboxRow, send?: PostOptions) => Promise<WakeResult>;
 	run: {

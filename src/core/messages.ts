@@ -68,6 +68,10 @@ export const alarms = {
 		title: desk ? "chamberlain cannot reach the Alert Desk thread" : "chamberlain cannot reach its wake thread",
 		summary: `${failures} wake attempts in a row failed. The ${desk ? "Alert Desk" : "Steward"} thread may be deleted, the webhook revoked, or the server down or asleep. Each wake is tried ${attempts} times, then kept as a dead letter.`,
 	}),
+	wakeCrashing: (deliveryId: string, times: number): AlarmText => ({
+		title: "chamberlain died before it could send a wake, again and again",
+		summary: `Wake ${deliveryId} has been counted as an attempt ${times} times and the daemon died before its send began each time, so no attempt of it has been spent. Nothing is lost, but something in building or sending this wake kills the process: check the daemon's log, or cancel the wake.`,
+	}),
 	wakeHeld: (deliveryId: string, minutes: number): AlarmText => ({
 		title: "chamberlain has held a wake for a long time without sending it",
 		summary: `Wake ${deliveryId} has waited ${minutes} minutes: its transport is waiting on the backend's own record of an earlier send and cannot settle it. Nothing is lost and no attempt is used, but the wake does not go until the backend can say whether the earlier send landed. Check that the Steward's server is reachable, or cancel the wake.`,

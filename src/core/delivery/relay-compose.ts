@@ -13,6 +13,7 @@ import {
 import { TRANSFER_DIGEST_MAX_BYTES } from "../steward/steward-types.ts";
 import type { Composed, HeldItem, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
 import { type Ctx, type InlineRights, type Lane, type RelayDeps, type RightsNow, raise } from "./relay-ctx.ts";
+import { claimed, clearLedger } from "./relay-ledger.ts";
 
 /**
  * The row's delivered commit. False while it cannot commit (the row stays owed). A Steward row with a `full` stamp (it carried the whole
@@ -38,6 +39,7 @@ export function land(r: Ctx, row: OutboxRow, inline?: InlineRights, alongside?: 
 			// Read attempt_gen before finish: the in-memory row is often the pre-attempt snapshot (A1).
 			const stamped = store.wakes.find(row.deliveryId)?.attemptGen ?? row.attemptGen;
 			const done = store.wakes.finish(row.id, "delivered", r.clock());
+			clearLedger(r, row.deliveryId);
 			if (done && !row.receiver) {
 				const gen = stamped ?? store.steward.maxGen();
 				if (gen >= 1) store.steward.insertLedger({ outboxId: row.id, gen, origin: "live" });
@@ -72,6 +74,7 @@ export function land(r: Ctx, row: OutboxRow, inline?: InlineRights, alongside?: 
 }
 
 export function deadLetter(r: Ctx, l: Lane, row: OutboxRow, attempts: number) {
+	clearLedger(r, row.deliveryId);
 	if (r.store.wakes.finish(row.id, "dead_letter", r.clock()))
 		r.d.log("deliver-dead-letter", { deliveryId: row.deliveryId, attempts, ...(l.name ? { receiver: l.name } : {}) });
 	r.notBefore.delete(row.id);
@@ -109,7 +112,8 @@ function waitForCompany(
 
 /** The lane's held wakes, none at all while news that rode in a wake whose delivered commit is still owed is among them: it is bound when that lands, never composed again meanwhile. */
 function heldToCompose(r: Ctx, l: Lane): HeldItem[] {
-	const held = r.store.wakes.held(l.name);
+	const taken = claimed(r);
+	const held = r.store.wakes.held(l.name).filter((h) => !taken.has(h.deliveryId));
 	return held.some((h) => [...r.landing.values()].some((g) => g.carried?.members.includes(h.deliveryId))) ? [] : held;
 }
 
@@ -134,14 +138,20 @@ export function compose(r: Ctx, l: Lane, now: number) {
 	if (!look.post && !due) return;
 	if (waitForCompany(r, heldNow, now, { look, due })) return;
 	let kept: string[] = [];
+	// News riding in a send that has no answer yet is not composed by anything else (relay-ledger.ts CLAIM): it is that wake's, delivered or released with it.
+	const taken = claimed(r);
 	const row = store.wakes.compose(
 		now,
 		(held) =>
-			digestOf(l, scrubSecretHeldMessages(store, held), now, {
-				onKept: (k) => (kept = k),
-				answerDue: due,
-				news: r.news,
-			}),
+			digestOf(
+				l,
+				scrubSecretHeldMessages(
+					store,
+					held.filter((h) => !taken.has(h.deliveryId)),
+				),
+				now,
+				{ onKept: (k) => (kept = k), answerDue: due, news: r.news },
+			),
 		l.name,
 	);
 	if (!row) return;

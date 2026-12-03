@@ -1,11 +1,11 @@
 /**
- * A wake that starts on a fresh context (#151, #153). T3's scheduled-task webhook cannot take `freshContext` per POST (only the task's own
+ * A wake that starts on a fresh context (#151, #153, #155). T3's scheduled-task webhook cannot take `freshContext` per POST (only the task's own
  * `freshSession` mode, fixed for every run), so a fresh wake goes over RPC as one dispatch command with `freshContext: true` (ping.ts
  * `createRpcWakeSend`), carrying the text the webhook's task prompt would have made of it (wake-render.ts). Everything else goes through
  * the webhook as before.
  *
  * Inert while the feature is off: with `enabled` false and no record for the delivery id, a wake goes through the webhook exactly as it did
- * before this module existed, and nothing is written.
+ * before this module existed, and no transport record is written.
  *
  * ONE delivery id, ONE transport, for its whole life. Before the first attempt of a wake the transport it will use is written to the
  * database (`Transports`, one small record per wake), and every later attempt, in this process or after a restart or an operator's retry, uses
@@ -15,18 +15,13 @@
  * no dispatch was ever begun for this wake (no token, no connection). A connection that fails on a retry proves nothing about an earlier
  * attempt, a lost reply proves nothing either, and the webhook has no refusal that could move a wake to RPC: it stays on the webhook.
  *
- * Each record notes whether a send was really started (`attemptedAt`: the webhook's, written just before the request; for RPC `dispatchedAt`
- * with the thread it went to). The relay dead-letters a wake only when one was (`attempted`): a crash on the last counted attempt, or a wait
- * that never became a send, gives the attempt back instead.
- *
- * An RPC wake whose dispatch has begun is settled against T3's own record, in THAT thread, before it is sent again: its message is in the
- * thread (it landed: delivered; nothing is sent, so no news or rights that would have ridden in this attempt count as sent), or it is not there
- * two minutes after the attempt (it did not: sent again). While T3 cannot say, or the thread is unknown, the wake WAITS: in `prepare` before an
- * attempt is counted, and, if the record becomes unreadable between prepare and send, as a result that sent nothing (`unsent`), which gives
- * the attempt back.
+ * What the relay must remember about each attempt (was a send started in it, did it end without an answer, what news did it carry, is the wake
+ * waiting) is the relay's delivery ledger, not this module's: this module reports the START of a send (`onStart`, just before the request),
+ * says `unknown` when an RPC dispatch ended without an answer, and `settle`s such a dispatch when asked: against T3's own record, in the thread
+ * it went to (recorded with it), a record with no thread being unknown unless the current thread shows the message.
  */
-import type { WakeResult, WakeSendOptions, WakeTransport } from "../../core/delivery/deliver.ts";
-import { type PrepareResult, preparationFailed } from "../../core/delivery/preflight.ts";
+import type { SettleVerdict, WakeResult, WakeSendOptions, WakeTransport } from "../../core/delivery/deliver.ts";
+import type { PrepareResult } from "../../core/delivery/preflight.ts";
 import type { WakeSend } from "./ping.ts";
 import { renderWakePrompt } from "./wake-render.ts";
 
@@ -36,21 +31,13 @@ export const LANDING_GRACE_MS = 2 * 60_000;
 const KEEP_MS = 3 * 24 * 60 * 60_000;
 /** The settled records are looked for at most this often. */
 const SWEEP_EVERY_MS = 60 * 60_000;
-/** How long a wake waits before it asks T3's record again, when that record could not be read. */
-const RECHECK_MS = 30_000;
 
-/**
- * The transport chosen for one delivery id and when; whether a send was really started (`attemptedAt`: the webhook's, written just before
- * the request); and, for RPC, the dispatch last begun for it (written before the request is made) with the thread it went to.
- */
+/** The transport chosen for one delivery id and when; for RPC, the dispatch last begun for it (written before the request is made) with the thread it went to. */
 export type TransportRecord = {
 	via: "rpc" | "webhook";
 	at: number;
-	attemptedAt?: number;
 	dispatchedAt?: number;
 	thread?: string;
-	/** The delivery ids of the held news that rode in that dispatch, so a receipt settles exactly those. */
-	carried?: string[];
 };
 /**
  * The records, persisted by the caller (a restart must not forget them), ONE PER WAKE: a write touches only its own wake's record, however
@@ -87,15 +74,10 @@ export type FreshWakeDeps = {
 	log?: (event: string, data?: Record<string, unknown>) => void;
 };
 
-/** A result that sent nothing and settled nothing: the relay gives the attempt back and waits. */
-const waiting = (error: string, retryAfterMs = RECHECK_MS): WakeResult => ({
-	ok: false,
-	error,
-	unsent: true,
-	retryAfterMs,
-});
+/** A result that sent nothing: the relay gives the attempt back and the wake waits. */
+const unsent = (error: string): WakeResult => ({ ok: false, error, unsent: true });
 
-type Attempt = { id: string; message: string; thread: string | undefined; fresh: boolean; carried: string[] };
+type Attempt = { id: string; message: string; thread: string | undefined; fresh: boolean; onStart: () => void };
 type Ctx = {
 	d: FreshWakeDeps;
 	now: () => number;
@@ -110,7 +92,7 @@ type Ctx = {
  * the thread): `landed`, `gone` (not there after the grace), `wait` (not there yet), or `unknown` (T3's record cannot be read, or the record
  * names no thread: where the dispatch went is not known, so its absence from the current thread proves nothing).
  */
-function outcomeOf(
+function _outcomeOf(
 	c: Ctx,
 	rec: TransportRecord,
 	id: string,
@@ -123,16 +105,6 @@ function outcomeOf(
 	return c.now() - (rec.dispatchedAt ?? 0) < LANDING_GRACE_MS ? "wait" : "gone";
 }
 
-/** The answer for a wake with an RPC dispatch already begun, once T3's record says what became of it; undefined when it is gone and this attempt starts over. */
-function settled(c: Ctx, a: Attempt, rec: TransportRecord): WakeResult | undefined {
-	const out = outcomeOf(c, rec, a.id, a.thread);
-	if (out === "landed") {
-		c.d.log?.("wake-fresh-landed", { deliveryId: a.id });
-		return { ok: true, settled: true, carried: rec.carried ?? [] };
-	}
-	return out === "gone" ? undefined : waiting("an earlier send of this wake over RPC is unconfirmed");
-}
-
 /** The wake's one switch of transport, recorded before the webhook send it allows. */
 function toWebhook(c: Ctx, a: Attempt, reason: string, send: () => Promise<WakeResult>): Promise<WakeResult> {
 	c.put(a.id, { via: "webhook", at: c.now() });
@@ -140,7 +112,7 @@ function toWebhook(c: Ctx, a: Attempt, reason: string, send: () => Promise<WakeR
 	return send();
 }
 
-/** What an RPC send's outcome allows: delivered, nothing sent, or the switch to the webhook, only on T3's own refusal or when no dispatch of this wake ever began. */
+/** What an RPC send's outcome allows: delivered, an answerless send, nothing sent, or the switch to the webhook, only on T3's own refusal or when no dispatch of this wake ever began. */
 function afterRpc(
 	c: Ctx,
 	a: Attempt,
@@ -148,51 +120,54 @@ function afterRpc(
 	byWebhook: () => Promise<WakeResult>,
 ): Promise<WakeResult> | WakeResult {
 	if (res.outcome === "sent") return { ok: true };
-	if (res.outcome === "unknown") return { ok: false, error: "the send over RPC is not confirmed" };
+	if (res.outcome === "unknown") return { ok: false, error: "the send over RPC is not confirmed", unknown: true };
 	const neverDispatched = c.get(a.id)?.dispatchedAt === undefined;
 	if (res.outcome === "refused" || neverDispatched)
 		return toWebhook(c, a, `the send over RPC was ${res.outcome}`, byWebhook);
-	return waiting("the send over RPC was not accepted; it is retried over RPC");
+	return unsent("the send over RPC was not accepted; it is retried over RPC");
 }
 
+/** One send over RPC (the relay has already settled any earlier dispatch of this wake). */
 async function viaRpc(
 	c: Ctx,
 	a: Attempt,
 	rec: TransportRecord,
 	byWebhook: () => Promise<WakeResult>,
 ): Promise<WakeResult> {
-	const began = rec.dispatchedAt !== undefined;
 	const template = c.d.template();
 	if (!a.thread || !template) {
-		return began
-			? waiting("an earlier send of this wake went over RPC and cannot be repeated now")
+		return rec.dispatchedAt !== undefined
+			? unsent("an earlier send of this wake went over RPC and cannot be repeated now")
 			: toWebhook(c, a, a.thread ? "no wake template" : "no Steward thread", byWebhook);
 	}
-	const answer = began ? settled(c, a, rec) : undefined;
-	if (answer) return answer;
 	const thread = a.thread;
 	const text = renderWakePrompt(template, { message: a.message, deliveryId: a.id });
 	const res = await c.d.send(thread, text, a.id, {
 		fresh: a.fresh,
-		onDispatch: () => c.mark(a.id, { via: "rpc", dispatchedAt: c.now(), thread, carried: a.carried }),
+		onDispatch: () => {
+			c.mark(a.id, { via: "rpc", dispatchedAt: c.now(), thread });
+			a.onStart();
+		},
 	});
 	return afterRpc(c, a, res, byWebhook);
 }
 
 /**
- * The wake waits, before any attempt is counted, while an RPC dispatch it already made cannot be settled: T3's record cannot be read, or has
- * not had its grace. A failure here spends no attempt (the relay's preparation gate).
+ * What became of an RPC dispatch of this wake that ended without an answer, asked of the thread it went to (a Steward switch moves the thread):
+ * `landed`, `gone` (not there after the grace), `wait` (not there yet), `unknown` (T3's record cannot be read, or the record names no thread:
+ * where the dispatch went is not known, so its absence from the current thread proves nothing). Undefined: this wake has no RPC dispatch to settle.
  */
-function holdFor(c: Ctx, deliveryId: string | undefined, thread: string | undefined): PrepareResult | undefined {
-	const rec = deliveryId ? c.get(deliveryId) : undefined;
-	if (!deliveryId || rec?.via !== "rpc" || rec.dispatchedAt === undefined) return undefined;
-	const out = outcomeOf(c, rec, deliveryId, thread);
-	if (out === "unknown") return { ...preparationFailed("unreachable"), retryAfterMs: RECHECK_MS };
-	if (out === "wait") {
-		const left = Math.max(1000, LANDING_GRACE_MS - (c.now() - rec.dispatchedAt));
-		return { ...preparationFailed("busy"), retryAfterMs: left };
+function settleOf(c: Ctx, id: string): SettleVerdict | undefined {
+	const rec = c.get(id);
+	if (rec?.via !== "rpc" || rec.dispatchedAt === undefined) return undefined;
+	if (!rec.thread) {
+		const here = c.d.steward();
+		return here && c.d.landed(here, id) === "yes" ? "landed" : "unknown";
 	}
-	return undefined;
+	const seen = c.d.landed(rec.thread, id);
+	if (seen === "yes") return "landed";
+	if (seen === "unknown") return "unknown";
+	return c.now() - rec.dispatchedAt < LANDING_GRACE_MS ? "wait" : "gone";
 }
 
 /** The settled wakes' records, deleted once old: at most once an hour, and never a live wake's. */
@@ -220,31 +195,27 @@ export function freshWake(transport: WakeTransport, d: FreshWakeDeps): WakeTrans
 	};
 	return Object.assign(transport, {
 		fresh: true,
-		attempted: (id: string, since = 0): boolean | undefined => {
-			const rec = d.transports.get(id);
-			if (!rec) return undefined;
-			// A send started in the LATEST counted attempt (at or after it began): an earlier attempt's send does not pay for a later attempt's crash.
-			const at = rec.via === "rpc" ? rec.dispatchedAt : rec.attemptedAt;
-			return at !== undefined && at >= since;
-		},
+		reports: true,
+		settle: async (id: string): Promise<SettleVerdict | undefined> => settleOf(c, id),
 		prepare: async (threadId?: string, target?: string, deliveryId?: string): Promise<PrepareResult> => {
 			const base = web.prepare ? await web.prepare(threadId, target, deliveryId) : { ok: true as const };
 			if (!base.ok) return base;
 			// A wake with attempts behind it and no record went by webhook (the feature was off, or the record is gone): it stays there.
 			if (deliveryId && !c.get(deliveryId) && d.enabled?.() !== false && d.earlier?.(deliveryId))
 				c.put(deliveryId, { via: "webhook", at: now() });
-			return holdFor(c, deliveryId, threadId ?? d.steward()) ?? base;
+			return base;
 		},
 		send: async (deliveryId: string, message: string, opts?: WakeSendOptions): Promise<WakeResult> => {
 			const thread = opts?.thread ?? d.steward();
-			const { freshContext, thread: _thread, carried, ...plain } = opts ?? {};
+			const { freshContext, thread: _thread, onStart, ...plain } = opts ?? {};
+			const started = () => onStart?.();
+			// The relay records the start of the send here, just before the request itself.
 			const webhook = () => {
-				// Just before the request: a send of this wake has really been started (a recorded wake only; off, nothing is written).
-				if (c.get(deliveryId)) c.mark(deliveryId, { via: "webhook", attemptedAt: now() });
+				started();
 				return web.send(deliveryId, message, Object.keys(plain).length ? plain : undefined);
 			};
 			let rec = c.get(deliveryId);
-			// Off, and nothing on record: the wake path as it was, with nothing written.
+			// Off, and nothing on record: the wake path as it was, with no transport record written.
 			if (!rec && d.enabled && !d.enabled()) return webhook();
 			if (!rec) {
 				// Chosen, and written, before anything is sent.
@@ -254,7 +225,7 @@ export function freshWake(transport: WakeTransport, d: FreshWakeDeps): WakeTrans
 			if (rec.via === "webhook") return webhook();
 			return viaRpc(
 				c,
-				{ id: deliveryId, message, thread, fresh: freshContext === true, carried: [...(carried ?? [])] },
+				{ id: deliveryId, message, thread, fresh: freshContext === true, onStart: started },
 				rec,
 				webhook,
 			);

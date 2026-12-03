@@ -1,24 +1,17 @@
 /** One attempt of one row, counted and committed before the POST, and what follows an acceptance or a refusal. */
+
 import { crashPoint } from "../crash.ts";
 import { loadRightsSent, needsRights, rightsFirstKey, rightsGap, rightsStateKey } from "../steward/rights-sent.ts";
 import type { GenSnapshot } from "../steward/steward-gens.ts";
 import { exceedsEncodedCap } from "../steward/steward-types.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
-import type { Posted } from "./relay.ts";
-import { landWith, previewCarry, settledCarry, withNews } from "./relay-carry.ts";
+import { beforeAttempt, posted } from "./relay-attempt.ts";
+import { previewCarry, withNews } from "./relay-carry.ts";
 import { deadLetter, readRightsNow } from "./relay-compose.ts";
-import {
-	type Carried,
-	type Ctx,
-	type InlineRights,
-	type Landing,
-	type Lane,
-	type RelayDeps,
-	ROUNDS,
-} from "./relay-ctx.ts";
-import { deliveredLog } from "./relay-delivered-log.ts";
-import { type FreshStart, freshStart, settleFresh } from "./relay-fresh.ts";
+import { type Carried, type Ctx, type InlineRights, type Lane, type RelayDeps, ROUNDS } from "./relay-ctx.ts";
+import { freshStart } from "./relay-fresh.ts";
 import { prepared, readSnap, sameGen } from "./relay-gate.ts";
+import { begin } from "./relay-ledger.ts";
 import {
 	current,
 	findPrerequisite,
@@ -31,7 +24,7 @@ import {
 	unreadableRights,
 	withInlineRights,
 } from "./relay-prereq.ts";
-import { atLimit, held, noteFailure, refuseOversized } from "./relay-refuse.ts";
+import { refuseOversized } from "./relay-refuse.ts";
 
 /**
  * One attempt of one row: counted and committed first, then the POST. The rows delivered: any prerequisite sent ahead of it, then the
@@ -40,14 +33,15 @@ import { atLimit, held, noteFailure, refuseOversized } from "./relay-refuse.ts";
  * Steward lane: rights decision, CAS stamp and transport destination bind to ONE generation snapshot read before rights (B1).
  */
 export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false): Promise<OutboxRow[]> {
-	const { store } = r;
 	if (!r.d.lock.held()) return [];
 	const snap = l.desk ? undefined : readSnap(r);
 	const target = snap ? snap.wakeUrl : l.wake.target?.();
 	if (!(await prepared(r, l, row, { threadId: snap?.thread, target }))) return [];
 	if (!r.d.lock.held()) return [];
 	if (!l.desk && !sameGen(snap, readSnap(r))) return [];
-	if (row.attempts >= r.max && atLimit(r, l, row)) return [];
+	// A send that started and has no answer is settled against the backend first; a counted attempt whose send never started is given back.
+	const done = await beforeAttempt(r, l, row);
+	if (done) return done;
 	// Encoded replay bound at the send gate: refuse on finalSendMessage size before rights/CAS/POST (R2).
 	if (exceedsEncodedCap(row.message, row.deliveryId)) {
 		refuseOversized(r, l, row);
@@ -61,78 +55,10 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 	// Generation moved during rights: do not POST under a stale rights decision; next pass rechecks.
 	if (snap && !sameGen(snap, readSnap(r))) return before;
 	const expectGen = l.desk ? undefined : snap?.gen;
-	const n = store.tx(() => {
-		const n = store.wakes.beginAttempt(row.id, r.clock(), expectGen);
-		crashPoint("attempt-begun");
-		return n;
-	});
+	const n = begin(r, row, expectGen, carried?.members ?? []);
 	if (n === undefined) return before;
 	crashPoint("attempt-counted");
 	return posted(r, { l, row, post, n, before, target, inline, carried, fresh, thread: snap?.thread });
-}
-
-/** The one POST of an attempt (the full rights riding in it, when `rightsInline` found a gap), and what follows its answer. */
-async function posted(
-	r: Ctx,
-	a: {
-		l: Lane;
-		row: OutboxRow;
-		/** The row as POSTed: with the held news that rides in it, when there is any. */
-		post: OutboxRow;
-		n: number;
-		before: OutboxRow[];
-		target: string | undefined;
-		inline: InlineRights | undefined;
-		carried: Carried | undefined;
-		/** The fresh start the policy asked for (relay-fresh.ts); it happens only when the rights ride in this POST and the pointer fits. */
-		fresh: FreshStart | undefined;
-		thread: string | undefined;
-	},
-): Promise<OutboxRow[]> {
-	const { l, row, post, n, before, target, inline, carried } = a;
-	const own = inline ? withInlineRights(post, inline) : carried ? post.message : undefined;
-	const { text, fresh } = settleFresh(r, row, { want: a.fresh, inline, text: own ?? post.message, own });
-	const res = await r.post(l, row, {
-		...(target ? { target } : {}),
-		...(text !== undefined ? { message: text } : {}),
-		...(fresh ? { fresh: { ...(a.thread ? { thread: a.thread } : {}) } } : {}),
-		...(carried ? { carried: carried.members } : {}),
-	});
-	const p: Posted = { l, row, n, res, before, ...(inline ? { inline } : {}), ...(carried ? { carried } : {}) };
-	return res.ok ? accepted(r, p) : refused(r, p);
-}
-
-/** The transport accepted the POST: the row is owed its delivered commit, which lands now (the rows delivered include it only if it did). */
-function accepted(r: Ctx, { l, row, n, res, before, inline, carried }: Posted): OutboxRow[] {
-	crashPoint("accepted");
-	r.owed.set(row.id, row);
-	l.look.lastPostAt = r.clock();
-	l.failures = 0;
-	r.notBefore.delete(row.id);
-	r.d.log("delivered", deliveredLog(l, row, n, res));
-	// The rights and the held news that rode in this POST are recorded in the SAME commit as the wake (relay-carry.ts `landWith`), and on every retry of it.
-	// A wake settled by an earlier attempt's receipt sent nothing now: the rights and news this text would have carried were not sent, and stay owed.
-	// What it DID settle is the news that rode in that earlier dispatch (the transport recorded which): exactly those items, never later news.
-	r.heldSince.delete(row.id);
-	const news = res.settled ? settledCarry(r, l, res.carried) : carried;
-	const landing: Landing = {
-		l,
-		...(inline && !res.settled ? { inline } : {}),
-		...(news ? { carried: news } : {}),
-	};
-	r.landing.set(row.id, landing);
-	return landWith(r, row, landing) ? [...before, row] : before;
-}
-
-/** The POST failed: the attempt stays counted, attempt_gen is cleared, the failure may raise the alarm, and the row is dead-lettered at the cap or waits its pause. */
-function refused(r: Ctx, p: Posted): OutboxRow[] {
-	const { l, row, n, res, before } = p;
-	r.store.tx(() => r.store.steward.clearAttemptGen(row.id));
-	if (res.unsent) return held(r, p);
-	noteFailure(r, p, "deliver-error");
-	if (n >= r.max) deadLetter(r, l, row, n);
-	else r.notBefore.set(row.id, r.clock() + r.pause(n));
-	return before;
 }
 
 /** The text a row goes with: held news rides in an immediate wake (relay-carry.ts), and the rights are settled for that whole text. `post` is the row as POSTed; the stored one is untouched. */
