@@ -71,6 +71,30 @@ describe("fresh ownership through a restart with the policy off", () => {
 	});
 });
 
+describe("keeping and pruning the commands", () => {
+	test("a finished wake's commands go after three days; a wake still live, and a cancelled wake with an unresolved command, keep theirs", async () => {
+		const r = make();
+		r.enqueue("done");
+		r.enqueue("live");
+		r.enqueue("cancelled");
+		r.plan.t3.push("ok", "down", "down");
+		await r.pass();
+		r.cancel("cancelled");
+		r.advance(4 * 24 * 3600_000);
+		expect(r.store.fresh.prune(r.now() - 3 * 24 * 3600_000)).toBe(1);
+		expect(r.store.fresh.commands("done")).toHaveLength(0);
+		expect(r.store.fresh.commands("live")).toHaveLength(1);
+		expect(r.store.fresh.commands("cancelled")).toHaveLength(1);
+		// the news a cancelled wake's unresolved command claims stays claimed for good
+		expect(
+			r.store.fresh
+				.unresolved()
+				.map((c) => c.deliveryId)
+				.sort(),
+		).toEqual(["cancelled", "live"]);
+	});
+});
+
 describe("one transport after a wake leaves the lane (seed 163141 of the model)", () => {
 	test("a wake T3 rejected and the webhook then accepted, its reply lost, is never given a command when fresh is turned on again", async () => {
 		const r = make();

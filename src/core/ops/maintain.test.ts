@@ -37,6 +37,7 @@ describe("maintain", () => {
 			challenges: 0,
 			dispositions: 0,
 			handoffs: 0,
+			commands: 0,
 		});
 		// The row is gone; the id is not (migration 7's tombstone), so it can never be queued again.
 		expect(s.wakes.rows("all").map((w) => w.deliveryId)).toEqual(["old", "new"]);
@@ -55,6 +56,7 @@ describe("maintain", () => {
 			challenges: 0,
 			dispositions: 0,
 			handoffs: 0,
+			commands: 0,
 		});
 	});
 

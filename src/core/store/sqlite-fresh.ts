@@ -23,8 +23,8 @@ const SELECT = `SELECT c.*, r.outcome AS outcome, r.at AS result_at FROM wake_co
 
 /** Commands whose wake ended before `?` with every command of the wake resolved. */
 const PRUNABLE = `SELECT c.command_id AS id, c.delivery_id AS delivery_id FROM wake_command c
-	JOIN outbox o ON o.delivery_id = c.delivery_id
-	WHERE o.status IN ('delivered', 'cancelled') AND o.finished_at < ?
+	LEFT JOIN outbox o ON o.delivery_id = c.delivery_id
+	WHERE (o.id IS NULL OR (o.status IN ('delivered', 'cancelled') AND o.finished_at < ?))
 	AND NOT EXISTS (
 		SELECT 1 FROM wake_command u LEFT JOIN wake_command_result ur ON ur.command_id = u.command_id
 		WHERE u.delivery_id = c.delivery_id AND ur.command_id IS NULL
