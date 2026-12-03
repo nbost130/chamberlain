@@ -21,14 +21,6 @@ export const freshAlarms = {
 		title: "cancelled wake held news that may never be sent",
 		summary: `The wake ${id} was cancelled while its command ${seq} had no answer from T3. It may have landed, so the news it carried stays claimed by it and is NOT sent again (at most once): ${list(news)}. If the Steward never saw it, send it by hand.`,
 	}),
-	legacy: (ids: string[]): AlarmText => ({
-		title: "chamberlain found wakes an earlier build had sent over RPC",
-		summary: `${ids.length} wake${ids.length === 1 ? "" : "s"} may already have reached the Steward over RPC, which this build cannot confirm, so ${ids.length === 1 ? "it was" : "they were"} dead-lettered instead of being sent again by the webhook: ${list(ids)}. Look in the Steward thread, then "${selfCommand("wakes")} cancel <id>" if it landed or "${selfCommand("wakes")} retry <id>" if it did not.`,
-	}),
-	draining: (open: number): AlarmText => ({
-		title: "chamberlain is finishing fresh wakes with freshContext off",
-		summary: `${open} fresh wake command${open === 1 ? " has" : "s have"} no answer from T3 yet. freshContext is off, so nothing new is started fresh, but ${open === 1 ? "that command is" : "those commands are"} sent again, unchanged, until T3 answers. They are never sent by the webhook, which could send a wake twice.`,
-	}),
 	unavailable: (): AlarmText => ({
 		title: "chamberlain cannot send a fresh wake command",
 		summary:

@@ -1,0 +1,160 @@
+/**
+ * The startup guard of the fresh lane (#151, fix round 2; src/core/delivery/fresh-start.ts). There is no mode flip while the daemon runs. A daemon restarted
+ * in another mode than it died in, with a wake in flight under the old one, REFUSES to start, writes nothing, and says how to settle it by hand. The rig
+ * boots exactly as the daemon does: the guard first, and a refused start leaves the old mode up.
+ */
+import { describe, expect, test } from "bun:test";
+import { useFreshRig } from "../../testing/fresh-lane-fixtures.ts";
+import type { FreshRig } from "../../testing/fresh-relay-rig.ts";
+import { checkFreshStart } from "./fresh-start.ts";
+
+const { make, drain } = useFreshRig();
+
+/** Everything the database holds that a start could change. */
+const dump = (r: FreshRig) =>
+	JSON.stringify({
+		outbox: r.store.wakes.rows("all"),
+		held: r.store.wakes.held(),
+		commands: r.store.wakes.rows("all").flatMap((w) => r.store.fresh.commands(w.deliveryId)),
+		unresolved: r.store.fresh.unresolved(),
+		state: r.store.state.keys("").map((k) => [k, r.store.state.get(k)]),
+		items: r.store.items.list(),
+	});
+
+describe("turning freshContext off is refused while a command has no answer", () => {
+	test("the start is refused with the exact commands, nothing is written, and the lane goes on resending that very command", async () => {
+		const r = make();
+		r.enqueue("w1");
+		r.plan.t3.push("lost");
+		await r.pass();
+		const before = dump(r);
+		const why = checkFreshStart(r.store, "off");
+		expect(why?.summary).toContain("w1");
+		expect(why?.summary).toContain("fresh-check off");
+		expect(why?.summary).toContain("cancel <id>");
+		r.world.policy = "off";
+		r.restart();
+		expect(r.refusals).toHaveLength(1);
+		expect(String(r.world.policy)).toBe("every-wake");
+		expect(dump(r)).toBe(before);
+		await drain(r, 2);
+		expect(r.truth.messages).toHaveLength(1);
+		expect(r.truth.web).toHaveLength(0);
+		expect(r.row("w1")?.status).toBe("delivered");
+		// once the command is answered, off is allowed, and it is then main's own relay
+		r.world.policy = "off";
+		r.restart();
+		expect(r.refusals).toHaveLength(1);
+		expect(r.store.state.get("fresh-mode")).toBeUndefined();
+	});
+});
+
+describe("turning freshContext on is refused while a webhook or legacy wake is unsettled", () => {
+	test("a wake the webhook has been tried on refuses it, writes nothing, and names the checks; settled, the start goes through", async () => {
+		const r = make({ policy: "off" });
+		r.enqueue("w1");
+		r.plan.web.push("fail");
+		await r.pass();
+		expect(r.row("w1")).toMatchObject({ status: "pending", attempts: 1 });
+		const before = dump(r);
+		const why = checkFreshStart(r.store, "every-wake");
+		expect(why?.summary).toContain("w1");
+		expect(why?.summary).toContain("fresh-check on");
+		expect(why?.summary).toContain("wakes");
+		r.world.policy = "every-wake";
+		r.restart();
+		expect(r.refusals).toHaveLength(1);
+		expect(String(r.world.policy)).toBe("off");
+		expect(dump(r)).toBe(before);
+		await drain(r, 2);
+		expect(r.row("w1")?.status).toBe("delivered");
+		r.world.policy = "every-wake";
+		r.restart();
+		expect(r.refusals).toHaveLength(1);
+		expect(r.store.state.get("fresh-mode")).toBe("on");
+		r.enqueue("w2");
+		await r.pass();
+		expect(r.truth.messages).toHaveLength(1);
+	});
+
+	test("a wake an earlier build sent over RPC (its transport record, an attempt behind it) refuses it until it is cancelled", async () => {
+		const r = make({ policy: "off" });
+		r.enqueue("legacy");
+		r.store.wakes.beginAttempt(r.row("legacy")?.id as number, 5_000);
+		r.store.state.set("t3:wake-transport:legacy", { via: "rpc", at: 1, dispatchedAt: 2, thread: "steward-1" });
+		r.world.policy = "every-wake";
+		r.restart();
+		expect(r.refusals).toHaveLength(1);
+		expect(String(r.world.policy)).toBe("off");
+		r.cancel("legacy");
+		r.world.policy = "every-wake";
+		r.restart();
+		expect(r.refusals).toHaveLength(1);
+		expect(String(r.world.policy)).toBe("every-wake");
+	});
+
+	test("a wake never tried does not refuse it", () => {
+		const r = make({ policy: "off" });
+		r.enqueue("fresh-one");
+		expect(checkFreshStart(r.store, "every-wake")).toBeUndefined();
+	});
+});
+
+describe("the review's repro: rejection confirmed, restart off, SIGKILL after the webhook accepted, restart on", () => {
+	test("the last restart is refused, so the wake and its news never go over RPC as well; settled by hand, the start goes through", async () => {
+		const r = make();
+		r.hold("n1");
+		r.enqueue("w1");
+		r.plan.t3.push("reject");
+		await r.pass();
+		r.advance(16 * 60_000);
+		await r.pass();
+		expect(r.store.fresh.commands("w1")[0]?.result?.outcome).toBe("rejected");
+		// off is allowed: nothing is unanswered. The webhook accepts the wake and its news, and the daemon is killed.
+		r.world.policy = "off";
+		r.restart();
+		expect(r.refusals).toEqual([]);
+		r.advance(60_000);
+		r.crashAt("accepted");
+		await drain(r, 1);
+		expect(r.truth.web.map((w) => w.id)).toEqual(["w1"]);
+		// on again: refused, with the wake unsettled
+		r.world.policy = "every-wake";
+		r.restart();
+		expect(r.refusals).toHaveLength(1);
+		expect(String(r.world.policy)).toBe("off");
+		await drain(r, 3);
+		expect(r.row("w1")?.status).toBe("delivered");
+		expect(r.truth.messages).toHaveLength(0);
+		expect(new Set(r.truth.web.map((w) => w.id))).toEqual(new Set(["w1"]));
+		// now settled
+		r.world.policy = "every-wake";
+		r.restart();
+		expect(r.refusals).toHaveLength(1);
+		expect(String(r.world.policy)).toBe("every-wake");
+	});
+});
+
+describe("a clean start in each mode is unchanged, and a restart in the same mode is never refused", () => {
+	test("a fresh database starts on and off; on to on with a command unanswered and a wake handed to the webhook; off to off", async () => {
+		const on = make();
+		expect(on.refusals).toEqual([]);
+		expect(on.store.state.get("fresh-mode")).toBe("on");
+		on.enqueue("w1");
+		on.plan.t3.push("lost");
+		await on.pass();
+		on.enqueue("w2");
+		on.plan.t3.push("reject");
+		await on.pass();
+		on.restart();
+		on.restart();
+		expect(on.refusals).toEqual([]);
+		const off = make({ policy: "off" });
+		off.enqueue("w1");
+		await off.pass();
+		off.restart();
+		expect(off.refusals).toEqual([]);
+		expect(off.store.state.get("fresh-mode")).toBeUndefined();
+		expect(off.store.state.keys("fresh")).toEqual([]);
+	});
+});

@@ -70,7 +70,6 @@ test("the relay that runs the lane turns the claim on for its own connection whe
 		expect(lane.wakes.held().map((h) => h.deliveryId)).toEqual(["n1"]);
 		const wake = { ready: () => true, fresh: true as const, send: async () => ({ ok: true }) };
 		testRelay(lane, wake, {
-			freshLane: "mint",
 			freshContext: { policy: "every-wake", thresholdTokens: 1, state: dir },
 		});
 		expect(lane.wakes.held()).toEqual([]);

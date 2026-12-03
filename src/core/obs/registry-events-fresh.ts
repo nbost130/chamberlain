@@ -26,10 +26,8 @@ export const FRESH_EVENTS = {
 	"wake-command-failed": e("warn"),
 	/** A wake has a command T3 has not answered and its transport cannot send commands: it waits, never by the webhook. */
 	"wake-fresh-hold": e("warn"),
-	/** `freshContext` is off but a command is unanswered: the lane only finishes it. */
-	"fresh-draining": e("warn"),
-	/** Wakes an earlier build sent over RPC were dead-lettered instead of risking a second delivery by the webhook. */
-	"wake-legacy-fenced": e("warn"),
+	/** The daemon would not start: its freshContext mode does not match what is in flight (src/core/delivery/fresh-start.ts). */
+	"fresh-start-refused": e("error"),
 	/** `freshContext` is none of every-wake, threshold, off: the default (off) is used. */
 	"fresh-context-unknown-policy": e("warn"),
 } satisfies Record<string, EventSpec>;

@@ -10,6 +10,7 @@
  *   I3  a delivered wake has exactly one landed command (or, with the policy off, went by the webhook after every command was proven rejected), and
  *       exactly that command's news is delivered;
  *   I4  no row is ever updated: every command row and every result, once seen, reads the same for ever;
+ *   G   the daemon never runs off while a command has no answer, and a restart in another mode that the guard refuses leaves the old mode up;
  *   M1  a news item is in at most ONE message T3 holds, and a wake in at most one (T3 drops a replay);
  *   M2  the webhook never gets a wake with a command that has no result or landed;
  *   A1  one external alert per alarm key, whatever the restarts; a poison wake raises exactly one;
@@ -45,6 +46,8 @@ const newsIn = (text: string, id: string) => new RegExp(`news text ${id}(?![0-9]
 /** The reference model's checks: they read the outbox, the command rows and the rig's truth, never the relay's own state. */
 function check(r: FreshRig, m: Model, final: boolean): void {
 	const { wakes, news, seen } = m;
+	if (r.running() === "off" && r.store.fresh.unresolved().length)
+		throw new Error("G the daemon runs with freshContext off while a command has no answer");
 	const claimed = new Map<string, number>();
 	for (const id of wakes) {
 		const cmds = r.store.fresh.commands(id);
@@ -96,9 +99,7 @@ function check(r: FreshRig, m: Model, final: boolean): void {
 	}
 	const counts = new Map<string, number>();
 	// The lane's own alarms (the webhook path's preflight alarms repeat per outage, as they always did).
-	for (const k of r.alerts.filter((k) =>
-		/^(wake-(crashing|rejected|unresolved|news-cancelled|legacy-fenced)|fresh-draining)/.test(k),
-	))
+	for (const k of r.alerts.filter((k) => /^wake-(crashing|rejected|unresolved|news-cancelled)/.test(k)))
 		counts.set(k, (counts.get(k) ?? 0) + 1);
 	for (const [k, n] of counts) if (n > 1) throw new Error(`A1 the alert ${k} ran ${n} times`);
 	if (final) checkEnd(r, wakes, news);
@@ -147,7 +148,7 @@ const MUST_REACH = [
 	"wake-command-landed",
 	"wake-command-rejected",
 	"wake-command-failed",
-	"fresh-draining",
+	"fresh-start-refused",
 	"alert:wake-crashing",
 	"alert:wake-rejected",
 	"alert:wake-news-cancelled",
@@ -219,7 +220,7 @@ function step(r: FreshRig, g: G, c: Model): void {
 		["retry", 4],
 		["switch", 2],
 		["poison", 2],
-		["policy", 1],
+		["policy", 4],
 		["notready", 3],
 	] as const);
 	if (kind === "wake" || kind === "handoff") {

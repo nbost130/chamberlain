@@ -16,7 +16,6 @@ import type { Inspector } from "../../core/adapter/adapter-inspect.ts";
 import { setting } from "../../core/config/layout.ts";
 import type { ServerEntry } from "../../core/config/servers.ts";
 import type { Gate } from "../../core/decide/hold.ts";
-import { freshLaneMode, parseFreshPolicy } from "../../core/steward/fresh-context.ts";
 import { WAKE_PROMPT_FILE } from "../../embedded.ts";
 import { t3Brief } from "./brief.ts";
 import { probeT3Builder } from "./builder-probe.ts";
@@ -148,10 +147,10 @@ const deskLane = (env: AdapterEnv): NonNullable<Adapter["alertDesk"]> => ({
 });
 
 /**
- * The Steward's wake, chosen ONCE, when the adapter is made (`freshLaneMode`, steward/fresh-context.ts, the same answer the relay is built from):
- *  - the fresh lane is on, or a command T3 has not answered must still be finished: the bare webhook with the command path beside it (fresh-send.ts);
- *  - otherwise `freshContext` is off and the wake is main's own transport, byte for byte: the webhook inside the transport-record decorator
- *    (fresh-wake.ts), held to a constant "off", which reads any saved record and settles it exactly as it always did. No fresh table is read by it.
+ * The Steward's wake, chosen ONCE, from the frozen `freshContext` the daemon read once and also built the relay from (`env.freshContext`):
+ *  - on: the bare webhook with the command path beside it (fresh-send.ts);
+ *  - off (or absent): main's own transport, byte for byte: the webhook inside the transport-record decorator (fresh-wake.ts), held to a constant
+ *    "off", which reads any saved record and settles it exactly as it always did. No fresh table is read by it.
  */
 const stewardWake = (env: AdapterEnv, srv: T3Server) => {
 	const web = modelWake(
@@ -160,7 +159,7 @@ const stewardWake = (env: AdapterEnv, srv: T3Server) => {
 		"steward",
 	);
 	const template = () => (existsSync(WAKE_PROMPT_FILE) ? readFileSync(WAKE_PROMPT_FILE, "utf8") : "");
-	if (freshLaneMode(env.store, parseFreshPolicy(setting("freshContext", env.conf)).policy))
+	if (env.freshContext && env.freshContext.policy !== "off")
 		return commandWake(web, {
 			template,
 			canSend: () => readToken(env.conf, srv.operateTokenFile) !== undefined,

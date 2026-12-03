@@ -27,7 +27,9 @@ async function passOnce(r: Ctx): Promise<string[]> {
 			logUnrouted(r, row);
 			continue;
 		}
-		if (!ready.has(l) || r.owed.has(row.id) || (r.notBefore.get(row.id) ?? -Infinity) > r.clock()) continue;
+		// A fresh command T3 has not answered is resent over RPC, which does not need the webhook the lane's readiness is about.
+		const sendable = ready.has(l) || r.fresh?.awaiting(l, row);
+		if (!sendable || r.owed.has(row.id) || (r.notBefore.get(row.id) ?? -Infinity) > r.clock()) continue;
 		const sent = await serially(r, () => send(r, l, row));
 		for (const s of sent) out.push(...s.members.map((m) => m.deliveryId));
 	}

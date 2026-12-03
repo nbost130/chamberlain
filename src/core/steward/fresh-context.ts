@@ -151,17 +151,3 @@ export function continuityNote(state: string, problems: string[]): string {
 		`Before this wake ends, write every loop you hold to ${openLoopsPath(state)} (at most ${OPEN_LOOPS_CAP} bytes) and the operator's last few messages with your replies to ${recentConversationPath(state)} (about 20 lines, at most ${RECENT_CONVERSATION_CAP} bytes). Never put a token, password, key or credential URL in either. Wakes start fresh once both are written.`,
 	].join("\n");
 }
-
-/**
- * Which fresh lane a relay is built with, decided ONCE by whoever builds it (the daemon for the relay, the adapter for the Steward's wake: the same
- * inputs, the same answer): "mint" when the policy is on; "drain" when it is off but a command T3 has not answered must still be finished, by that same
- * command and never by the webhook; and undefined for an off policy with nothing unanswered, which is main's own relay and wake, with no fresh or legacy
- * reader reachable from either. This is the only read of the fresh tables an off policy ever makes, and it happens once, before the relay exists.
- */
-export function freshLaneMode(
-	store: { fresh: { unresolved(): readonly unknown[] } } | undefined,
-	policy: FreshPolicy,
-): "mint" | "drain" | undefined {
-	if (policy !== "off") return "mint";
-	return store && store.fresh.unresolved().length > 0 ? "drain" : undefined;
-}

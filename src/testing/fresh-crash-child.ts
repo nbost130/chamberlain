@@ -61,7 +61,6 @@ const wake = {
 const { relay } = testRelay(store, wake, {
 	gate: () => "busy",
 	freshContext: { policy: "every-wake", thresholdTokens: 120_000, state: dir },
-	freshLane: "mint",
 	rightsInline: true,
 	rightsNow: async () => ({
 		steward: "steward-1",

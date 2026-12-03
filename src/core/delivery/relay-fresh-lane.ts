@@ -28,11 +28,11 @@ import type { GenSnapshot } from "../steward/steward-gens.ts";
 import type { WakeCommand } from "../store/store-fresh.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import { commandSeed, finalSendMessage } from "./deliver.ts";
+import { mayMint } from "./fresh-start.ts";
 import { land } from "./relay-compose.ts";
 import { type Carried, type Ctx, type InlineRights, type Lane, raise } from "./relay-ctx.ts";
 import { type FreshStart, fitFresh } from "./relay-fresh.ts";
 import { freshAlarms } from "./relay-fresh-alarms.ts";
-import { fenceLegacy } from "./relay-fresh-legacy.ts";
 import { ownText } from "./relay-prereq.ts";
 
 /** How long a command may wait unresolved, measured from its immutable `created_at`, before its alarm. */
@@ -55,8 +55,8 @@ type MintArgs = {
 export type FreshLane = {
 	/** Consecutive unanswered tries of each wake (by row id), for the pause between them. In memory: a restart tries every pending wake at once, each try still idempotent. */
 	fails: Map<number, number>;
-	/** New commands are minted: the policy is on. False while the lane only finishes commands T3 has not answered (freshContext was turned off). */
-	minting: boolean;
+	/** Whether the wake has a command T3 has not answered: it is resent whatever the webhook's readiness (the relay's pass asks). */
+	awaiting(l: Lane, row: OutboxRow): boolean;
 	/** Whether the lane owns this wake for a new try: it has a command, or it has never been tried (any other wake has a webhook history and keeps it). */
 	eligible(row: OutboxRow): boolean;
 	/** The wake has a command T3 has not answered: send that very command again, whatever else changed. Undefined when it has none. */
@@ -214,10 +214,16 @@ function leave(r: Ctx, row: OutboxRow): void {
 	if (r.store.fresh.commands(row.deliveryId).length > 0) r.store.fresh.leave(row.deliveryId, r.clock());
 }
 
+/** The wake's last command, when T3 has not answered it. */
+function openCommand(r: Ctx, deliveryId: string): WakeCommand | undefined {
+	const last = r.store.fresh.commands(deliveryId).at(-1);
+	return last && !last.result ? last : undefined;
+}
+
 /** The wake has a command T3 has not answered: send that very command again. Never the webhook: this wake may have landed already, and only its command can say. */
 async function resume(r: Ctx, lane: FreshLane, l: Lane, row: OutboxRow): Promise<OutboxRow[] | undefined> {
-	const open = r.store.fresh.commands(row.deliveryId).at(-1);
-	if (!open || open.result) return undefined;
+	const open = openCommand(r, row.deliveryId);
+	if (!open) return undefined;
 	if (!l.wake.fresh) {
 		if (!r.reported.has(`fresh-unavailable:${row.deliveryId}`)) {
 			r.reported.add(`fresh-unavailable:${row.deliveryId}`);
@@ -246,7 +252,7 @@ function fitted(r: Ctx, a: MintArgs): { text: string; event: string; fields: Rec
 /** The wake is composed and goes fresh: its command is minted with the attempt (one transaction) and tried. */
 async function mint(r: Ctx, lane: FreshLane, a: MintArgs): Promise<OutboxRow[] | undefined> {
 	const { l, row, snap } = a;
-	if (!lane.minting || !snap?.thread || !a.want) return undefined;
+	if (!snap?.thread || !a.want) return undefined;
 	const fit = fitted(r, a);
 	if (!fit) return undefined;
 	const seq = (r.store.fresh.commands(row.deliveryId).at(-1)?.seq ?? 0) + 1;
@@ -281,24 +287,11 @@ function scanOne(r: Ctx, c: WakeCommand): void {
 	}
 }
 
-/**
- * Whether the lane may give this wake a command: it has never been tried; or its last command has no result (it is resent, not replaced); or its last
- * command was proven rejected and NOTHING ELSE has tried the wake since (its `lastAttemptAt` is still the one the rejection recorded). Any other
- * attempt (the webhook's, while freshContext was off and the lane could write nothing, or after the lane handed the wake over: `leave`) means the
- * wake may already have landed another way, and it is never given another command.
- */
-function mayMint(r: Ctx, row: OutboxRow): boolean {
-	if (r.store.fresh.left(row.deliveryId)) return false;
-	const last = r.store.fresh.commands(row.deliveryId).at(-1);
-	if (!last) return row.attempts === 0 && row.lastAttemptAt === undefined;
-	return !last.result || (last.result.outcome === "rejected" && row.lastAttemptAt === last.result.lastAttemptAt);
-}
-
-function createLane(r: Ctx, minting: boolean): FreshLane {
+function createLane(r: Ctx): FreshLane {
 	const lane: FreshLane = {
 		fails: new Map(),
-		minting,
-		eligible: (row) => minting && mayMint(r, row),
+		eligible: (row) => mayMint(r.store, row),
+		awaiting: (l, row) => !l.desk && openCommand(r, row.deliveryId) !== undefined,
 		resume: (l, row, prerequisite) => (prerequisite || l.desk ? Promise.resolve(undefined) : resume(r, lane, l, row)),
 		mint: async (a) => {
 			const out = await mint(r, lane, a);
@@ -313,20 +306,15 @@ function createLane(r: Ctx, minting: boolean): FreshLane {
 }
 
 /**
- * Called once, when the relay is built (it holds the lock). Without `freshLane` it does nothing at all. With it: fences what an earlier build left
- * (relay-fresh-legacy.ts: only here, never on the off path, where main's own transport settles its records), makes the claim on the news visible to this
- * connection, and starts the lane (minting only for "mint").
+ * Called once, when the relay is built (it holds the lock). Without `freshContext` on it does nothing at all: the relay is main's own, with no lane and no
+ * read of a fresh table. With it, the claim on the news is made visible to this connection and the lane starts. The value is the one the daemon read once
+ * and froze (daemon.ts), the same one the adapter was built from, and the startup guard (fresh-start.ts) has already refused any restart whose mode does
+ * not match what is in flight, so there is nothing to finish, fence or drain here.
  */
 export function withFresh(r: Ctx): Ctx {
-	const mode = r.d.freshLane;
-	if (!mode) return r;
-	fenceLegacy(r);
+	const cfg = r.d.freshContext;
+	if (!cfg || cfg.policy === "off") return r;
 	r.store.fresh.claimNews();
-	r.fresh = createLane(r, mode === "mint");
-	if (mode === "drain") {
-		const open = r.store.fresh.unresolved().length;
-		r.d.log("fresh-draining", { unresolved: open });
-		raise(r, "fresh-draining", freshAlarms.draining(open));
-	}
+	r.fresh = createLane(r);
 	return r;
 }

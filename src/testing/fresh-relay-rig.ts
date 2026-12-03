@@ -11,15 +11,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { type CrashStep, setCrashHook } from "../core/crash.ts";
 import { commandSeed, type WakeResult } from "../core/delivery/deliver.ts";
+import { checkFreshStart, recordFreshStart } from "../core/delivery/fresh-start.ts";
 import { type PrepareReason, preparationFailed } from "../core/delivery/preflight.ts";
 import type { Relay } from "../core/delivery/relay.ts";
 import { repeatEvery } from "../core/items/notification.ts";
-import {
-	type FreshPolicy,
-	freshLaneMode,
-	openLoopsPath,
-	recentConversationPath,
-} from "../core/steward/fresh-context.ts";
+import { type FreshPolicy, openLoopsPath, recentConversationPath } from "../core/steward/fresh-context.ts";
 import { rightsEpoch } from "../core/steward/rights-sent.ts";
 import type { Store } from "../core/store/store.ts";
 import { testRelay } from "./relay.ts";
@@ -76,7 +72,7 @@ export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 	 * crashes it each time). `noCommands`: the transport cannot render a command (no operate token or template).
 	 */
 	const world = {
-		/** The policy the NEXT process starts with: turning freshContext off is a restart. */
+		/** The policy the NEXT process asks to start with: turning freshContext on or off is a restart, and the guard may refuse it (`refusals`). */
 		policy: o.policy ?? ("every-wake" as FreshPolicy),
 		busy: false,
 		noCommands: false,
@@ -126,8 +122,6 @@ export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 		const { relay } = testRelay(guarded, wake, {
 			gate: () => (world.busy ? "busy" : "idle"),
 			freshContext: { policy: world.policy, thresholdTokens: 120_000, state: root },
-			// Chosen once per start, as the daemon does: a restart with the policy off and nothing unanswered is main's own relay.
-			...(freshLaneMode(store, world.policy) ? { freshLane: freshLaneMode(store, world.policy) } : {}),
 			rightsInline: true,
 			rightsNow: async () => ({
 				steward: "steward-1",
@@ -207,7 +201,27 @@ export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 		full: true as const,
 		epoch: rightsEpoch(store),
 	});
-	inst = start();
+	/** The policy of the process that is up. */
+	let running: FreshPolicy = world.policy;
+	/** The reasons the guard refused a start, as the daemon would have refused it. */
+	const refusals: string[] = [];
+	/**
+	 * A start as the daemon makes it: the guard (fresh-start.ts) first. Refused, nothing is written and the old mode stays (an operator turning the setting back,
+	 * or settling the wakes it names); otherwise the mode is recorded and the process starts.
+	 */
+	function boot(): Instance {
+		const refusal = checkFreshStart(store, world.policy);
+		if (refusal) {
+			refusals.push(refusal.title);
+			events.push({ e: "fresh-start-refused", id: undefined });
+			world.policy = running;
+		} else {
+			recordFreshStart(store, world.policy);
+			running = world.policy;
+		}
+		return start();
+	}
+	inst = boot();
 	const row = (id: string) => store.wakes.find(id);
 
 	return {
@@ -279,8 +293,11 @@ export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 		restart() {
 			inst.dead = true;
 			crashAt = undefined;
-			inst = start();
+			inst = boot();
 		},
+		refusals,
+		/** The policy of the process that is up (a refused start leaves the old one). */
+		running: () => running,
 		close() {
 			setCrashHook(undefined);
 			rmSync(root, { recursive: true, force: true });
