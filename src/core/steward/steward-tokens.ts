@@ -11,10 +11,10 @@
  * Nothing here keeps any text: a segment is its key, its kind and numbers. See docs/steward-health.md, "Tokens per wake".
  */
 import { createReadStream } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import type { Transcript } from "../adapter/adapter-inspect.ts";
+import { NO_TRANSCRIPT, type Transcript } from "../adapter/adapter-inspect.ts";
 import type { StewardMeterRead } from "../adapter/steward-meter.ts";
 import type { Store } from "../store/store.ts";
 import type { WakeUsage } from "../store/store-records.ts";
@@ -108,6 +108,37 @@ type UsageState = { at: string; path?: string; retry?: string[] };
 
 type UsageDeps = { store: Store; find: () => Promise<Transcript>; now?: () => number };
 
+/** How far back the first run looks for earlier wake sessions, and how many session files one run reads at most. */
+const FIRST_LOOKBACK_MS = 24 * 60 * 60_000;
+const MAX_SESSIONS_PER_RUN = 200;
+const OVERLAP_MS = 10 * 60_000;
+
+/**
+ * The Steward transcripts in `dir` written since `since`, newest first: a fresh-context wake (#151) is a new session, so a wake is no longer in
+ * "the current transcript or the one before it". A file counts only if its text names a wake header, so another session in the same project
+ * folder is never read into the usage rows.
+ */
+async function recentStewardTranscripts(dir: string, since: number): Promise<string[]> {
+	const names = (await readdir(dir)).filter((f) => f.endsWith(".jsonl"));
+	const dated = await Promise.all(
+		names.map(async (f) => ({
+			path: join(dir, f),
+			at: (await stat(join(dir, f)).catch(() => undefined))?.mtimeMs ?? 0,
+		})),
+	);
+	const recent = dated
+		.filter((f) => f.at >= since)
+		.sort((a, b) => b.at - a.at)
+		.slice(0, MAX_SESSIONS_PER_RUN);
+	const wakes = await Promise.all(
+		recent.map(async (f) => {
+			const text = await readFile(f.path, "utf8").catch(() => "");
+			return text.includes("[chamberlain] ") || text.includes("[t3-wake] ") ? f.path : undefined;
+		}),
+	);
+	return wakes.filter((p): p is string => p !== undefined);
+}
+
 /** Reads and stores one transcript. A failed read is reported, and an earlier transcript that is not gone is kept for the next run. */
 async function collectTranscript(
 	store: Store,
@@ -127,10 +158,20 @@ async function collectTranscript(
 
 /** One run: the earlier transcripts still owed, then the current one. What it could not read comes back, and the run's state is saved. */
 async function collectUsage(deps: UsageDeps, now: number, prior: UsageState | undefined): Promise<string[]> {
-	const t = await deps.find();
+	let t: Transcript;
+	try {
+		t = await deps.find();
+	} catch (e) {
+		// The Steward's provider keeps no native transcript: not a failure, nothing to read, and the turn records meter it.
+		if ((e as { code?: string }).code === NO_TRANSCRIPT) return [];
+		throw e;
+	}
 	const earlier = [...(prior?.retry ?? []), ...(prior?.path ? [prior.path] : [])].filter((p) => p !== t.path);
+	const since = prior ? Date.parse(prior.at) - OVERLAP_MS : now - FIRST_LOOKBACK_MS;
+	const recent = await recentStewardTranscripts(dirname(t.path), since).catch(() => [] as string[]);
 	const out = { retry: [] as string[], failed: [] as string[] };
-	for (const p of [...new Set(earlier), t.path]) await collectTranscript(deps.store, p, t, out);
+	for (const p of [...new Set([...earlier, ...recent.filter((p) => p !== t.path), t.path])])
+		await collectTranscript(deps.store, p, t, out);
 	deps.store.state.set(USAGE_KEY, {
 		at: new Date(now).toISOString(),
 		path: t.path,

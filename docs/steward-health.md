@@ -80,6 +80,12 @@ when recorded, and the source. The collector reads recent turns across provider 
 retired Steward thread. Reads use bounded, read-only SQLite snapshots. Missing counters have no numeric value. A
 projection with a changed schema reports that turn records are unavailable.
 
+Two collectors run when `stewardTokens` is on. The turn records above are provider-neutral and are kept as `steward-meter:` rows in the
+`state` table. A Claude Code Steward also has a native transcript, and that collector fills the table `steward_wake_usage` with what a turn
+record lacks: the model requests per wake and the context size at the first and last of them (`context_start`, `context_end`). Under
+fresh-context wakes every wake is its own session, so each run reads every Steward transcript written since the last run, not only the
+current one. A Steward whose provider keeps no Claude transcript is skipped without an error.
+
 | T3 driver | Turn spend counters | Repeat thread reads | Own transcript / format hook | Context |
 | --- | --- | --- | --- | --- |
 | Claude Code (`claudeAgent`) | Reported when complete | Yes | Available with a native session and, for format, a configured hook | Projection |
