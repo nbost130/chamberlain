@@ -686,6 +686,12 @@ CREATE TABLE wake_command_result (
 	outcome TEXT NOT NULL CHECK (outcome IN ('landed', 'rejected')),
 	at INTEGER NOT NULL
 );
+-- A wake whose commands were all proven rejected may still go by the webhook (freshContext turned off, or it does not fit). The webhook can accept a post
+-- and its reply be lost, so from the moment the relay lets such a wake go that way it is never given another command: one transport after that.
+CREATE TABLE wake_command_left (
+	delivery_id TEXT PRIMARY KEY,
+	at INTEGER NOT NULL
+);
 `,
 	},
 ];

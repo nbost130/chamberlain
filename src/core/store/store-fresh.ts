@@ -45,6 +45,10 @@ export interface FreshStore {
 	record(commandId: string, outcome: CommandOutcome, at: number): boolean;
 	/** Binds a landed command's news, exactly its `newsIds`, as one delivered row, in the caller's transaction. Throws when an item is not held. */
 	bindNews(c: WakeCommand, now: number): OutboxRow | undefined;
+	/** Records that the wake left the lane for the webhook: it is never given another command. Written BEFORE the webhook attempt is counted. */
+	leave(deliveryId: string, at: number): void;
+	/** Whether the wake left the lane. */
+	left(deliveryId: string): boolean;
 	/** Deletes the commands of wakes that ended before `before` (delivered or cancelled with every command resolved) and their results. */
 	prune(before: number): number;
 }

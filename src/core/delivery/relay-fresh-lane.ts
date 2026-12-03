@@ -204,6 +204,14 @@ function commandOf(a: MintArgs, text: string, seq: number, now: number): Omit<Wa
 	};
 }
 
+/**
+ * The wake goes on by the webhook (the gate calls this when no command was minted): if it has commands they were all proven rejected, and the webhook
+ * can accept a post whose reply is lost, so the wake is marked, BEFORE that attempt is counted, as never to be given another command.
+ */
+function leave(r: Ctx, row: OutboxRow): void {
+	if (r.store.fresh.commands(row.deliveryId).length > 0) r.store.fresh.leave(row.deliveryId, r.clock());
+}
+
 /** The wake has a command T3 has not answered: send that very command again. Never the webhook: this wake may have landed already, and only its command can say. */
 async function resume(r: Ctx, lane: FreshLane, l: Lane, row: OutboxRow): Promise<OutboxRow[] | undefined> {
 	const open = r.store.fresh.commands(row.deliveryId).at(-1);
@@ -277,9 +285,14 @@ function createLane(r: Ctx, minting: boolean): FreshLane {
 		minting,
 		eligible: (row) =>
 			minting &&
+			!r.store.fresh.left(row.deliveryId) &&
 			((row.attempts === 0 && row.lastAttemptAt === undefined) || r.store.fresh.commands(row.deliveryId).length > 0),
 		resume: (l, row, prerequisite) => (prerequisite || l.desk ? Promise.resolve(undefined) : resume(r, lane, l, row)),
-		mint: (a) => mint(r, lane, a),
+		mint: async (a) => {
+			const out = await mint(r, lane, a);
+			if (!out) leave(r, a.row);
+			return out;
+		},
 		scan: () => {
 			for (const c of r.store.fresh.unresolved()) scanOne(r, c);
 		},

@@ -22,7 +22,7 @@ const SELECT = `SELECT c.*, r.outcome AS outcome, r.at AS result_at FROM wake_co
 	LEFT JOIN wake_command_result r ON r.command_id = c.command_id`;
 
 /** Commands whose wake ended before `?` with every command of the wake resolved. */
-const PRUNABLE = `SELECT c.command_id AS id FROM wake_command c
+const PRUNABLE = `SELECT c.command_id AS id, c.delivery_id AS delivery_id FROM wake_command c
 	JOIN outbox o ON o.delivery_id = c.delivery_id
 	WHERE o.status IN ('delivered', 'cancelled') AND o.finished_at < ?
 	AND NOT EXISTS (
@@ -74,11 +74,14 @@ function bindNews(c: Db, cmd: WakeCommand, now: number): OutboxRow | undefined {
 
 function prune(c: Db, before: number): number {
 	return c.tx(() => {
-		const ids = c.all(PRUNABLE, before).map((r) => r.id as string);
+		const rows = c.all(PRUNABLE, before);
+		const ids = rows.map((r) => r.id as string);
+		const gone = new Set(rows.map((r) => r.delivery_id as string));
 		for (const id of ids) {
 			c.run("DELETE FROM wake_command_result WHERE command_id = ?", id);
 			c.run("DELETE FROM wake_command WHERE command_id = ?", id);
 		}
+		for (const id of gone) c.run("DELETE FROM wake_command_left WHERE delivery_id = ?", id);
 		return ids.length;
 	});
 }
@@ -94,6 +97,10 @@ export const makeFresh = (c: Db, claims: Claims): FreshStore => ({
 			outcome,
 			at,
 		).changes === 1,
+	leave: (deliveryId, at) => {
+		c.run("INSERT OR IGNORE INTO wake_command_left (delivery_id, at) VALUES (?, ?)", deliveryId, at);
+	},
+	left: (deliveryId) => c.one("SELECT 1 AS x FROM wake_command_left WHERE delivery_id = ?", deliveryId) !== undefined,
 	bindNews: (cmd, now) => bindNews(c, cmd, now),
 	prune: (before) => prune(c, before),
 });

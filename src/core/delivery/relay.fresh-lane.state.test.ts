@@ -71,6 +71,30 @@ describe("fresh ownership through a restart with the policy off", () => {
 	});
 });
 
+describe("one transport after a wake leaves the lane (seed 163141 of the model)", () => {
+	test("a wake T3 rejected and the webhook then accepted, its reply lost, is never given a command when fresh is turned on again", async () => {
+		const r = make();
+		r.enqueue("w2");
+		r.plan.t3.push("reject");
+		await r.pass();
+		// freshContext off: the very same command is asked once more, T3's receipt proves the rejection, and the wake goes by the webhook
+		r.world.policy = "off";
+		r.restart();
+		r.crashAt("accepted");
+		await drain(r, 3);
+		expect(r.truth.web.map((w) => w.id)).toEqual(["w2"]);
+		expect(r.store.fresh.left("w2")).toBe(true);
+		expect(r.row("w2")?.status).toBe("pending");
+		// the policy comes back on: the wake is sent again, by the webhook, never by a second command
+		r.world.policy = "every-wake";
+		r.restart();
+		await drain(r, 3);
+		expect(r.truth.messages).toHaveLength(0);
+		expect(r.store.fresh.commands("w2")).toHaveLength(1);
+		expect(r.row("w2")?.status).toBe("delivered");
+	});
+});
+
 describe("the legacy transport records of #152 and #154", () => {
 	const seedLegacy = (r: FreshRig) => {
 		r.store.state.set("t3:wake-transport", {

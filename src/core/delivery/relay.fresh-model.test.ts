@@ -191,7 +191,10 @@ async function schedule(seed: number): Promise<void> {
 		tally(r);
 	} catch (e) {
 		throw new Error(
-			`model seed=${seed} failed: ${(e as Error).message}\nschedule so far:\n  ${trace.join("\n  ")}\nalerts: ${r.alerts.join(", ")}`,
+			`model seed=${seed} failed: ${(e as Error).message}\nschedule so far:\n  ${trace.join("\n  ")}\nalerts: ${r.alerts.join(", ")}\ncommands: ${JSON.stringify(wakes.map((id) => [id, r.row(id)?.status, r.row(id)?.attempts, r.store.fresh.commands(id).map((c) => [c.seq, c.result?.outcome ?? "open"])]))}\nwebhook: ${r.truth.web.map((w) => w.id).join(", ")}\nevents: ${r.events
+				.slice(-40)
+				.map((x) => `${x.e}:${String(x.id)}`)
+				.join(" ")}`,
 		);
 	} finally {
 		r.close();
