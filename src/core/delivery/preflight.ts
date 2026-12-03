@@ -22,17 +22,18 @@ export const preparationFailed = (reason: PrepareReason): PrepareFailure => ({
 	detail: PREFLIGHT_DETAILS[reason].slice(0, 120),
 });
 
-type Prepare = (threadId?: string, target?: string) => Promise<PrepareResult>;
+type Prepare = (threadId?: string, target?: string, deliveryId?: string) => Promise<PrepareResult>;
 
 /** Enforce the detail allowlist even if an adapter accidentally puts raw text in its result or throws. */
 export async function prepareSafely(
 	transport: { prepare?: Prepare },
 	threadId?: string,
 	target?: string,
+	deliveryId?: string,
 ): Promise<PrepareResult> {
 	try {
 		if (!transport.prepare) return { ok: true };
-		const result = await transport.prepare(threadId, target);
+		const result = await transport.prepare(threadId, target, deliveryId);
 		if (result.ok === true) return { ok: true };
 		const reason = PREPARE_REASONS.includes(result.reason) ? result.reason : "unknown";
 		const delay = result.retryAfterMs;

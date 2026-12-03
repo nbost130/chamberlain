@@ -16,6 +16,7 @@ import type { Inspector } from "../../core/adapter/adapter-inspect.ts";
 import { setting } from "../../core/config/layout.ts";
 import type { ServerEntry } from "../../core/config/servers.ts";
 import type { Gate } from "../../core/decide/hold.ts";
+import { parseFreshPolicy } from "../../core/steward/fresh-context.ts";
 import { WAKE_PROMPT_FILE } from "../../embedded.ts";
 import { t3Brief } from "./brief.ts";
 import { probeT3Builder } from "./builder-probe.ts";
@@ -145,6 +146,9 @@ const stewardWake = (env: AdapterEnv, srv: T3Server) =>
 			send: createRpcWakeSend({ server: srv, conf: env.conf }),
 			landed: (thread, id) => rpcWakeLanded(t3StateDbPath(), thread, id),
 			transports: wakeTransports(env.store),
+			enabled: () => parseFreshPolicy(setting("freshContext", env.conf)).policy !== "off",
+			live: (id) => ["pending", "dead_letter"].includes(env.store?.wakes.find(id)?.status ?? ""),
+			attempts: (id) => env.store?.wakes.find(id)?.attempts ?? 1,
 			log: env.log,
 		},
 	);

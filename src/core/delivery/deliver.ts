@@ -33,7 +33,7 @@ export type WakeTransport = {
 	/** Capture the destination before async preparation, including transports without a Steward generation. */
 	target?: () => string | undefined;
 	/** Async capability/configuration preflight. Failure retains work without spending a delivery attempt. */
-	prepare?: (threadId?: string, target?: string) => Promise<PrepareResult>;
+	prepare?: (threadId?: string, target?: string, deliveryId?: string) => Promise<PrepareResult>;
 	/**
 	 * One attempt, with its own deadline. Optional `target` pins the URL to the send's generation snapshot (B1). `freshContext` asks the
 	 * backend to start this wake on a new session, without the thread's earlier conversation; only a transport that says `fresh` is asked,

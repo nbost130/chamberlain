@@ -124,7 +124,9 @@ describe("the two files and the pointer", () => {
 		const d = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);
 		dirs.push(d);
 		writeFileSync(recentConversationPath(d), "fine\n");
+		const longScheme = `${"abcdefghijklmnopqrstuvwx"}://${"user"}:${"pa55word"}@example.com/x`;
 		const userinfo = [
+			longScheme,
 			`https://${"user"}:${"pa55word"}@example.com/repo`,
 			`ssh://${"tok3n"}@example.com`,
 			`postgres://${"app"}:${"hunter2"}@db:5432/x`,

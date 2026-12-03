@@ -19,7 +19,7 @@ export async function prepared(
 	}
 	if (state === "wait") return false;
 	if (!l.wake.prepare) return true;
-	const result = await prepareSafely(l.wake, destination.threadId, destination.target);
+	const result = await prepareSafely(l.wake, destination.threadId, destination.target, row.deliveryId);
 	if (!r.d.lock.held()) return false;
 	if (result.ok) {
 		r.preflightReasons.delete(row.id);
