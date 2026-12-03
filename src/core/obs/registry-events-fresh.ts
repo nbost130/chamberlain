@@ -10,6 +10,6 @@ export const FRESH_EVENTS = {
 	"wake-fresh-fallback": e("warn"),
 	/** An unanswered fresh send was found in the thread: the wake landed, and is delivered without a second send. */
 	"wake-fresh-landed": e("info"),
-	/** `freshContext` is none of every-wake, threshold, off: the default is used. */
+	/** `freshContext` is none of every-wake, threshold, off: the default (off) is used. */
 	"fresh-context-unknown-policy": e("warn"),
 } satisfies Record<string, EventSpec>;

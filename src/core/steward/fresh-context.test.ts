@@ -27,18 +27,18 @@ const cfg = (policy: FreshConfig["policy"]): FreshConfig => ({
 });
 
 describe("the policy setting", () => {
-	test("defaults to every-wake, with a 120k threshold", () => {
-		expect(DEFAULT_FRESH_POLICY).toBe("every-wake");
+	test("defaults to off, with a 120k threshold", () => {
+		expect(DEFAULT_FRESH_POLICY).toBe("off");
 		expect(DEFAULT_FRESH_TOKENS).toBe(120_000);
-		expect(parseFreshPolicy(undefined)).toEqual({ policy: "every-wake" });
-		expect(parseFreshPolicy("  ")).toEqual({ policy: "every-wake" });
+		expect(parseFreshPolicy(undefined)).toEqual({ policy: "off" });
+		expect(parseFreshPolicy("  ")).toEqual({ policy: "off" });
 	});
 	test("takes exactly the three names, case-insensitively", () => {
 		for (const p of FRESH_POLICIES) expect(parseFreshPolicy(p).policy).toBe(p);
 		expect(parseFreshPolicy("OFF").policy).toBe("off");
 	});
 	test("a value that is none of them is the default, and is reported", () => {
-		expect(parseFreshPolicy("always")).toEqual({ policy: "every-wake", unknown: "always" });
+		expect(parseFreshPolicy("always")).toEqual({ policy: "off", unknown: "always" });
 	});
 });
 

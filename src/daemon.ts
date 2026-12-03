@@ -151,7 +151,7 @@ function overheadTick(store: ReturnType<typeof defaultStore>, log: Logger) {
 }
 
 /**
- * The fresh-context policy (`freshContext`: every-wake, threshold or off; default every-wake) with its threshold (`freshContextTokens`, default 120000),
+ * The fresh-context policy (`freshContext`: every-wake, threshold or off; default off) with its threshold (`freshContextTokens`, default 120000),
  * and the two files a fresh start reads, made if missing. See src/core/steward/fresh-context.ts.
  */
 function freshContextConfig(log: Logger): FreshConfig {

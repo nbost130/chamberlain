@@ -7,16 +7,17 @@
  *   steward-recent-conversation.md the operator's last few direct messages and the Steward's replies (about 20 lines), updated after each exchange
  *
  * The policy (`freshContext` in config.json, CHAMBERLAIN_FRESH_CONTEXT):
- *   every-wake  (default) every Chamberlain wake starts fresh. The operator's own messages are not wakes, so they continue the session.
+ *   off         (default) no wake is sent fresh: the webhook path as it was before #151, and the rollback. The default stays here until the
+ *                         transport follow-up is reviewed clean and one live fresh wake has gone to a test thread (R117).
+ *   every-wake            every Chamberlain wake starts fresh. The operator's own messages are not wakes, so they continue the session.
  *   threshold             a wake starts fresh only when the session's context is at or over `freshContextTokens` (default 120000).
- *   off                   no wake is sent fresh: the old behaviour, and the rollback.
  */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
 import { RULES } from "../obs/scrub.ts";
 
 export type FreshPolicy = "every-wake" | "threshold" | "off";
 export const FRESH_POLICIES: readonly FreshPolicy[] = ["every-wake", "threshold", "off"];
-export const DEFAULT_FRESH_POLICY: FreshPolicy = "every-wake";
+export const DEFAULT_FRESH_POLICY: FreshPolicy = "off";
 export const DEFAULT_FRESH_TOKENS = 120_000;
 
 /** What the relay needs to decide a wake: the policy, the threshold and the state directory the two files live in. */

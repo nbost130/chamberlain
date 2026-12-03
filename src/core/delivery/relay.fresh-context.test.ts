@@ -36,15 +36,26 @@ function stateDir(over: { openLoops?: string; recent?: string } = {}): string {
 }
 const STATE = stateDir();
 const cfg = (o: Partial<FreshConfig> = {}): FreshConfig => ({
-	policy: DEFAULT_FRESH_POLICY,
+	policy: "every-wake",
 	thresholdTokens: 120_000,
 	state: STATE,
 	...o,
 });
 
 describe("fresh-context wakes", () => {
-	test("on by default: the default policy is every-wake, and a wake goes with freshContext", async () => {
-		expect(DEFAULT_FRESH_POLICY).toBe("every-wake");
+	test("off by default: with the default policy no wake is sent fresh, no pointer is added and the rights record is left alone", async () => {
+		expect(DEFAULT_FRESH_POLICY).toBe("off");
+		const r = inlineWorld({ freshContext: cfg({ policy: DEFAULT_FRESH_POLICY }) });
+		r.pointer("w1");
+		r.pointer("w2");
+		await r.relay().pass();
+		await r.relay().pass();
+		expect(r.posts.every((p) => p.opts === undefined)).toBe(true);
+		expect(r.posts.some((p) => p.message.includes(openLoopsPath(STATE)))).toBe(false);
+		expect(r.events.some((e) => e.event.startsWith("wake-fresh"))).toBe(false);
+	});
+
+	test("every-wake, when configured, sends a wake with freshContext", async () => {
 		const r = inlineWorld({ freshContext: cfg() });
 		r.pointer("w1");
 		await r.relay().pass();

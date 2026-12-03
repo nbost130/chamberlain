@@ -210,7 +210,7 @@ Safety regressions cover stale recovered-source failures, unreadable source hold
 
 | Criterion | Falsifier and probe |
 | --- | --- |
-| FRESH-1 | The default policy is not `every-wake`, a wake under it is not sent with `freshContext`, or `off` still sends one fresh or adds the pointer. `bun test src/core/delivery/relay.fresh-context.test.ts src/core/steward/fresh-context.test.ts` |
+| FRESH-1 | The default policy is not `off` (R117: the default stays `off`, the webhook path as before, until the follow-up issue's done-condition is met), a wake under the default is sent fresh or gets the pointer, `every-wake` when configured is not sent with `freshContext`, or `off` still sends one fresh or adds the pointer. `bun test src/core/delivery/relay.fresh-context.test.ts src/core/steward/fresh-context.test.ts` |
 | FRESH-2 | A fresh wake is sent without the rights in full, without the pointer to both files, a hand-off or an unreadable-rights wake goes fresh, or a transport that cannot start fresh is asked. `bun test src/core/delivery/relay.fresh-context.test.ts` |
 | FRESH-3 | `threshold` resets under the line, fails to reset at it, or resets on a size nobody read. `bun test src/core/steward/fresh-context.test.ts src/core/delivery/relay.fresh-context.test.ts` |
 | FRESH-4 | A fresh wake over RPC repeats through the webhook after an unknown outcome, is lost after a refusal, or carries different text than the wake task would. `bun test src/adapters/t3/fresh-wake.test.ts` |
