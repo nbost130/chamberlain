@@ -8,6 +8,10 @@ export const FRESH_EVENTS = {
 	"wake-fresh-skipped": e("info"),
 	/** A fresh send that was certainly not sent went through the webhook as an ordinary wake. */
 	"wake-fresh-fallback": e("warn"),
+	/** A send sent nothing and settled nothing (a transport waiting on the backend's own record): the attempt was given back, the row waits. */
+	"deliver-waiting": e("info"),
+	/** A wake at its attempt limit that no send was ever started for got its attempt back instead of being dead-lettered. */
+	"deliver-attempt-refunded": e("info"),
 	/** An unanswered fresh send was found in the thread: the wake landed, and is delivered without a second send. */
 	"wake-fresh-landed": e("info"),
 	/** `freshContext` is none of every-wake, threshold, off: the default (off) is used. */

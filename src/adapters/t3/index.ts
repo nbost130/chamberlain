@@ -104,15 +104,28 @@ function stewardReads(env: AdapterEnv): Pick<Adapter, "stewardProbe" | "stewardM
 	};
 }
 
-/** Which transport each wake's delivery id uses, kept in the database under this adapter's own key (a restart must not forget it), or in memory without one. */
-const WAKE_TRANSPORT_KEY = "t3:wake-transport";
-function wakeTransports(store: AdapterEnv["store"]): Transports {
-	let memory: Record<string, TransportRecord> = {};
+/** Which transport each wake's delivery id uses: one record per wake in the database under this adapter's own keys (a restart must not forget it), or in memory without a store. */
+const WAKE_TRANSPORT_PREFIX = "t3:wake-transport:";
+export function wakeTransports(store: AdapterEnv["store"]): Transports {
+	const memory = new Map<string, TransportRecord>();
+	if (!store) {
+		return {
+			get: (id) => memory.get(id),
+			put: (id, rec) => void memory.set(id, rec),
+			sweep: (drop) => {
+				for (const [id, rec] of memory) if (drop(id, rec)) memory.delete(id);
+			},
+		};
+	}
+	const { state } = store;
 	return {
-		read: () => (store ? (store.state.get<Record<string, TransportRecord>>(WAKE_TRANSPORT_KEY) ?? {}) : memory),
-		write: (all) => {
-			if (store) store.state.set(WAKE_TRANSPORT_KEY, all);
-			else memory = all;
+		get: (id) => state.get<TransportRecord>(`${WAKE_TRANSPORT_PREFIX}${id}`),
+		put: (id, rec) => state.set(`${WAKE_TRANSPORT_PREFIX}${id}`, rec),
+		sweep: (drop) => {
+			for (const key of state.keys(WAKE_TRANSPORT_PREFIX)) {
+				const rec = state.get<TransportRecord>(key);
+				if (rec && drop(key.slice(WAKE_TRANSPORT_PREFIX.length), rec)) state.delete(key);
+			}
 		},
 	};
 }
@@ -148,7 +161,7 @@ const stewardWake = (env: AdapterEnv, srv: T3Server) =>
 			transports: wakeTransports(env.store),
 			enabled: () => parseFreshPolicy(setting("freshContext", env.conf)).policy !== "off",
 			live: (id) => ["pending", "dead_letter"].includes(env.store?.wakes.find(id)?.status ?? ""),
-			attempts: (id) => env.store?.wakes.find(id)?.attempts ?? 1,
+			earlier: (id) => env.store?.wakes.find(id)?.lastAttemptAt !== undefined,
 			log: env.log,
 		},
 	);

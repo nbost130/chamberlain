@@ -30,7 +30,7 @@ describe("the fresh wake transport", () => {
 		expect(w.rpcSends[0]!.text).toContain("hello");
 		expect(w.seenAtSend[0]).toMatchObject({ via: "rpc" });
 		expect(w.seenAtSend[0]?.dispatchedAt).toBeUndefined();
-		expect(w.transports.read().d1?.dispatchedAt).toBeDefined();
+		expect(w.transports.get("d1")?.dispatchedAt).toBeDefined();
 	});
 
 	test("with no thread in the send, the Steward's own thread is used", async () => {
@@ -44,7 +44,7 @@ describe("the fresh wake transport", () => {
 			const w = world({ rpc: [{ outcome }] });
 			expect((await w.wake.send("d1", "hello", { ...FRESH, target: "https://hook" })).ok).toBe(true);
 			expect(w.webSends).toEqual([{ id: "d1", message: "hello", opts: { target: "https://hook" } }]);
-			expect(w.transports.read().d1).toMatchObject({ via: "webhook" });
+			expect(w.transports.get("d1")).toMatchObject({ via: "webhook" });
 			await w.wake.send("d1", "hello", FRESH);
 			expect(w.rpcSends).toHaveLength(1);
 			expect(w.webSends).toHaveLength(2);
@@ -136,7 +136,7 @@ describe("one transport per delivery id (fix round 2)", () => {
 			},
 		);
 		await expect(boom.send("d9", "x", {})).rejects.toThrow("socket");
-		expect(w.transports.read().d9).toMatchObject({ via: "webhook" });
+		expect(w.transports.get("d9")).toMatchObject({ via: "webhook" });
 	});
 });
 

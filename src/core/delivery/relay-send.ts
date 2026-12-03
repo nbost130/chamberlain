@@ -3,7 +3,7 @@ import { crashPoint } from "../crash.ts";
 import { alarms } from "../messages.ts";
 import { loadRightsSent, needsRights, rightsFirstKey, rightsGap, rightsStateKey } from "../steward/rights-sent.ts";
 import type { GenSnapshot } from "../steward/steward-gens.ts";
-import { encodedSendBytes, exceedsEncodedCap, TRANSFER_DIGEST_MAX_BYTES } from "../steward/steward-types.ts";
+import { exceedsEncodedCap } from "../steward/steward-types.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import type { Posted } from "./relay.ts";
 import { landWith, previewCarry, withNews } from "./relay-carry.ts";
@@ -33,6 +33,7 @@ import {
 	unreadableRights,
 	withInlineRights,
 } from "./relay-prereq.ts";
+import { atLimit, held, refuseOversized } from "./relay-refuse.ts";
 
 /**
  * One attempt of one row: counted and committed first, then the POST. The rows delivered: any prerequisite sent ahead of it, then the
@@ -48,10 +49,7 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 	if (!(await prepared(r, l, row, { threadId: snap?.thread, target }))) return [];
 	if (!r.d.lock.held()) return [];
 	if (!l.desk && !sameGen(snap, readSnap(r))) return [];
-	if (row.attempts >= r.max) {
-		deadLetter(r, l, row, row.attempts);
-		return [];
-	}
+	if (row.attempts >= r.max && atLimit(r, l, row)) return [];
 	// Encoded replay bound at the send gate: refuse on finalSendMessage size before rights/CAS/POST (R2).
 	if (exceedsEncodedCap(row.message, row.deliveryId)) {
 		refuseOversized(r, l, row);
@@ -105,30 +103,6 @@ async function posted(
 	return res.ok ? accepted(r, p) : refused(r, p);
 }
 
-/** Dead-letter an oversized pending row without POSTing; raise the bound alarm once. */
-function refuseOversized(r: Ctx, l: Lane, row: OutboxRow): void {
-	const maxBytes = TRANSFER_DIGEST_MAX_BYTES;
-	const transfer = row.kind === "transfer";
-	const event = transfer ? "transfer-oversized-dead-letter" : "digest-oversized-dead-letter";
-	const alarmKey = transfer ? "transfer-oversized" : "digest-oversized";
-	const alarmText = transfer
-		? alarms.transferOversized([row.deliveryId], maxBytes)
-		: alarms.digestOversized([row.deliveryId], maxBytes);
-	if (r.store.wakes.finish(row.id, "dead_letter", r.clock())) {
-		r.d.log(event, {
-			deliveryId: row.deliveryId,
-			bytes: encodedSendBytes(row.message, row.deliveryId),
-			maxBytes,
-		});
-		r.notBefore.delete(row.id);
-		r.owed.delete(row.id);
-		if (!r.reported.has(row.deliveryId)) {
-			r.reported.add(row.deliveryId);
-			raise(r, l.akey(alarmKey), alarmText);
-		}
-	}
-}
-
 /** The transport accepted the POST: the row is owed its delivered commit, which lands now (the rows delivered include it only if it did). */
 function accepted(r: Ctx, { l, row, n, res, before, inline, carried }: Posted): OutboxRow[] {
 	crashPoint("accepted");
@@ -138,14 +112,22 @@ function accepted(r: Ctx, { l, row, n, res, before, inline, carried }: Posted): 
 	r.notBefore.delete(row.id);
 	r.d.log("delivered", deliveredLog(l, row, n, res));
 	// The rights and the held news that rode in this POST are recorded in the SAME commit as the wake (relay-carry.ts `landWith`), and on every retry of it.
-	const landing: Landing = { l, ...(inline ? { inline } : {}), ...(carried ? { carried } : {}) };
+	// A wake settled by an earlier attempt's receipt sent nothing now: the rights and news this text would have carried were not sent, and stay owed.
+	const sent = !res.settled;
+	const landing: Landing = {
+		l,
+		...(inline && sent ? { inline } : {}),
+		...(carried && sent ? { carried } : {}),
+	};
 	r.landing.set(row.id, landing);
 	return landWith(r, row, landing) ? [...before, row] : before;
 }
 
 /** The POST failed: the attempt stays counted, attempt_gen is cleared, the failure may raise the alarm, and the row is dead-lettered at the cap or waits its pause. */
-function refused(r: Ctx, { l, row, n, res, before }: Posted): OutboxRow[] {
+function refused(r: Ctx, p: Posted): OutboxRow[] {
+	const { l, row, n, res, before } = p;
 	r.store.tx(() => r.store.steward.clearAttemptGen(row.id));
+	if (res.unsent) return held(r, p);
 	r.d.log("deliver-error", {
 		deliveryId: row.deliveryId,
 		attempt: n,

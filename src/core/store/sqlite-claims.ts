@@ -164,6 +164,10 @@ export function makeState(c: Db): Store["state"] {
 		delete(key) {
 			c.run("DELETE FROM state WHERE key = ?", key);
 		},
+		keys: (prefix) =>
+			c
+				.all("SELECT key FROM state WHERE substr(key, 1, ?) = ? ORDER BY key", prefix.length, prefix)
+				.map((r) => r.key as string),
 		update: <T>(key: string, fn: (prior: T | undefined) => T | undefined) =>
 			c.tx(() => {
 				const next = fn(parse<T>(c.one("SELECT value FROM state WHERE key = ?", key)?.value));

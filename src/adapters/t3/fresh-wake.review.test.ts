@@ -5,8 +5,7 @@ import { LANDING_GRACE_MS, type TransportRecord } from "./fresh-wake.ts";
 
 describe("#153: the review findings", () => {
 	const DAY = 24 * 60 * 60_000;
-	const seed = (w: ReturnType<typeof world>, id: string, rec: TransportRecord) =>
-		w.transports.write({ ...w.transports.read(), [id]: rec });
+	const seed = (w: ReturnType<typeof world>, id: string, rec: TransportRecord) => w.transports.put(id, rec);
 
 	test("finding 1: a crash after the dispatch was recorded, with T3's record unreadable, holds the wake before any attempt is counted, however long it lasts", async () => {
 		const w = world({ landed: ["unknown", "unknown", "unknown"] });
@@ -47,7 +46,7 @@ describe("#153: the review findings", () => {
 		seed(w, "old", { via: "webhook", at: w.clock.t });
 		w.clock.t += 4 * DAY;
 		await w.wake.send("other", "x", {});
-		expect(w.transports.read().old).toMatchObject({ via: "webhook" });
+		expect(w.transports.get("old")).toMatchObject({ via: "webhook" });
 		await w.wake.send("old", "hello", FRESH);
 		expect(w.rpcSends).toEqual([]);
 		expect(w.webSends.map((x) => x.id)).toEqual(["other", "old"]);
@@ -58,16 +57,16 @@ describe("#153: the review findings", () => {
 		seed(w, "done", { via: "webhook", at: w.clock.t });
 		w.clock.t += 2 * DAY;
 		await w.wake.send("a", "x", {});
-		expect(w.transports.read().done).toBeDefined();
+		expect(w.transports.get("done")).toBeDefined();
 		w.clock.t += 2 * DAY;
 		await w.wake.send("b", "x", {});
-		expect(w.transports.read().done).toBeUndefined();
+		expect(w.transports.get("done")).toBeUndefined();
 	});
 
 	test("finding 3: after a Steward switch the earlier dispatch is looked for in the thread it went to, not the new one", async () => {
 		const w = world({ rpc: [{ outcome: "unknown" }], landed: ["yes"] });
 		await w.wake.send("d1", "hello", { freshContext: true, thread: "old-thread" });
-		expect(w.transports.read().d1).toMatchObject({ thread: "old-thread" });
+		expect(w.transports.get("d1")).toMatchObject({ thread: "old-thread" });
 		const res = await w.wake.send("d1", "hello", { freshContext: true, thread: "new-thread" });
 		expect(res.ok).toBe(true);
 		expect(w.landedAsked).toEqual(["old-thread"]);
@@ -81,7 +80,7 @@ describe("#153: the review findings", () => {
 		expect((await w.wake.send("d1", "hello", { freshContext: true, thread: "new-thread" })).ok).toBe(true);
 		expect(w.landedAsked).toEqual(["old-thread"]);
 		expect(w.rpcSends.map((x) => x.thread)).toEqual(["old-thread", "new-thread"]);
-		expect(w.transports.read().d1).toMatchObject({ thread: "new-thread" });
+		expect(w.transports.get("d1")).toMatchObject({ thread: "new-thread" });
 	});
 
 	test("off: a wake with no record goes by the webhook exactly as before, even when the relay asks fresh, and nothing is written", async () => {
@@ -89,7 +88,7 @@ describe("#153: the review findings", () => {
 		expect((await w.wake.send("d1", "hello", { ...FRESH, target: "https://hook" })).ok).toBe(true);
 		expect(w.rpcSends).toEqual([]);
 		expect(w.webSends).toEqual([{ id: "d1", message: "hello", opts: { target: "https://hook" } }]);
-		expect(w.transports.read()).toEqual({});
+		expect(w.records()).toEqual({});
 	});
 
 	test("off: a wake already on record as RPC stays on it until it is settled", async () => {
@@ -99,13 +98,22 @@ describe("#153: the review findings", () => {
 		expect(w.webSends).toEqual([]);
 	});
 
-	test("switched on while a wake is retrying: a wake with attempts behind it and no record went by webhook, and stays there", async () => {
-		const w = world({ enabled: true, attempts: () => 2 });
+	test("switched on while a wake is retrying: preparing a wake that has attempts behind it and no record puts it on the webhook, where it stays", async () => {
+		const w = world({ enabled: true, earlier: () => true });
+		expect(await w.wake.prepare?.("gen-thread", undefined, "d1")).toEqual({ ok: true });
+		expect(w.transports.get("d1")).toMatchObject({ via: "webhook" });
 		await w.wake.send("d1", "hello", FRESH);
 		expect(w.rpcSends).toEqual([]);
-		expect(w.transports.read().d1).toMatchObject({ via: "webhook" });
-		const first = world({ enabled: true, attempts: () => 1 });
+		expect(w.webSends).toHaveLength(1);
+		const first = world({ enabled: true, earlier: () => false });
+		await first.wake.prepare?.("gen-thread", undefined, "d2");
 		await first.wake.send("d2", "hello", FRESH);
 		expect(first.rpcSends).toHaveLength(1);
+	});
+
+	test("off with attempts behind it: preparing writes nothing", async () => {
+		const w = world({ enabled: false, earlier: () => true });
+		await w.wake.prepare?.("gen-thread", undefined, "d1");
+		expect(w.records()).toEqual({});
 	});
 });

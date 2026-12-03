@@ -176,10 +176,7 @@ function retryWake(c: Db, id: string): OutboxStatus | "oversized" | undefined {
 		// Oversized frozen payloads must not re-enter the send path (R2): leave them dead_letter.
 		// Distinct from success (which also returns the prior "dead_letter") so the CLI can refuse clearly (R3).
 		if (exceedsEncodedCap(r.message, r.deliveryId)) return "oversized";
-		c.run(
-			"UPDATE outbox SET status = 'pending', attempts = 0, last_attempt_at = NULL, finished_at = NULL WHERE id = ?",
-			r.id,
-		);
+		c.run("UPDATE outbox SET status = 'pending', attempts = 0, finished_at = NULL WHERE id = ?", r.id);
 		return r.status;
 	});
 }
@@ -218,6 +215,9 @@ export const makeWakes = (c: Db): Store["wakes"] => ({
 		"delivered",
 	known: (id) => knownWake(c, id),
 	beginAttempt: (id, now, expectGen) => beginAttemptRow(c, id, now, expectGen),
+	refundAttempt: (id) => {
+		c.run("UPDATE outbox SET attempts = attempts - 1 WHERE id = ? AND status = 'pending' AND attempts > 0", id);
+	},
 	finish: (id, status, now) =>
 		c.run("UPDATE outbox SET status = ?, finished_at = ? WHERE id = ? AND status = 'pending'", status, now, id)
 			.changes === 1,

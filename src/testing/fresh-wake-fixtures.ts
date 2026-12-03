@@ -6,6 +6,20 @@ export const TEMPLATE = "/steward-wake\n\nhook\n\n{{body.message}}\n\nDelivery i
 export const FRESH = { freshContext: true, thread: "gen-thread" } satisfies WakeSendOptions;
 export type Step = { outcome: WakeSend["outcome"]; dispatches?: boolean };
 
+/** Per-wake records in a map: what the adapter keeps in the database, one record per delivery id. */
+function memTransports(map = new Map<string, TransportRecord>(), writes: { id: string }[] = []): Transports {
+	return {
+		get: (id) => map.get(id),
+		put: (id, rec) => {
+			writes.push({ id });
+			map.set(id, rec);
+		},
+		sweep: (drop) => {
+			for (const [id, rec] of map) if (drop(id, rec)) map.delete(id);
+		},
+	};
+}
+
 /** A transport pair over ONE set of persisted records, so a "restart" is a second `make()` over the same `transports`. */
 export function world(
 	over: {
@@ -15,7 +29,7 @@ export function world(
 		transports?: Transports;
 		enabled?: boolean;
 		live?: (id: string) => boolean;
-		attempts?: (id: string) => number;
+		earlier?: (id: string) => boolean;
 		prepare?: WakeTransport["prepare"];
 	} = {},
 ) {
@@ -23,8 +37,8 @@ export function world(
 	const rpcSends: { thread: string; text: string; seed: string; fresh: boolean }[] = [];
 	const events: string[] = [];
 	const clock = { t: 1_000_000 };
-	let memory: Record<string, TransportRecord> = {};
-	const transports: Transports = over.transports ?? { read: () => memory, write: (a) => (memory = a) };
+	const memory = new Map<string, TransportRecord>();
+	const transports: Transports = over.transports ?? memTransports(memory);
 	const rpc = [...(over.rpc ?? [])];
 	const web = [...(over.web ?? [])];
 	const landed = [...(over.landed ?? [])];
@@ -43,7 +57,7 @@ export function world(
 				}
 			: {}),
 		send: async (id, message, opts) => {
-			seenAtSend.push(transports.read()[id]);
+			seenAtSend.push(transports.get(id));
 			webSends.push({ id, message, opts });
 			return web.shift() ?? { ok: true, status: 202 };
 		},
@@ -53,7 +67,7 @@ export function world(
 			template: () => TEMPLATE,
 			steward: () => "steward-thread",
 			send: async (thread, text, seed, o) => {
-				seenAtSend.push(transports.read()[seed]);
+				seenAtSend.push(transports.get(seed));
 				rpcSends.push({ thread, text, seed, fresh: o.fresh });
 				const step = rpc.shift() ?? { outcome: "sent" };
 				if (step.dispatches ?? step.outcome !== "unsent") o.onDispatch();
@@ -65,10 +79,24 @@ export function world(
 			},
 			...("enabled" in over ? { enabled: () => over.enabled !== false } : {}),
 			...(over.live ? { live: over.live } : {}),
-			...(over.attempts ? { attempts: over.attempts } : {}),
+			...(over.earlier ? { earlier: over.earlier } : {}),
 			transports,
 			now: () => clock.t,
 			log: (e) => events.push(e),
 		});
-	return { wake: make(), make, webSends, rpcSends, events, clock, transports, seenAtSend, landedAsked, prepareCalls };
+	return {
+		wake: make(),
+		make,
+		webSends,
+		rpcSends,
+		events,
+		clock,
+		transports,
+		memory,
+		/** Every record on disk, by delivery id. */
+		records: () => Object.fromEntries(memory),
+		seenAtSend,
+		landedAsked,
+		prepareCalls,
+	};
 }
