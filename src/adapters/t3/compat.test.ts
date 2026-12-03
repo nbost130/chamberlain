@@ -14,6 +14,12 @@ describe("compatWarning", () => {
 		expect(compatWarning({ ...ok, serverVersion: "0.2.0" })).toContain("T3 0.2.0 is outside");
 		expect(compatWarning({ ...ok, serverVersion: "1.0.0" })).toContain("outside");
 	});
+	test("the builds the fleet runs are inside the range, and anything newer than the newest proven build warns (#161)", () => {
+		for (const serverVersion of ["0.1.13-nightly.20261125.5258", "0.1.14-nightly.20261201.5580"])
+			expect(compatWarning({ ...ok, serverVersion })).toBeUndefined();
+		for (const serverVersion of ["0.1.14-nightly.20261202.5600", "0.1.14", "0.1.15-nightly.20261210.1", "0.2.0"])
+			expect(compatWarning({ ...ok, serverVersion })).toContain(`T3 ${serverVersion} is outside the tested range`);
+	});
 	test("a different protocol warns even when the version is fine", () => {
 		expect(compatWarning({ ...ok, orchestrationProtocolVersion: 3 })).toContain("orchestration protocol 3, not 2");
 		expect(compatWarning({ serverVersion: T3_TESTED.min })).toContain("orchestration protocol undefined");

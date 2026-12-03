@@ -32,14 +32,11 @@ const tokenFile = env.CHAMBERLAIN_T3_CONTRACT_TOKEN_FILE ?? "";
 
 type Answer = { ok: true } | { ok: false; exit: unknown; error: string };
 
-/** One raw `orchestration.dispatchCommand`, as the relay's transport makes it (daemon-signed, fresh, queued), on a socket of its own. */
-async function dispatch(token: string, threadId: string, seed: string, text: string): Promise<Answer> {
+/** One raw `orchestration.dispatchCommand` of a command, on a socket of its own. */
+async function send(token: string, command: Record<string, unknown>): Promise<Answer> {
 	const rpc = await connect(origin, token);
 	try {
-		await rpc.request(
-			"orchestration.dispatchCommand",
-			messageCommand({ threadId, text, seed, identity: "daemon", freshContext: true }),
-		);
+		await rpc.request("orchestration.dispatchCommand", command);
 		return { ok: true };
 	} catch (e) {
 		return { ok: false, exit: e instanceof RpcFailure ? e.exit : undefined, error: String(e).slice(0, 300) };
@@ -48,6 +45,10 @@ async function dispatch(token: string, threadId: string, seed: string, text: str
 		rpc.fail();
 	}
 }
+
+/** The message dispatch as the relay's transport makes it (daemon-signed, fresh, queued). */
+const dispatch = (token: string, threadId: string, seed: string, text: string): Promise<Answer> =>
+	send(token, messageCommand({ threadId, text, seed, identity: "daemon", freshContext: true }));
 
 /** The messages of a thread whose id is the one a seed fixes. */
 async function holds(token: string, threadId: string, seed: string): Promise<{ id: string; text: string }[]> {
@@ -109,16 +110,38 @@ describe.skipIf(!on)("the T3 contract of the fresh lane (live, opt-in)", () => {
 	test("a rejected command answers an ordinary error first and previously rejected after: the decoder reads exactly that", async () => {
 		const s = seed("rejected");
 		const id = stableId(`cmd\0${s}`);
-		// a thread that does not exist: T3 rejects the command and keeps the receipt
-		const missing = `contract-missing-${randomUUID()}`;
-		const first = await dispatch(token, missing, s, "contract: rejected");
+		// A command T3 refuses AFTER it has loaded the thread: it asks to resume from a run the thread never had. T3 keeps a receipt of that refusal.
+		// (A thread that does not exist is not this case on T3 0.1.13: the projection fails to load before any receipt is kept; see the next test.)
+		const refused = (text: string) =>
+			send(token, {
+				...messageCommand({ threadId: thread, text, seed: s, identity: "daemon", freshContext: true }),
+				manualContinuationOfRunId: `no-such-run-${s}`,
+			});
+		const first = await refused("contract: rejected");
 		expect(first.ok).toBe(false);
 		if (!first.ok) expect(previouslyRejected(first.exit, id)).toBe(false);
-		const second = await dispatch(token, missing, s, "contract: rejected");
+		const second = await refused("contract: rejected");
 		expect(second.ok).toBe(false);
 		if (!second.ok) expect(previouslyRejected(second.exit, id)).toBe(true);
 		// and it does not read as proof for any other command id
 		if (!second.ok) expect(previouslyRejected(second.exit, stableId(`cmd\0${s}-other`))).toBe(false);
+		// the refused command left no message behind
+		expect(await holds(token, thread, s)).toHaveLength(0);
+	});
+
+	test("a thread that does not exist is refused, and no answer to it is ever read as proof of rejection", async () => {
+		const s = seed("missing");
+		const id = stableId(`cmd\0${s}`);
+		const missing = `contract-missing-${randomUUID()}`;
+		// Whether T3 keeps a receipt for this refusal depends on the build (0.1.13 keeps none), so only the safe side is asserted:
+		// the first answer is never a proof, and a second one is a proof only when T3 says so in the structure the decoder reads.
+		const first = await dispatch(token, missing, s, "contract: missing");
+		expect(first.ok).toBe(false);
+		if (!first.ok) expect(previouslyRejected(first.exit, id)).toBe(false);
+		const second = await dispatch(token, missing, s, "contract: missing");
+		expect(second.ok).toBe(false);
+		if (!second.ok && previouslyRejected(second.exit, id))
+			expect(JSON.stringify(second.exit)).toContain("OrchestratorCommandPreviouslyRejectedError");
 	});
 });
 

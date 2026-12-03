@@ -10,9 +10,12 @@
 import { setting } from "../../core/config/layout.ts";
 
 export const T3_TESTED = {
-	/** Oldest and newest T3 server version exercised, inclusive. */
+	/**
+	 * Oldest and newest T3 server version exercised, inclusive. Moved only by the procedure in docs/COMPATIBILITY.md ("Moving the tested range"):
+	 * `max` is the newest build the live checks passed on, written in full, so a later nightly or the stable release of that number warns.
+	 */
 	min: "0.1.8",
-	max: "0.1.9",
+	max: "0.1.14-nightly.20261201.5580",
 	/** The orchestration protocol the daemon speaks (`orchestrationProtocol=2` on the socket). */
 	orchestrationProtocol: 2,
 } as const;

@@ -95,8 +95,8 @@ reads them to open the release pull request and write `CHANGELOG.md`, so write t
 - **Names.** A name for a table, column, state, mode, config key, log event or feature is the industry term when one exists for the same concept (check the sources in [docs/GLOSSARY.md](docs/GLOSSARY.md)), and every new name gets a glossary entry in the same change: its definition, the standard term it follows or why it is Chamberlain's own, and a source link.
 - **Private files.** A file holding a token, URL, command or address must be refused unless it is mode 0600.
 - **T3 internals.** A new dependency on T3's database or on an undocumented command belongs in the T3 adapter, in the Compatibility
-  section of `docs/COMPATIBILITY.md` and in `docs/upstream-asks.md`. Bump `T3_TESTED` in `src/adapters/t3/compat.ts` only after running the
-  suite against that T3 version.
+  section of `docs/COMPATIBILITY.md` and in `docs/upstream-asks.md`. Bump `T3_TESTED` in `src/adapters/t3/compat.ts` only by the procedure in
+  `docs/COMPATIBILITY.md` ("Moving the tested range"): the live checks against that T3 version.
 - **No personal setup.** Nothing that names a person, host, repository or private tool belongs anywhere in the repository. Make it a
   config value, or an example under `examples/`.
 - **Wake text is data to the Steward.** Anything from a thread (titles, messages, check output) must reach it fenced as
