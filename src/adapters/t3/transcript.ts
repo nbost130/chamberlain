@@ -4,7 +4,7 @@
  * Steward has such a transcript: any other provider is reported as unavailable, never as healthy.
  */
 import { Database } from "bun:sqlite";
-import type { Transcript } from "../../core/adapter/adapter-inspect.ts";
+import { NO_TRANSCRIPT, type Transcript } from "../../core/adapter/adapter-inspect.ts";
 import { thread as stewardThread } from "../../core/config/layout.ts";
 import { shellThreadRead } from "../../core/steward/steward-thread-reads.ts";
 
@@ -28,7 +28,7 @@ export function resolveSteward(dbPath: string, conf: string): { thread: string; 
 			typeof s.cwd !== "string" ||
 			!s.cwd.startsWith("/")
 		)
-			throw Error("Steward Claude identity unavailable");
+			throw Object.assign(Error("Steward Claude identity unavailable"), { code: NO_TRANSCRIPT });
 		return { thread, session, project: s.cwd.replace(/[^a-zA-Z0-9]/g, "-") };
 	} finally {
 		db.close();

@@ -1,7 +1,7 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { useCoreEngineFixtures } from "../../testing/core-engine-fixtures.ts";
 import { createFakeAdapter } from "../../testing/fake-adapter.ts";
-import type { StewardProbe } from "../adapter/adapter-inspect.ts";
+import { NO_TRANSCRIPT, type StewardProbe } from "../adapter/adapter-inspect.ts";
 import { parseContextGuard } from "../config/context-guard.ts";
 import { parseConfigDoc } from "../config/layout-schema.ts";
 import { preparationFailed } from "../delivery/preflight.ts";
@@ -42,13 +42,11 @@ function known(tokens: number, extra: Partial<StewardProbe> = {}): StewardProbe 
 const alerts = (r: ReturnType<typeof rig>, prefix: string) =>
 	r.events.filter((e) => e.event === "alarm" && String(e.key).startsWith(prefix));
 
-test("the normal housekeeping tick collects turn rows without resolving a native transcript", async () => {
+test("the normal housekeeping tick collects turn rows when the Steward has no native transcript, and that is not an error", async () => {
 	const adapter = createFakeAdapter({ capabilities: ["stewardProbe", "stewardMeter", "transcriptPath"] });
 	adapter.probe = known(75_000);
-	let transcriptCalls = 0;
 	adapter.transcriptPath = async () => {
-		transcriptCalls++;
-		throw Error("native history unavailable");
+		throw Object.assign(Error("Steward Claude identity unavailable"), { code: NO_TRANSCRIPT });
 	};
 	adapter.stewardMeter = () => ({
 		rows: [
@@ -68,7 +66,6 @@ test("the normal housekeeping tick collects turn rows without resolving a native
 	await r.engine.tick();
 	expect(r.store.usage.list()).toMatchObject([{ session: SESSION, wakeKey: "1", source: "turn record" }]);
 	expect(readHealth(r.store)?.verdict).toBe("OK");
-	expect(transcriptCalls).toBe(0);
 	expect(r.events.some((e) => e.event === "steward-usage-error")).toBe(false);
 });
 

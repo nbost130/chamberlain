@@ -190,6 +190,8 @@ describe("the daemon's collector", () => {
 		});
 		await tick();
 		expect(store.usage.list({ session })).toHaveLength(10);
+		// A session written since is read in the same run even before it is the current one (a fresh-context wake starts a new session, #151).
+		expect(store.usage.list({ session: "cccccccc-cccc-cccc-cccc-cccccccccccc" })).toHaveLength(10);
 		// The old session grows, then the Steward hands off before the next hourly run.
 		appendFileSync(
 			old,
@@ -198,7 +200,6 @@ describe("the daemon's collector", () => {
 		current = next;
 		now += USAGE_INTERVAL_MS / 2;
 		await tick();
-		expect(store.usage.list({ session: "cccccccc-cccc-cccc-cccc-cccccccccccc" })).toHaveLength(0);
 		now += USAGE_INTERVAL_MS;
 		await tick();
 		expect(store.usage.list({ session: "cccccccc-cccc-cccc-cccc-cccccccccccc" })).toHaveLength(10);

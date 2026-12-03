@@ -4,6 +4,7 @@
  * state database (read-only), posts questions to the configured Decisions model with T3 RPC, and, where the page has been
  * granted an operate token, answers cards and renames the Decisions thread through T3's own commands.
  */
+import { existsSync, readFileSync } from "node:fs";
 import type {
 	Adapter,
 	AdapterEntry,
@@ -15,18 +16,21 @@ import type { Inspector } from "../../core/adapter/adapter-inspect.ts";
 import { setting } from "../../core/config/layout.ts";
 import type { ServerEntry } from "../../core/config/servers.ts";
 import type { Gate } from "../../core/decide/hold.ts";
+import { WAKE_PROMPT_FILE } from "../../embedded.ts";
 import { t3Brief } from "./brief.ts";
 import { probeT3Builder } from "./builder-probe.ts";
 import { guardDesk, guardDeskAnswer } from "./desk-policy.ts";
 import { deskProjectHook, deskTurns } from "./desk-record.ts";
+import { freshWake, type TransportRecord, type Transports } from "./fresh-wake.ts";
 import { historyGet } from "./history.ts";
 import { t3Linker } from "./links.ts";
 import { t3Meter } from "./meter.ts";
 import { modelWake } from "./model-wake.ts";
-import { createRpcPing } from "./ping.ts";
+import { createRpcPing, createRpcWakeSend } from "./ping.ts";
 import { t3Post } from "./post.ts";
 import { countPrincipalMessages } from "./principal.ts";
 import { queueGate, readStewardQueue } from "./queue.ts";
+import { rpcWakeLanded } from "./receipts.ts";
 import { type T3Server, t3Server } from "./server.ts";
 import { t3BaseDir, t3StateDbPath } from "./settings.ts";
 import { t3Probe } from "./steward.ts";
@@ -99,6 +103,19 @@ function stewardReads(env: AdapterEnv): Pick<Adapter, "stewardProbe" | "stewardM
 	};
 }
 
+/** Which transport each wake's delivery id uses, kept in the database under this adapter's own key (a restart must not forget it), or in memory without one. */
+const WAKE_TRANSPORT_KEY = "t3:wake-transport";
+function wakeTransports(store: AdapterEnv["store"]): Transports {
+	let memory: Record<string, TransportRecord> = {};
+	return {
+		read: () => (store ? (store.state.get<Record<string, TransportRecord>>(WAKE_TRANSPORT_KEY) ?? {}) : memory),
+		write: (all) => {
+			if (store) store.state.set(WAKE_TRANSPORT_KEY, all);
+			else memory = all;
+		},
+	};
+}
+
 const hooked = (threadId: string | undefined) => deskProjectHook(t3StateDbPath(), threadId) !== undefined;
 const deskGuard = (env: AdapterEnv) => ({ conf: env.conf, desk: () => env.readPrivate("desk-thread"), hooked });
 
@@ -114,17 +131,31 @@ const deskLane = (env: AdapterEnv): NonNullable<Adapter["alertDesk"]> => ({
 	turns: deskTurns(t3StateDbPath(), () => env.readPrivate("desk-thread")),
 });
 
+/** The Steward's wake: the webhook, which can also start a wake on a fresh context over RPC when the relay asks (fresh-wake.ts). */
+const stewardWake = (env: AdapterEnv, srv: T3Server) =>
+	freshWake(
+		modelWake(
+			webhookWake(() => env.readPrivate("wake-url")),
+			env.conf,
+			"steward",
+		),
+		{
+			template: () => (existsSync(WAKE_PROMPT_FILE) ? readFileSync(WAKE_PROMPT_FILE, "utf8") : ""),
+			steward: env.steward,
+			send: createRpcWakeSend({ server: srv, conf: env.conf }),
+			landed: (thread, id) => rpcWakeLanded(t3StateDbPath(), thread, id),
+			transports: wakeTransports(env.store),
+			log: env.log,
+		},
+	);
+
 export const createT3Adapter: AdapterFactory = (env: AdapterEnv): Adapter => {
 	const srv = t3Server(env.server);
 	const link = new T3Link(env, srv);
 	const linker = t3Linker(srv);
 	const waiting = createT3Waiting({ server: srv, conf: env.conf, log: env.log, linker });
 	const compactThread = guardDesk(deskGuard(env), createRpcPing({ server: srv, conf: env.conf, purpose: "compact" }));
-	const wake = modelWake(
-		webhookWake(() => env.readPrivate("wake-url")),
-		env.conf,
-		"steward",
-	);
+	const wake = stewardWake(env, srv);
 	const compactWake = modelWake(
 		webhookWake(() => env.readPrivate("compact-url")),
 		env.conf,

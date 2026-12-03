@@ -153,6 +153,11 @@ export type StewardProbe = {
 	compactBlocked?: string;
 };
 
+/**
+ * The `code` of the error `transcriptPath` throws when the Steward has no native transcript to read (its provider keeps none that can be read). That is not a failure: the transcript collector skips quietly, and the provider-neutral turn records carry the metering.
+ */
+export const NO_TRANSCRIPT = "NO_TRANSCRIPT";
+
 /** An optional native transcript the adapter can supply for historical detail. */
 export type Transcript = {
 	path: string;

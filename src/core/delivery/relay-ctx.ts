@@ -2,6 +2,7 @@
 
 import type { Gate, ThreadNews } from "../decide/hold.ts";
 import type { AlarmText } from "../messages.ts";
+import type { FreshConfig } from "../steward/fresh-context.ts";
 import type { RightsState } from "../steward/rights-sent.ts";
 import type { GenSnapshot } from "../steward/steward-gens.ts";
 import type { Store } from "../store/store.ts";
@@ -69,6 +70,12 @@ export type RelayDeps = {
 	 * is POSTed, and the delivered commit writes the rights record from its full stamp, in the same transaction as before.
 	 */
 	rightsInline?: boolean;
+	/**
+	 * Fresh-context wakes (src/core/steward/fresh-context.ts): where the policy says so, a Steward wake is sent with `freshContext` and carries the
+	 * rights in full plus a pointer to the open-loops and recent-conversation files. Needs `rightsInline` and `rightsNow` (a fresh session holds
+	 * no rights, so the rights must ride inside the wake) and a transport that says `fresh`; without any of them every wake continues the session.
+	 */
+	freshContext?: FreshConfig;
 	/** Config dir: used with store to resolve a generation's wake URL when `genSnapshot` is absent. */
 	conf?: string;
 	/** One-generation snapshot for rights/CAS/transport; default reads store (+ conf). */
@@ -132,6 +139,9 @@ export type Carried = { now: number; members: string[]; text: string; rights: Ri
 /** What a POSTed row's delivered commit needs besides the row: the lane, the rights that rode in it, and the news that rode in it. Kept while the commit is owed. */
 export type Landing = { l: Lane; inline?: InlineRights; carried?: Carried };
 
+/** What one POST is given besides its row: the generation's URL (B1), the text when it is not the row's own, and a fresh start (relay-fresh.ts) with the thread it is for. */
+export type PostOptions = { target?: string; message?: string; fresh?: { thread?: string } };
+
 /** The Steward and the rights in force now, as `rightsNow` answers them, with the epoch read from the database. */
 export type RightsNow = Awaited<ReturnType<NonNullable<RelayDeps["rightsNow"]>>>;
 
@@ -163,7 +173,7 @@ export type Ctx = {
 	/** Most recent reported preflight reason per pending row. */
 	preflightReasons: Map<number, PrepareReason>;
 	/** The one POST of a row to its lane's transport. Optional target pins the generation snapshot's wake URL (B1). */
-	post: (l: Lane, row: OutboxRow, target?: string, message?: string) => Promise<WakeResult>;
+	post: (l: Lane, row: OutboxRow, send?: PostOptions) => Promise<WakeResult>;
 	run: {
 		lockLost: boolean;
 		/** The serial queue's tail: each POST job starts when the one before has settled. */

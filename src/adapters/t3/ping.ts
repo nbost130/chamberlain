@@ -80,6 +80,8 @@ export type MessageOptions = {
 	/** The run a message steers. Without one, or with `start`, the message starts a run. */
 	activeRunId?: string;
 	start?: boolean;
+	/** Start a new provider session on the thread, without its earlier conversation (T3's own `freshContext`; it never steers). */
+	freshContext?: boolean;
 };
 
 /** Pure: the one `message.dispatch` command. This is the only place that builds it. */
@@ -92,6 +94,7 @@ export function messageCommand(o: MessageOptions): Record<string, unknown> {
 		messageId: o.seed ? stableId(`msg\0${o.seed}`) : crypto.randomUUID(),
 		text: o.text,
 		attachments: [],
+		...(o.freshContext ? { freshContext: true } : {}),
 		...(o.modelSelection ? { modelSelection: o.modelSelection } : {}),
 		createdBy: who.createdBy,
 		creationSource: who.creationSource,
@@ -245,6 +248,54 @@ export function createRpcPing(
 		} catch (e) {
 			if (d.safeDiagnostics) return configuredSendFailure(e, dispatched);
 			return { ok: false, detail: sendFailure(e, dispatched, [token]) };
+		}
+	};
+}
+
+/** What became of one fresh wake sent over RPC: it `sent`, it was `refused` (T3 answered that it ran no such command, so nothing landed), it was `unsent` (no token, no connection: nothing was ever dispatched by this attempt), or its fate is `unknown` (dispatched, no answer). */
+export type WakeSend = { outcome: "sent" | "refused" | "unsent" | "unknown"; detail: string };
+
+/**
+ * A fresh-context wake over RPC (the relay's, src/core/delivery/relay-fresh.ts): one daemon-signed `message.dispatch` with `freshContext`,
+ * queued after whatever is running, its ids fixed by the delivery id so T3 drops a repeat. Unlike a daemon ping it asks nothing of the thread's
+ * last run: it is a wake, not a recovery. The outcome is classified by what this attempt did: only an `RpcFailure` (T3's own refusal, never
+ * a message that merely contains the words) proves nothing landed after the dispatch began; a timeout or a dropped socket is `unknown`.
+ */
+export function createRpcWakeSend(
+	d: Pick<RpcPingDeps, "server" | "conf" | "connect" | "timeoutMs">,
+): (
+	threadId: string,
+	text: string,
+	seed: string,
+	o?: { fresh?: boolean; onDispatch?: () => void },
+) => Promise<WakeSend> {
+	const conn = d.connect ?? (connect as unknown as NonNullable<RpcPingDeps["connect"]>);
+	const ms = d.timeoutMs ?? CALL_TIMEOUT_MS;
+	return async (threadId, text, seed, o = {}) => {
+		const token = readToken(d.conf, d.server.operateTokenFile);
+		if (!token) return { outcome: "unsent", detail: `${d.server.name} has no operate token here` };
+		let dispatched = false;
+		try {
+			const rpc = await openWithin(conn, d.server.origin, token, ms);
+			try {
+				o.onDispatch?.();
+				dispatched = true;
+				await within(
+					rpc.request(
+						"orchestration.dispatchCommand",
+						messageCommand({ threadId, text, seed, identity: "daemon", freshContext: o.fresh ?? true }),
+					),
+					ms,
+					"send",
+				);
+				return { outcome: "sent", detail: `sent to ${d.server.name}:${threadId}` };
+			} finally {
+				closePing(rpc);
+			}
+		} catch (e) {
+			const detail = redact(String(e), [token]).slice(0, 200);
+			if (!dispatched) return { outcome: "unsent", detail };
+			return { outcome: e instanceof RpcFailure ? "refused" : "unknown", detail };
 		}
 	};
 }

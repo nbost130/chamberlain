@@ -19,6 +19,7 @@ import {
 	raise,
 } from "./relay-ctx.ts";
 import { deliveredLog } from "./relay-delivered-log.ts";
+import { type FreshStart, freshStart, settleFresh } from "./relay-fresh.ts";
 import { prepared, readSnap, sameGen } from "./relay-gate.ts";
 import {
 	current,
@@ -56,6 +57,8 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 		refuseOversized(r, l, row);
 		return [];
 	}
+	// A wake the policy sends fresh drops the rights record first, so the rights ride inside it (relay-fresh.ts).
+	const fresh = await freshStart(r, l, row, { prerequisite, steward: snap?.thread });
 	// Sample once before any awaited rights work so CAS and POST share the same generation.
 	const { before, go, inline, post, carried } = await readyToPost({ r, l, row, prerequisite, snap });
 	if (!go) return before;
@@ -69,7 +72,7 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 	});
 	if (n === undefined) return before;
 	crashPoint("attempt-counted");
-	return posted(r, { l, row, post, n, before, target, inline, carried });
+	return posted(r, { l, row, post, n, before, target, inline, carried, fresh, thread: snap?.thread });
 }
 
 /** The one POST of an attempt (the full rights riding in it, when `rightsInline` found a gap), and what follows its answer. */
@@ -85,11 +88,19 @@ async function posted(
 		target: string | undefined;
 		inline: InlineRights | undefined;
 		carried: Carried | undefined;
+		/** The fresh start the policy asked for (relay-fresh.ts); it happens only when the rights ride in this POST and the pointer fits. */
+		fresh: FreshStart | undefined;
+		thread: string | undefined;
 	},
 ): Promise<OutboxRow[]> {
 	const { l, row, post, n, before, target, inline, carried } = a;
-	const text = inline ? withInlineRights(post, inline) : carried ? post.message : undefined;
-	const res = await r.post(l, row, target, text);
+	const own = inline ? withInlineRights(post, inline) : carried ? post.message : undefined;
+	const { text, fresh } = settleFresh(r, row, { want: a.fresh, inline, text: own ?? post.message, own });
+	const res = await r.post(l, row, {
+		...(target ? { target } : {}),
+		...(text !== undefined ? { message: text } : {}),
+		...(fresh ? { fresh: { ...(a.thread ? { thread: a.thread } : {}) } } : {}),
+	});
 	const p: Posted = { l, row, n, res, before, ...(inline ? { inline } : {}), ...(carried ? { carried } : {}) };
 	return res.ok ? accepted(r, p) : refused(r, p);
 }

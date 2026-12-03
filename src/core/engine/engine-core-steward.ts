@@ -112,18 +112,36 @@ export abstract class CoreSteward extends CoreRights {
 		});
 	}
 
+	/**
+	 * The two usage collectors, both on when `stewardTokens` is. The turn records (any provider) go to the state table's `steward-meter:` keys; the
+	 * native transcript (only some providers keep one, and a Steward that has none is skipped quietly) fills `steward_wake_usage` with what a
+	 * turn record cannot give: the model calls per wake and the context at each. Since the turn records took over (#140) the table was written by
+	 * nothing, and a Steward without a transcript made the transcript collector fail every minute: 6,265 errors from 2026-11-21 to 2026-11-26.
+	 */
 	protected makeUsageTick() {
 		const adapter = this.homeAdapter;
-		if (this.d.stewardTokens && has(adapter, "stewardMeter")) {
+		if (!this.d.stewardTokens) return undefined;
+		const ticks: (() => Promise<unknown>)[] = [];
+		if (has(adapter, "stewardMeter")) {
 			const tick = turnUsageTicker({
 				store: this.store,
 				thread: () => this.privateFile("steward-thread"),
 				read: (id, since) => adapter.stewardMeter(id, since),
 			});
-			return async () => tick();
+			ticks.push(async () => tick());
 		}
-		return this.d.stewardTokens && has(adapter, "transcriptPath")
-			? usageTicker({ store: this.store, find: () => adapter.transcriptPath() })
-			: undefined;
+		if (has(adapter, "transcriptPath"))
+			ticks.push(usageTicker({ store: this.store, find: () => adapter.transcriptPath() }));
+		if (!ticks.length) return undefined;
+		return async () => {
+			const errors: unknown[] = [];
+			for (const tick of ticks)
+				try {
+					await tick();
+				} catch (e) {
+					errors.push(e);
+				}
+			if (errors.length) throw errors[0];
+		};
 	}
 }

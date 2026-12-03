@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { classifyPrompt, type Prompt } from "../../core/steward/steward-segments.ts";
 import type { WakeUsage } from "../../core/store/store-records.ts";
-import { lastFencedDeliveryId } from "./receipts.ts";
+import { lastFencedDeliveryId, rpcWakeMessageId } from "./receipts.ts";
 
 export const TURN_LIMIT = 1024;
 const TEXT_LIMIT = 256 * 1024;
@@ -77,13 +77,21 @@ function tokenFields(raw: string | null): Partial<WakeUsage> {
 	};
 }
 
+/**
+ * The delivery id a turn's prompt is trusted to carry. A webhook wake: the run's own message is T3's `scheduled-task-message:...:webhook:delivery:`
+ * envelope. A fresh wake sent over RPC (fresh-wake.ts) has no such envelope; its message id is a function of its delivery id
+ * (`rpcWakeMessageId`), so the id the fenced line names counts only when it reproduces this very message's id, which no other text can.
+ */
+function trustedDeliveryId(t: MeterTurn, prompt: string): string | undefined {
+	const fenced = lastFencedDeliveryId(prompt);
+	if (t.scheduled && /^scheduled-task-message:.+:webhook:delivery:/.test(t.message ?? "")) return fenced;
+	return fenced && t.message === rpcWakeMessageId(fenced) ? fenced : undefined;
+}
+
 function turnPrompt(t: MeterTurn, haveCompaction: boolean): Prompt {
 	const prompt = t.prompt ?? "";
 	// Trust a delivery id only from the webhook envelope associated with this run's own user message.
-	const deliveryId =
-		t.scheduled && /^scheduled-task-message:.+:webhook:delivery:/.test(t.message ?? "")
-			? lastFencedDeliveryId(prompt)
-			: undefined;
+	const deliveryId = trustedDeliveryId(t, prompt);
 	if (prompt.trim() === "/compact" || (!prompt && haveCompaction)) return { kind: "compact" };
 	if (/^\s*\/steward-handoff(?:\s|$)/.test(prompt)) return { kind: "steward-handoff" };
 	if (deliveryId) return wakePrompt(prompt, deliveryId);

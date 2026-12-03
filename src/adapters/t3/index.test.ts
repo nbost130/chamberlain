@@ -15,6 +15,13 @@ const env = (over: Partial<AdapterEnv> = {}): AdapterEnv => ({
 });
 
 describe("createT3Adapter", () => {
+	test("the Steward's wake can start fresh (the relay asks, #151); the compaction and desk wakes cannot", () => {
+		const a = createT3Adapter(env());
+		expect(a.wake.fresh).toBe(true);
+		expect(a.compact?.fresh).toBeUndefined();
+		expect(a.alertDesk?.wake.fresh).toBeUndefined();
+	});
+
 	test("declares its id and every optional capability it implements, in order", () => {
 		const a = createT3Adapter(env());
 		expect(a.id).toBe("t3");
