@@ -1,6 +1,6 @@
 /**
  * The Steward's wake transport when the fresh lane is on (#151). T3's scheduled-task webhook cannot take `freshContext` per POST, so a fresh wake
- * goes over RPC as one immutable `message.dispatch` command (ping.ts `createRpcCommandSend`), and everything else still goes through the webhook,
+ * goes over RPC as one immutable dispatch command (ping.ts `createRpcCommandSend`), and everything else still goes through the webhook,
  * which is the transport as it always was.
  *
  * This is NOT a decorator that decides anything: the relay's fresh lane (src/core/delivery/relay-fresh-lane.ts) chooses, mints and records, and this

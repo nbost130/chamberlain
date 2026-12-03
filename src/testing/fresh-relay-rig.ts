@@ -12,12 +12,12 @@ import { tmpdir } from "node:os";
 import { type CrashStep, setCrashHook } from "../core/crash.ts";
 import { commandSeed, type WakeResult } from "../core/delivery/deliver.ts";
 import { type PrepareReason, preparationFailed } from "../core/delivery/preflight.ts";
-import { createRelay, type Relay } from "../core/delivery/relay.ts";
+import type { Relay } from "../core/delivery/relay.ts";
 import { repeatEvery } from "../core/items/notification.ts";
-import { openLoopsPath, recentConversationPath } from "../core/steward/fresh-context.ts";
+import { type FreshPolicy, openLoopsPath, recentConversationPath } from "../core/steward/fresh-context.ts";
 import { rightsEpoch } from "../core/steward/rights-sent.ts";
 import type { Store } from "../core/store/store.ts";
-import { testRelayLock } from "./lock.ts";
+import { testRelay } from "./relay.ts";
 import { memStore } from "./store.ts";
 
 /**
@@ -25,8 +25,8 @@ import { memStore } from "./store.ts";
  * (its first answer is an ordinary error, as T3's is, and the receipt then says rejected); `error` answers an error and writes no receipt (a mode
  * ceiling, a typed refusal); `down` is a connection that fails before T3 sees anything; `crash-before` and `crash-after` kill the daemon around T3's commit.
  */
-export type T3Plan = "ok" | "lost" | "reject" | "error" | "down" | "crash-before" | "crash-after";
-export type WebPlan = "ok" | "fail";
+type T3Plan = "ok" | "lost" | "reject" | "error" | "down" | "crash-before" | "crash-after";
+type WebPlan = "ok" | "fail";
 
 class Killed extends Error {}
 
@@ -46,7 +46,7 @@ function guard<T extends object>(target: T, dead: () => boolean): T {
 }
 
 type Receipt = { thread: string; status: "accepted" | "rejected" };
-export type Truth = {
+type Truth = {
 	/** T3's receipts by command seed. */
 	receipts: Map<string, Receipt>;
 	/** The messages T3 really holds, by thread: one per accepted command (a replay adds none). */
@@ -57,13 +57,13 @@ export type Truth = {
 	web: { id: string; text: string }[];
 };
 
-export function freshRig(o: { max?: number; policy?: "every-wake" | "off" } = {}) {
+export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 	let t = 10_000;
 	const root = mkdtempSync(`${tmpdir()}/chamberlain-fresh-rig-`);
 	writeFileSync(openLoopsPath(root), "- Review the test queue.");
 	writeFileSync(recentConversationPath(root), "The Steward is handling the test queue.");
 	const store = memStore();
-	store.tx(() => store.steward.insertGen({ gen: 1, thread: "steward-1", wakeRef: "wake-url", createdAt: 1 }));
+	store.tx(() => store.steward.insertGen({ gen: 1, thread: "steward-1", wakeRef: "steward-gen-wake", createdAt: 1 }));
 	const truth: Truth = { receipts: new Map(), messages: [], requests: [], web: [] };
 	const plan = { t3: [] as T3Plan[], web: [] as WebPlan[] };
 	/**
@@ -72,7 +72,7 @@ export function freshRig(o: { max?: number; policy?: "every-wake" | "off" } = {}
 	 */
 	const world = {
 		/** The policy the NEXT process starts with: turning freshContext off is a restart. */
-		policy: o.policy ?? ("every-wake" as "every-wake" | "off"),
+		policy: o.policy ?? ("every-wake" as FreshPolicy),
 		busy: false,
 		noCommands: false,
 		notReady: new Map<string, PrepareReason>(),
@@ -118,36 +118,31 @@ export function freshRig(o: { max?: number; policy?: "every-wake" | "off" } = {}
 				return dispatch({ id, text, thread: opts.thread as string, seed: opts.command.seed }, kill);
 			},
 		};
-		const { relay } = {
-			relay: createRelay({
-				store: guarded,
-				lock: testRelayLock(guarded),
-				wake,
-				gate: () => (world.busy ? "busy" : "idle"),
-				freshContext: { policy: world.policy, thresholdTokens: 120_000, state: root },
-				rightsInline: true,
-				rightsNow: async () => ({
-					steward: "steward-1",
-					session: "s1",
-					hash: "h",
-					wake: (id: string) => ({ message: `rights for ${id}`, text: "Rights for this fixture.", stamp: stamp() }),
-				}),
-				log: (e, data) => events.push({ e, id: data?.deliveryId, ...(data ? { data } : {}) }),
-				alarm: (key) => {
-					const { notify } = guarded.items.observe({
-						source: "alarm",
-						kind: "alarm",
-						dedupKey: key,
-						repeat: repeatEvery(6 * 3_600_000),
-						now: t,
-					});
-					if (notify) guarded.afterCommit(() => alerts.push(key));
-				},
-				now: () => t,
-				retryAfterMs: () => 1,
-				maxAttempts: max,
+		const { relay } = testRelay(guarded, wake, {
+			gate: () => (world.busy ? "busy" : "idle"),
+			freshContext: { policy: world.policy, thresholdTokens: 120_000, state: root },
+			rightsInline: true,
+			rightsNow: async () => ({
+				steward: "steward-1",
+				session: "s1",
+				hash: "h",
+				wake: (id: string) => ({ message: `rights for ${id}`, text: "Rights for this fixture.", stamp: stamp() }),
 			}),
-		};
+			log: (e, data) => events.push({ e, id: data?.deliveryId, ...(data ? { data } : {}) }),
+			alarm: (key) => {
+				const { notify } = guarded.items.observe({
+					source: "alarm",
+					kind: "alarm",
+					dedupKey: key,
+					repeat: repeatEvery(6 * 3_600_000),
+					now: t,
+				});
+				if (notify) guarded.afterCommit(() => alerts.push(key));
+			},
+			now: () => t,
+			retryAfterMs: () => 1,
+			maxAttempts: max,
+		});
 		Object.assign(me, { relay, store: guarded });
 		return me;
 	}
@@ -243,7 +238,7 @@ export function freshRig(o: { max?: number; policy?: "every-wake" | "off" } = {}
 		/** A Steward switch: a new generation on another thread. */
 		switchSteward: (thread: string) => {
 			const gen = store.steward.maxGen() + 1;
-			store.tx(() => store.steward.insertGen({ gen, thread, wakeRef: "wake-url", createdAt: t }));
+			store.tx(() => store.steward.insertGen({ gen, thread, wakeRef: "steward-gen-wake", createdAt: t }));
 		},
 		/** The command T3 holds for a wake, by seq. */
 		seed: (id: string, seq = 1) => commandSeed(id, seq),

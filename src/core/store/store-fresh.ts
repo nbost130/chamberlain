@@ -6,11 +6,11 @@
 import type { Composed, OutboxRow, RightsStamp } from "./store-wakes.ts";
 
 /** What T3 proved about a command: it is in the thread (`landed`, new or replayed), or it was rejected and never will be (`rejected`). */
-export type CommandOutcome = "landed" | "rejected";
+type CommandOutcome = "landed" | "rejected";
 
 /** One command, frozen when it is minted. `result` is absent while it is unresolved. */
 export type WakeCommand = {
-	/** T3's command id, derived from the delivery id and the sequence number (relay-fresh-lane.ts `commandSeed`). */
+	/** The key of the command: `<delivery id>#<seq>`. T3's own command and message ids are derived from its seed (deliver.ts `commandSeed`), never stored. */
 	commandId: string;
 	deliveryId: string;
 	/** 1, 2, ...: a new command exists only after the one before it was proven rejected. */

@@ -15,11 +15,27 @@ const env = (over: Partial<AdapterEnv> = {}): AdapterEnv => ({
 });
 
 describe("createT3Adapter", () => {
-	test("the Steward's wake can start fresh (the relay asks, #151); the compaction and desk wakes cannot", () => {
+	test("with freshContext off the Steward's wake is the bare webhook: it cannot start fresh and nothing is wrapped around it (#151)", () => {
 		const a = createT3Adapter(env());
-		expect(a.wake.fresh).toBe(true);
+		expect(a.wake.fresh).toBeUndefined();
+		expect(a.wake.render).toBeUndefined();
 		expect(a.compact?.fresh).toBeUndefined();
 		expect(a.alertDesk?.wake.fresh).toBeUndefined();
+	});
+
+	test("with freshContext on the Steward's wake can start fresh (the relay asks); the compaction and desk wakes still cannot", () => {
+		const before = process.env.CHAMBERLAIN_FRESH_CONTEXT;
+		process.env.CHAMBERLAIN_FRESH_CONTEXT = "every-wake";
+		try {
+			const a = createT3Adapter(env());
+			expect(a.wake.fresh).toBe(true);
+			expect(typeof a.wake.render).toBe("function");
+			expect(a.compact?.fresh).toBeUndefined();
+			expect(a.alertDesk?.wake.fresh).toBeUndefined();
+		} finally {
+			if (before === undefined) delete process.env.CHAMBERLAIN_FRESH_CONTEXT;
+			else process.env.CHAMBERLAIN_FRESH_CONTEXT = before;
+		}
 	});
 
 	test("declares its id and every optional capability it implements, in order", () => {

@@ -56,6 +56,8 @@ describe("a fresh wake is one immutable command", () => {
 		r.plan.t3.push("lost");
 		await r.pass();
 		r.switchSteward("steward-2");
+		// a switch clears the attempt stamps of the rows in flight, so only the command itself still knows its generation
+		r.store.steward.clearAllAttemptGens();
 		r.hold("n-late");
 		r.advance(past);
 		await r.pass();
@@ -66,6 +68,8 @@ describe("a fresh wake is one immutable command", () => {
 		expect(r.row("w1")?.status).toBe("delivered");
 		expect(r.store.steward.current()?.gen).toBe(2);
 		expect(r.store.fresh.commands("w1")[0]).toMatchObject({ gen: 1, threadId: "steward-1" });
+		// and the delivery ledger says generation 1, the one it was composed for, though generation 2 is current when it lands
+		expect(r.store.steward.ledger(r.row("w1")?.id as number)).toMatchObject({ gen: 1, origin: "live" });
 		expect(r.store.wakes.held().map((h) => h.deliveryId)).toEqual(["n-late"]);
 	});
 });

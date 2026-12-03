@@ -41,7 +41,7 @@ export const STUCK_MS = 15 * 60_000;
 const BACKOFF_MS = [30_000, 60_000, 120_000, 300_000, 900_000];
 
 /** What the send gate hands the lane once a wake is composed (relay-send.ts). */
-export type MintArgs = {
+type MintArgs = {
 	l: Lane;
 	row: OutboxRow;
 	post: OutboxRow;

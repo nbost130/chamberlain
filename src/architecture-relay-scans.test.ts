@@ -22,8 +22,8 @@ const SEND_IS_NOT_A_WAKE: Record<string, string> = {
 	"testing/web-route-fixtures.ts":
 		"the rig split out of route.test.ts: the page's `sendToThread` option, a message into a worker thread, not a wake",
 	"adapters/t3/rpc.ts": "WebSocket frames to the T3 server",
-	"adapters/t3/fresh-wake.ts":
-		"a decorator of the Steward's wake transport (#151): it is the transport the relay holds, so the relay stays its only caller; it hands a fresh wake to the RPC send or the plain webhook",
+	"adapters/t3/fresh-send.ts":
+		"the Steward's wake transport when the fresh lane is on (#151): it is the transport the relay holds, so the relay stays its only caller; it hands a fresh command to the RPC send and anything else to the plain webhook",
 	"web/waiting.ts": "Adapter.send, a message into a worker thread (the answer path), not a wake to the Steward",
 	"core/items/questions-claim.ts":
 		"RecoverOpts.send, a callback the page passes: its direct send to the item's thread, falling back to an outbox row",
