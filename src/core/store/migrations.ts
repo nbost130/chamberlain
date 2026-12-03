@@ -660,6 +660,43 @@ ALTER TABLE steward_wake_usage ADD COLUMN thread_reads INTEGER;
 ALTER TABLE held_wakes ADD COLUMN parked TEXT CHECK (parked IS NULL OR json_valid(parked));
 `,
 	},
+	{
+		version: 22,
+		name: "fresh wake commands",
+		sql: `
+-- #151: a fresh-context wake is sent as one IMMUTABLE command (T3 de-duplicates by command id). Both tables are insert-only: a row is never
+-- updated. wake_command freezes everything a send is made of (thread, generation, the whole text, the news it carries, the full-rights stamp);
+-- wake_command_result records what T3 proved (landed, or previously rejected). A command with no result is unresolved: its news stays claimed
+-- (the held-wakes reads leave it out) and the next try sends the very same command again. Additive only; unused while freshContext is off.
+CREATE TABLE wake_command (
+	command_id TEXT PRIMARY KEY,
+	delivery_id TEXT NOT NULL,
+	seq INTEGER NOT NULL CHECK (seq >= 1),
+	thread_id TEXT NOT NULL,
+	gen INTEGER NOT NULL,
+	text TEXT NOT NULL,
+	news_ids TEXT NOT NULL CHECK (json_valid(news_ids)),
+	news_row TEXT CHECK (news_row IS NULL OR json_valid(news_row)),
+	stamp TEXT CHECK (stamp IS NULL OR json_valid(stamp)),
+	created_at INTEGER NOT NULL,
+	UNIQUE (delivery_id, seq)
+);
+CREATE TABLE wake_command_result (
+	command_id TEXT PRIMARY KEY REFERENCES wake_command (command_id),
+	outcome TEXT NOT NULL CHECK (outcome IN ('landed', 'rejected')),
+	at INTEGER NOT NULL,
+	-- The time of the wake's last attempt when T3's rejection was recorded. A later attempt by any other path (the webhook, while freshContext was off and the
+	-- lane could write nothing) changes it, and the wake is then never given another command.
+	last_attempt_at INTEGER
+);
+-- A wake whose commands were all proven rejected may still go by the webhook (freshContext turned off, or it does not fit). The webhook can accept a post
+-- and its reply be lost, so from the moment the relay lets such a wake go that way it is never given another command: one transport after that.
+CREATE TABLE wake_command_left (
+	delivery_id TEXT PRIMARY KEY,
+	at INTEGER NOT NULL
+);
+`,
+	},
 ];
 const lastMigration = MIGRATIONS.at(-1);
 if (!lastMigration) throw Error("MIGRATIONS lists no migration");

@@ -9,7 +9,7 @@ import { type Ctx, type Lane, raise } from "./relay-ctx.ts";
 /**
  * A row at its attempt limit: dead-lettered (true) unless its transport knows no send was ever started for it (a crash on the last counted
  * attempt, a wait that never became a send). Then the attempt is given back and the wake goes on (false): a wake is never dead-lettered
- * without a send having been really attempted.
+ * without a send having been really attempted. Only the transport the freshContext-off path keeps (fresh-wake.ts) can say; the others never do.
  */
 export function atLimit(r: Ctx, l: Lane, row: OutboxRow): boolean {
 	if (l.wake.attempted?.(row.deliveryId) !== false) {

@@ -50,6 +50,7 @@ import {
 	relayPollMs,
 	retryAfterMs,
 } from "./relay-ctx.ts";
+import { withFresh } from "./relay-fresh-lane.ts";
 import { pass } from "./relay-pass.ts";
 import { isRelayLock, lockCovers } from "./singleton.ts";
 
@@ -81,7 +82,7 @@ function relayContext(d: RelayDeps): Ctx {
 		d.maxAttempts !== undefined && Number.isInteger(d.maxAttempts) && d.maxAttempts >= 1
 			? d.maxAttempts
 			: maxAttemptsFromEnv();
-	return {
+	return withFresh({
 		d,
 		store,
 		lanes: [steward, ...named],
@@ -106,7 +107,7 @@ function relayContext(d: RelayDeps): Ctx {
 			next: undefined,
 			timer: undefined,
 		},
-	};
+	});
 }
 
 export function createRelay(d: RelayDeps) {
@@ -142,16 +143,18 @@ function sanitizeResult(res: WakeResult): WakeResult {
 
 /** The POST of one row under its frozen delivery id; a transport that throws is a failed attempt with its text URL-redacted. */
 async function post(l: Lane, row: OutboxRow, o: PostOptions = {}): Promise<WakeResult> {
-	const { target, message = row.message, fresh } = o;
+	const { target, message = row.message, fresh, command } = o;
 	const opts = {
 		...(target ? { target } : {}),
 		...(fresh ? { freshContext: true, ...(fresh.thread ? { thread: fresh.thread } : {}) } : {}),
+		...(command ? { command } : {}),
 	};
 	try {
 		return sanitizeResult(
 			await l.wake.send(
 				row.deliveryId,
-				finalSendMessage(message, row.deliveryId),
+				// A command goes exactly as it was frozen: T3 ignores the text of a replay, so it is never framed a second time.
+				command ? message : finalSendMessage(message, row.deliveryId),
 				Object.keys(opts).length ? opts : undefined,
 			),
 		);

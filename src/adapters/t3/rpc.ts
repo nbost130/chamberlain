@@ -45,7 +45,15 @@ type RpcMessage = {
 	exit?: { _tag?: string; value?: unknown };
 };
 
-export class RpcFailure extends Error {}
+/** T3 answered a call with a failure. `exit` is the answer as it came (the parsed `Exit`), for a caller that must read its structure; the message holds only a bounded piece of it. */
+export class RpcFailure extends Error {
+	constructor(
+		message: string,
+		readonly exit?: unknown,
+	) {
+		super(message);
+	}
+}
 export class RpcDisconnected extends Error {}
 export class TicketRefused extends Error {
 	constructor(readonly status: number) {
@@ -102,7 +110,7 @@ export class Rpc {
 			this.pending.delete(String(m.requestId));
 			if (m.exit?._tag === "Success") p.resolve(m.exit.value);
 			else if (m.exit?._tag === "Failure")
-				p.reject(new RpcFailure(`rpc failure: ${JSON.stringify(m.exit).slice(0, 20000)}`));
+				p.reject(new RpcFailure(`rpc failure: ${JSON.stringify(m.exit).slice(0, 20000)}`, m.exit));
 			else p.reject(Error("unexpected RPC response"));
 		} else if (m._tag === "Defect" || m._tag === "ClientProtocolError") this.ws.close();
 	}

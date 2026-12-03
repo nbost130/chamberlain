@@ -28,6 +28,7 @@ import type { WakeTransport } from "../delivery/deliver.ts";
 import type { PrepareReason } from "../delivery/preflight.ts";
 import type { Question } from "../items/questions.ts";
 import type { BuilderCandidate, BuilderCandidateStatus, BuilderHostStatus } from "../llm/builder-routing.ts";
+import type { FreshConfig } from "../steward/fresh-context.ts";
 import type { Store } from "../store/store.ts";
 import type { DeskTurns } from "./adapter-desk.ts";
 import type { Inspector, StewardProbe, ThreadSnapshot, Transcript } from "./adapter-inspect.ts";
@@ -259,6 +260,11 @@ export type AdapterEnv = {
 	 * (`steward-thread`, `decisions-thread`, `desk-thread`) the matching `threads` key of config.json (src/core/config/layout.ts `readNamed`).
 	 */
 	readPrivate: (name: string) => string | undefined;
+	/**
+	 * The fresh-context policy, read ONCE by the daemon into one frozen value that also builds the relay (#151): an adapter that sends wakes must use this value
+	 * and never read the setting itself, so the adapter and the relay can never disagree. Absent (tests, the page): off.
+	 */
+	freshContext?: Readonly<FreshConfig>;
 };
 export type AdapterFactory = (env: AdapterEnv) => Adapter;
 

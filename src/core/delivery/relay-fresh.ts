@@ -3,6 +3,7 @@
  * holds none of the rights or rulings, so it goes fresh only when the full rights ride INSIDE its own POST (`rightsInline`): the rights record
  * is dropped first (the same epoch bump a compaction makes), so the existing inline path finds the gap and composes the block.
  * A wake that cannot carry them (rights unreadable, undelivered, sent alone, or past the size cap with the pointer) goes as it always did.
+ * A wake that does go fresh is minted as one immutable command and sent by the fresh lane (relay-fresh-lane.ts); the webhook never starts one.
  */
 import { continuityNote, continuityProblems, freshDecision, freshPointer } from "../steward/fresh-context.ts";
 import { invalidateRights } from "../steward/rights-sent.ts";
@@ -37,7 +38,8 @@ export async function freshStart(
 	const { rightsNow } = r.d;
 	if (!cfg || cfg.policy === "off" || a.prerequisite || l.desk || !l.wake.fresh || !rightsNow || !r.d.rightsInline)
 		return undefined;
-	if (isKept(row)) return undefined;
+	// The fresh lane owns a wake with a command, or one that has not been tried at all: any other wake has a webhook history and keeps it.
+	if (isKept(row) || !r.fresh?.eligible(row)) return undefined;
 	let tokens: number | undefined;
 	if (cfg.policy === "threshold") {
 		const now = await readRightsNow(r, row, () => rightsNow(a.steward ? { steward: a.steward } : undefined));
@@ -82,19 +84,21 @@ const withinCap = (text: string, deliveryId: string): string | undefined =>
 const freshText = (text: string, deliveryId: string, state: string): string | undefined =>
 	withinCap(withBlock(text, deliveryId, freshPointer(state)), deliveryId);
 
+/** What the fresh start of a wake comes to once the rights are settled: `fresh` only when the full rights and the pointer fit, and the text it would go with. */
+export type FreshFit = { text: string | undefined; fresh: boolean; event: string; fields: Record<string, unknown> };
+
 /**
- * After the rights are settled: whether this POST really starts fresh, and its text. A fresh start needs the full rights inside the POST and the
- * pointer within the size cap; otherwise the wake goes as it always did (`own` is the text it would have gone with, undefined for the row's own).
- * Logged either way when the policy asked for one (`wake-fresh`, `wake-fresh-skipped`), with the context size read, so the log shows what each
- * wake started from.
+ * Pure, after the rights are settled: whether this wake really starts fresh, and its text. A fresh start needs the full rights inside the POST and
+ * the pointer within the size cap; otherwise the wake goes as it always did (`own` is the text it would have gone with, undefined for the row's own).
+ * `event` and `fields` are what the caller logs (`wake-fresh`, `wake-fresh-skipped`), with the context size read, so the log shows what each wake started from.
  */
-export function settleFresh(
+export function fitFresh(
 	r: Ctx,
 	row: OutboxRow,
 	a: { want: FreshStart | undefined; inline: InlineRights | undefined; text: string; own: string | undefined },
-): { text: string | undefined; fresh: boolean } {
+): FreshFit | undefined {
 	const cfg = r.d.freshContext;
-	if (!a.want || !cfg) return { text: a.own, fresh: false };
+	if (!a.want || !cfg) return undefined;
 	const { notReady } = a.want;
 	const fitted = notReady
 		? withinCap(withBlock(a.text, row.deliveryId, continuityNote(cfg.state, notReady)), row.deliveryId)
@@ -102,17 +106,43 @@ export function settleFresh(
 			? freshText(a.text, row.deliveryId, cfg.state)
 			: undefined;
 	const fresh = fitted !== undefined && !notReady;
-	r.d.log(fresh ? "wake-fresh" : "wake-fresh-skipped", {
-		deliveryId: row.deliveryId,
-		kind: row.kind,
-		policy: cfg.policy,
-		reason: fresh
-			? a.want.reason
-			: notReady
-				? `continuity files not ready: ${notReady.join("; ")}`
-				: "the rights or the pointer do not fit in this wake",
-		...(a.want.tokens !== undefined ? { contextTokens: a.want.tokens } : {}),
-		thresholdTokens: cfg.thresholdTokens,
+	return {
+		text: fitted ?? a.own,
+		fresh,
+		event: fresh ? "wake-fresh" : "wake-fresh-skipped",
+		fields: {
+			deliveryId: row.deliveryId,
+			kind: row.kind,
+			policy: cfg.policy,
+			reason: fresh
+				? a.want.reason
+				: notReady
+					? `continuity files not ready: ${notReady.join("; ")}`
+					: "the rights or the pointer do not fit in this wake",
+			...(a.want.tokens !== undefined ? { contextTokens: a.want.tokens } : {}),
+			thresholdTokens: cfg.thresholdTokens,
+		},
+	};
+}
+
+/**
+ * The text of a POST that goes by the webhook, which can never start a fresh session: a wake that wanted one goes with the continuity note when the
+ * files are not ready, and as it always did otherwise (the pointer is for a fresh session, which this is not). Logged as `wake-fresh-skipped`.
+ */
+export function settleWebhook(
+	r: Ctx,
+	row: OutboxRow,
+	a: { want: FreshStart | undefined; inline: InlineRights | undefined; text: string; own: string | undefined },
+): string | undefined {
+	const fit = fitFresh(r, row, a);
+	if (!fit) return a.own;
+	if (!fit.fresh) {
+		r.d.log("wake-fresh-skipped", fit.fields);
+		return fit.text;
+	}
+	r.d.log("wake-fresh-skipped", {
+		...fit.fields,
+		reason: "no fresh command could be made for this wake: it goes by the webhook",
 	});
-	return { text: fitted ?? a.own, fresh };
+	return a.own;
 }

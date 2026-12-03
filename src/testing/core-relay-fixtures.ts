@@ -44,6 +44,11 @@ export function useCoreRelayFixtures(makeRelay: (d: RelayDeps) => Relay) {
 	/** A world: a store, a clock, a webhook whose answer the test sets, and relays (each a fresh process's) over the same store. */
 	function rig(o: RigOptions = {}) {
 		const store = o.store ?? memStore();
+		// A fresh command names the Steward's thread, which comes from its generation: the daemon seeds gen 1 at start.
+		if (o.freshContext && store.steward.maxGen() === 0)
+			store.tx(() =>
+				store.steward.insertGen({ gen: 1, thread: "steward-thread-1", wakeRef: "steward-gen-wake", createdAt: 1 }),
+			);
 		const clock = { t: 1_000_000 };
 		const posts: { id: string; message: string; opts?: WakeSendOptions }[] = [];
 		const alarms: string[] = [];

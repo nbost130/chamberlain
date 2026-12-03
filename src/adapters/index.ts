@@ -36,6 +36,8 @@ export type EnvParts = {
 	store?: AdapterEnv["store"];
 	log?: AdapterEnv["log"];
 	alarm?: AdapterEnv["alarm"];
+	/** The daemon's one frozen read of the fresh-context policy (AdapterEnv.freshContext). */
+	freshContext?: AdapterEnv["freshContext"];
 };
 /** The environment an adapter for `server` runs in: the directories, the Steward's thread, and the private files. */
 function adapterEnv(server: ServerEntry, p: EnvParts = {}): AdapterEnv {
@@ -48,6 +50,7 @@ function adapterEnv(server: ServerEntry, p: EnvParts = {}): AdapterEnv {
 		...(store ? { store } : {}),
 		log: p.log ?? (() => {}),
 		alarm: p.alarm ?? (() => {}),
+		...(p.freshContext ? { freshContext: p.freshContext } : {}),
 		// MAX(gen)'s thread when generations exist; else config.json threads.steward. Shared *.steward names are never read.
 		steward: () => store?.steward.current()?.thread ?? thread(conf, "steward"),
 		readPrivate: (name) => readGenPrivate(conf, store, name),

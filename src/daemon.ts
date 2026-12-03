@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 /**
  * Chamberlain's daemon: the engine (src/core/engine/engine.ts) wired to the real world. Every server in servers.json is served
  * by the adapter it names (src/adapters/index.ts); the Steward's own server's adapter wakes the Steward.
@@ -11,10 +12,11 @@ import { findReceipt } from "./adapters/t3/receipts.ts";
 import { t3StateDbPath } from "./adapters/t3/settings.ts";
 import { postQuestion } from "./ask.ts";
 import { parseActiveHold } from "./core/config/active-hold-config.ts";
-import { CONF, STATE, selfArgv, selfCommand } from "./core/config/config.ts";
+import { alertCommand, CONF, STATE, selfArgv, selfCommand } from "./core/config/config.ts";
 import { cfg, setting } from "./core/config/layout.ts";
 import { startup } from "./core/config/migrate.ts";
 import { DEFAULT_WAKE_DEBOUNCE_MS } from "./core/decide/hold.ts";
+import { checkFreshStart, recordFreshStart } from "./core/delivery/fresh-start.ts";
 import {
 	holdRelayLock,
 	RelayDatabaseLinkedError,
@@ -61,6 +63,7 @@ export async function main(_argv: string[] = process.argv.slice(2)) {
 	}
 	// Refuse a file from a newer Chamberlain, and upgrade older ones, before anything reads them.
 	startup({ migrate: true, log });
+	const fresh = startFreshContext(store, log);
 	/** Bound once the engine exists; recovery/notice before that no-ops until raise is wired. */
 	let raise: (key: string, title: string, summary: string) => void = () => {};
 	// Steward switch recovery (§2.7): seed, clear attempt_gen, adopt, mirror, evidence, transfer — before modules/engine.
@@ -95,16 +98,25 @@ export async function main(_argv: string[] = process.argv.slice(2)) {
 		}
 	}, 24 * 3600_000);
 
-	/** Adapters are made before the engine that raises their alarms, so the alarm is bound once the engine exists. */
-	const servers = loadServers(CONF).map((server) => ({
-		server,
-		adapter: makeAdapter(server, { conf: CONF, state: STATE, store, log, alarm: (k, t, s) => raise(k, t, s) }),
-	}));
+	const servers = makeServers(store, log, fresh, (k, t, s) => raise(k, t, s));
 
-	const engine = createEngine(engineDeps(store, log, lock, servers));
+	const engine = createEngine(engineDeps({ store, log, lock, servers, fresh }));
 	raise = engine.alarm;
 	log("adapters", { registered: adapterNames(), serving: servers.map((x) => `${x.server.name}:${x.server.adapter}`) });
 	await engine.start();
+}
+
+/** The adapters, made before the engine that raises their alarms, so the alarm is bound once the engine exists; each gets the one frozen freshContext. */
+function makeServers(
+	store: ReturnType<typeof defaultStore>,
+	log: Logger,
+	fresh: Readonly<FreshConfig>,
+	alarm: (key: string, title: string, summary: string) => void,
+) {
+	return loadServers(CONF).map((server) => ({
+		server,
+		adapter: makeAdapter(server, { conf: CONF, state: STATE, store, log, alarm, freshContext: fresh }),
+	}));
 }
 
 /** The relay's flock on the state directory, held for this process's life: the operating system lets one process hold it, and frees it when this one dies. A refusal is logged and exits. */
@@ -154,21 +166,53 @@ function overheadTick(store: ReturnType<typeof defaultStore>, log: Logger) {
  * The fresh-context policy (`freshContext`: every-wake, threshold or off; default off) with its threshold (`freshContextTokens`, default 120000),
  * and the two files a fresh start reads, made if missing. See src/core/steward/fresh-context.ts.
  */
-function freshContextConfig(log: Logger): FreshConfig {
+function freshContextConfig(log: Logger): Readonly<FreshConfig> {
 	const { policy, unknown } = parseFreshPolicy(setting("freshContext", CONF));
 	if (unknown !== undefined) log("fresh-context-unknown-policy", { value: unknown.slice(0, 40), using: policy });
-	const cfg = { policy, thresholdTokens: setting("freshContextTokens", CONF) ?? DEFAULT_FRESH_TOKENS, state: STATE };
-	if (policy !== "off") ensureFreshFiles(STATE);
-	return cfg;
+	return Object.freeze({
+		policy,
+		thresholdTokens: setting("freshContextTokens", CONF) ?? DEFAULT_FRESH_TOKENS,
+		state: STATE,
+	});
+}
+
+/**
+ * freshContext is read ONCE, into one frozen value that builds the adapter, the relay and the wake. A start whose mode does not match what is in flight is
+ * refused before anything is written (src/core/delivery/fresh-start.ts); there is no mode switch while running.
+ */
+function startFreshContext(store: ReturnType<typeof defaultStore>, log: Logger): Readonly<FreshConfig> {
+	const fresh = freshContextConfig(log);
+	const refusal = checkFreshStart(store, fresh.policy);
+	if (refusal) refuseFreshStart(refusal, log);
+	recordFreshStart(store, fresh.policy);
+	if (fresh.policy !== "off") ensureFreshFiles(STATE);
+	return fresh;
+}
+
+/** A start the fresh-lane guard refuses (src/core/delivery/fresh-start.ts): the reason on stderr, in the log and to the operator's alert command, and exit 6. Nothing was written. */
+function refuseFreshStart(refusal: { title: string; summary: string }, log: Logger): never {
+	console.error(`chamberlain: ${refusal.title}\n${refusal.summary}`);
+	log("fresh-start-refused", { title: refusal.title });
+	const cmd = alertCommand();
+	if (cmd) {
+		try {
+			execFileSync(cmd, ["warning", refusal.title, refusal.summary], { timeout: 30_000, stdio: "ignore" });
+		} catch {
+			// EMPTY_CATCH_OK: the reason is already on stderr and in the log; an alert command that fails changes nothing about the refusal.
+		}
+	}
+	process.exit(6);
 }
 
 /** What the engine is made of: the real config, the lock, the store and the servers, and the daemon's own settings and hooks. */
-function engineDeps(
-	store: ReturnType<typeof defaultStore>,
-	log: Logger,
-	lock: RelayLock,
-	servers: Parameters<typeof createEngine>[0]["servers"],
-): Parameters<typeof createEngine>[0] {
+function engineDeps(ctx: {
+	store: ReturnType<typeof defaultStore>;
+	log: Logger;
+	lock: RelayLock;
+	servers: Parameters<typeof createEngine>[0]["servers"];
+	fresh: Readonly<FreshConfig>;
+}): Parameters<typeof createEngine>[0] {
+	const { store, log, lock, servers, fresh } = ctx;
 	return {
 		conf: CONF,
 		lock,
@@ -186,7 +230,8 @@ function engineDeps(
 		// and idle turn ends, notes and sweeps wait `wakeDebounceMs` for company so they go as one digest. Each is off with false / 0.
 		relay: {
 			rightsInline: setting("rightsInline", CONF) !== false,
-			freshContext: freshContextConfig(log),
+			// The same frozen value the adapter was built from: the relay and the Steward's wake can never disagree about the mode.
+			freshContext: fresh,
 			...(setting("rightsNoticeRetries", CONF) !== undefined
 				? { noticeRetries: setting("rightsNoticeRetries", CONF) as number }
 				: {}),

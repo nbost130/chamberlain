@@ -24,6 +24,8 @@ import { handoffKey } from "../store/sqlite-handoffs.ts";
 import type { Store } from "../store/store.ts";
 
 export const ITEM_KEEP_MS = 30 * 24 * 3600_000;
+/** Fresh wake commands are kept this long after their wake ended (the operator's retry window for a dead letter has its own rule: a wake that is still live keeps every command). */
+const FRESH_COMMANDS_KEEP_MS = 3 * 24 * 3600_000;
 export const EVENT_KEEP_MS = 90 * 24 * 3600_000;
 /** An expired or consumed confirmation challenge is terminal; it is kept a day, so a replay still reads as "used" rather than "unknown". */
 const CHALLENGE_KEEP_MS = 24 * 3600_000;
@@ -38,6 +40,8 @@ export type Maintained = {
 	challenges: number;
 	dispositions: number;
 	handoffs: number;
+	/** Fresh wake commands of wakes that ended more than three days ago, every command resolved (an unresolved one is kept: its news stays claimed). */
+	commands: number;
 };
 
 /**
@@ -79,6 +83,7 @@ export function maintain(store: Store, now = Date.now()): Maintained {
 			challenges: store.challenges.prune(now - CHALLENGE_KEEP_MS),
 			dispositions: store.dispositions.prune(now - ITEM_KEEP_MS),
 			handoffs: store.handoffs.prune(now - ITEM_KEEP_MS),
+			commands: store.fresh.prune(now - FRESH_COMMANDS_KEEP_MS),
 		};
 	});
 }

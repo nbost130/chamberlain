@@ -12,14 +12,17 @@
  * beside a live one.
  */
 import { selfCommand } from "../config/config.ts";
+import { setting } from "../config/layout.ts";
+import { parseFreshPolicy } from "../steward/fresh-context.ts";
 import { releaseWake } from "../steward/steward-discharge.ts";
 import { TRANSFER_DIGEST_MAX_BYTES } from "../steward/steward-types.ts";
 import type { Store } from "../store/store.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import { maxAttemptsFromEnv } from "./deliver.ts";
+import { checkFreshStart } from "./fresh-start.ts";
 
 export const wakesUsage = () =>
-	["list", "retry <delivery id>", "cancel <delivery id>", "release <delivery id>"]
+	["list", "retry <delivery id>", "cancel <delivery id>", "release <delivery id>", "fresh-check [on|off]"]
 		.map((c, i) => `${i ? "       " : "usage: "}${selfCommand("wakes")} ${c}`)
 		.join("\n");
 const iso = (ms: number | undefined) => (ms === undefined ? "-" : new Date(ms).toISOString());
@@ -30,6 +33,8 @@ type Out = (line: string) => void;
 
 /** `list`: the dead letters, the pending rows, the held count and the cancelled count. */
 function listWakes(store: Store, max: number, out: Out): number {
+	// Display only: read the held news through the claim, so the news a fresh command T3 has not answered still holds is not shown as waiting.
+	store.fresh.claimNews();
 	const dead = store.wakes.rows("dead_letter");
 	out(
 		`dead letters (attempted ${max} times without being delivered, not sent again until you retry or cancel): ${dead.length}`,
@@ -43,6 +48,10 @@ function listWakes(store: Store, max: number, out: Out): number {
 	for (const h of held)
 		out(
 			`  ${h.deliveryId}${h.kind ? `  ${h.kind}` : ""}${h.receiver ? `  for ${h.receiver}` : ""}  held ${iso(h.queuedAt)}`,
+		);
+	for (const c of store.fresh.unresolved().filter((u) => u.newsIds.length))
+		out(
+			`  claimed by the fresh command ${c.deliveryId}#${c.seq}, which T3 has not answered (it is sent again, unchanged): ${c.newsIds.join(", ")}`,
 		);
 	const parked = store.wakes.parked();
 	if (parked.length) {
@@ -107,6 +116,20 @@ function retryOrCancel(
 	return 0;
 }
 
+/** `fresh-check [on|off]`: whether the daemon would start with that freshContext (default: the configured one), by the very check it makes at start. 0 yes, 1 no. */
+function freshCheck(store: Store, mode: string | undefined, out: Out): number {
+	const policy =
+		mode === "on" ? "every-wake" : mode === "off" ? "off" : parseFreshPolicy(setting("freshContext")).policy;
+	const refusal = checkFreshStart(store, policy);
+	if (!refusal) {
+		out(`ok: the daemon can start with freshContext ${policy === "off" ? "off" : "on"}`);
+		return 0;
+	}
+	out(refusal.title);
+	out(refusal.summary);
+	return 1;
+}
+
 /** Runs one command. Returns the exit code: 0 done, 1 no row has that id or it is not in a state the command applies to, 2 usage. */
 export function runWakesCli(
 	store: Store,
@@ -119,6 +142,8 @@ export function runWakesCli(
 	if (cmd === "list" && argv.length === 1) return listWakes(store, max, out);
 	if ((cmd === "retry" || cmd === "cancel") && id && argv.length === 2)
 		return retryOrCancel(store, { cmd, id, max }, out);
+	if (cmd === "fresh-check" && argv.length <= 2 && (id === undefined || id === "on" || id === "off"))
+		return freshCheck(store, id, out);
 	if (cmd === "release" && id && argv.length === 2) {
 		if (!releaseWake(store, id)) {
 			out(`release: no outbox row has the id ${id}`);

@@ -102,16 +102,19 @@ export abstract class CoreBase {
 			return;
 		this.log("alarm", { key, title });
 		if (this.DRY) return;
-		// An alert command is the operator's own (settings.json `alertCommand`): it gets `warning <title> <summary>`.
+		// An alert command is the operator's own (settings.json `alertCommand`): it gets `warning <title> <summary>`. It runs once the alarm row has
+		// committed: raised inside a transaction (the relay's), it waits for the commit and never runs on a rollback; outside one it runs at once.
 		const cmd = alertCommand();
 		if (!cmd) return;
 		const env = { ...process.env, CHAMBERLAIN_ALARM_KEY: key };
-		if (this.d.alert) {
-			this.d.alert(cmd, ["warning", title, summary], env);
-			return;
-		}
-		execFile(cmd, ["warning", title, summary], { timeout: 30000, env }, (err) => {
-			if (err) this.log("alarm-emit-failed", { key, error: String(err.message).slice(0, 200) });
+		this.store.afterCommit(() => {
+			if (this.d.alert) {
+				this.d.alert(cmd, ["warning", title, summary], env);
+				return;
+			}
+			execFile(cmd, ["warning", title, summary], { timeout: 30000, env }, (err) => {
+				if (err) this.log("alarm-emit-failed", { key, error: String(err.message).slice(0, 200) });
+			});
 		});
 	};
 	/**

@@ -15,6 +15,8 @@
  *   composed         the relay's composition has committed: held items are bound to one new pending row (src/core/delivery/relay.ts).
  *   rights-first-queued  the relay's standalone full-rights prerequisite (`<id>:rights-first:<state key>`) for a Steward row that depends on the rights has committed, and
  *                    neither it nor the row has been sent.
+ *   command-minting  inside a fresh wake's try transaction (relay-fresh-lane.ts), after the attempt is counted and before its command is inserted: a kill here
+ *                    leaves neither, because they are one transaction.
  *   attempt-begun    inside the relay's attempt transaction, before it commits: the count is not raised and nothing is sent.
  *   attempt-counted  the attempt is committed and the POST has not been made.
  *   accepted         the transport accepted the POST and the row is not yet delivered: the documented window.
@@ -29,6 +31,7 @@ export const CRASH_STEPS = [
 	"enqueued",
 	"composed",
 	"rights-first-queued",
+	"command-minting",
 	"attempt-begun",
 	"attempt-counted",
 	"accepted",
@@ -44,6 +47,13 @@ export const CRASH_STEPS = [
 ] as const;
 export type CrashStep = (typeof CRASH_STEPS)[number];
 
+/** A test's way to kill a process that shares its own: called at every step, before the real kill, and free to throw. Never set outside a test. */
+let crashHook: ((step: CrashStep) => void) | undefined;
+export function setCrashHook(hook: ((step: CrashStep) => void) | undefined): void {
+	crashHook = hook;
+}
+
 export function crashPoint(step: CrashStep) {
+	crashHook?.(step);
 	if (process.env.CHAMBERLAIN_CRASH_AT === step) process.kill(process.pid, "SIGKILL");
 }

@@ -42,7 +42,7 @@ const parkedOf = (r: Row): { parked?: Parked } => {
 		},
 	};
 };
-const toHeld = (r: Row): HeldItem => ({
+export const toHeld = (r: Row): HeldItem => ({
 	deliveryId: r.delivery_id as string,
 	message: (r.message as string | undefined) ?? "",
 	queuedAt: r.queued_at as number,
@@ -50,7 +50,7 @@ const toHeld = (r: Row): HeldItem => ({
 	...stampsOf(r),
 	...parkedOf(r),
 });
-const toOutboxRow = (c: Db, r: Row): OutboxRow => ({
+export const toOutboxRow = (c: Db, r: Row): OutboxRow => ({
 	id: r.id as number,
 	deliveryId: r.delivery_id as string,
 	message: r.message as string,
@@ -82,7 +82,7 @@ const findWake = (c: Db, id: string) => {
 	return r ? toOutboxRow(c, r) : undefined;
 };
 /** Inserts a row and binds its members, inside the caller's transaction. */
-function insertRow(c: Db, w: WakeRow & { folded?: number }, members: HeldItem[]): number {
+export function insertRow(c: Db, w: WakeRow & { folded?: number }, members: HeldItem[]): number {
 	const id = c.run(
 		"INSERT INTO outbox (delivery_id, message, kind, thread, receiver, rights_for, created_at, folded) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 		w.deliveryId,
@@ -106,9 +106,27 @@ function insertRow(c: Db, w: WakeRow & { folded?: number }, members: HeldItem[])
 	return id;
 }
 
+/**
+ * Whether this connection's held-wakes reads leave out the news a fresh command claims (migration 22). Until the relay that runs the fresh lane turns it on
+ * (`FreshStore.claimNews`, or minting a command) every read is main's exact query and no fresh table is read; it stays on. Only that relay composes, carries
+ * or hands over held news, so no other connection (the page, the command line, which only display it) needs it.
+ */
+export type Claims = { active: boolean };
+
+/** The held items a command with no result claims (read by `heldWakes`, so no selector can compose, carry or hand over a claimed item). */
+export const CLAIMED_SQL = `SELECT j.value FROM wake_command c
+	JOIN json_each(c.news_ids) j
+	LEFT JOIN wake_command_result r ON r.command_id = c.command_id
+	WHERE r.command_id IS NULL`;
+
 /** The held wakes the relay composes (`parked` is NULL), or, with `parked`, the question cards held for the principal. */
-const heldWakes = (c: Db, lane?: Lane, parked = false): HeldItem[] => {
-	const only = parked ? "parked IS NOT NULL" : "parked IS NULL";
+const heldWakes = (c: Db, claims: Claims, lane?: Lane, parked = false): HeldItem[] => {
+	// An item a command with no result carries is claimed by it (migration 22): no read of the held news sees it until that command is proven rejected.
+	const only = parked
+		? "parked IS NOT NULL"
+		: claims.active
+			? `parked IS NULL AND delivery_id NOT IN (${CLAIMED_SQL})`
+			: "parked IS NULL";
 	return (
 		lane === undefined
 			? c.all(`SELECT * FROM held_wakes WHERE ${only} ORDER BY seq`)
@@ -118,7 +136,7 @@ const heldWakes = (c: Db, lane?: Lane, parked = false): HeldItem[] => {
 
 function unparkWake(c: Db, id: string, now: number, message: string): OutboxRow | undefined {
 	return c.tx(() => {
-		const item = heldWakes(c, undefined, true).find((h) => h.deliveryId === id);
+		const item = heldWakes(c, { active: false }, undefined, true).find((h) => h.deliveryId === id);
 		if (!item) return undefined;
 		const { parked: _parked, ...plain } = item;
 		const rowId = insertRow(c, { ...plain, message, queuedAt: now }, [{ ...plain, message }]);
@@ -145,9 +163,14 @@ function holdWake(c: Db, w: HeldItem): boolean {
 	});
 }
 
-function composeHeld(c: Db, now: number, compose: (held: HeldItem[]) => Composed, lane?: Lane): OutboxRow | undefined {
+function composeHeld(
+	c: Db,
+	now: number,
+	compose: (held: HeldItem[]) => Composed,
+	readHeld: () => HeldItem[],
+): OutboxRow | undefined {
 	return c.tx(() => {
-		const held = heldWakes(c, lane);
+		const held = readHeld();
 		if (!held.length) return undefined;
 		const composed = compose(held);
 		const members = held.filter((h) => composed.members.includes(h.deliveryId));
@@ -190,7 +213,7 @@ function cancelWake(c: Db, id: string, now: number): OutboxStatus | undefined {
 	});
 }
 
-export const makeWakes = (c: Db): Store["wakes"] => ({
+export const makeWakes = (c: Db, claims: Claims): Store["wakes"] => ({
 	enqueue: (w) =>
 		c.tx(() => {
 			if (knownWake(c, w.deliveryId)) return false;
@@ -198,11 +221,11 @@ export const makeWakes = (c: Db): Store["wakes"] => ({
 			return true;
 		}),
 	hold: (w) => holdWake(c, w),
-	held: (lane) => heldWakes(c, lane),
-	parked: (lane) => heldWakes(c, lane, true),
+	held: (lane) => heldWakes(c, claims, lane),
+	parked: (lane) => heldWakes(c, claims, lane, true),
 	unpark: (id, now, message) => unparkWake(c, id, now, message),
 	dropParked: (id) => c.run("DELETE FROM held_wakes WHERE delivery_id = ? AND parked IS NOT NULL", id).changes === 1,
-	compose: (now, compose, lane) => composeHeld(c, now, compose, lane),
+	compose: (now, compose, lane) => composeHeld(c, now, compose, () => heldWakes(c, claims, lane)),
 	rows: (status, lane) => outboxRows(c, status, lane),
 	find: (id) => findWake(c, id),
 	byId: (id) => {

@@ -32,7 +32,7 @@ export function previewCarry(r: Ctx, l: Lane, row: OutboxRow): Carried | undefin
 			news: r.news,
 			maxBytes: room,
 		});
-		return { now, members: c.members, text: c.message, rights: c.rights ?? [], maxBytes: room };
+		return { now, members: c.members, text: c.message, rights: c.rights ?? [], maxBytes: room, composed: c };
 	} catch {
 		return undefined;
 	}
@@ -93,5 +93,8 @@ function bindCarried(r: Ctx, l: Lane, c: Carried): OutboxRow | undefined {
  * delivered in the same transaction. The first try and every retry of an owed commit (`relay-pass.ts`) go through here, so none loses either.
  */
 export function landWith(r: Ctx, row: OutboxRow, g: Landing): boolean {
-	return land(r, row, g.inline, g.carried ? () => bindCarried(r, g.l, g.carried as Carried) : undefined);
+	return land(r, row, {
+		inline: g.inline,
+		alongside: g.carried ? () => bindCarried(r, g.l, g.carried as Carried) : undefined,
+	});
 }

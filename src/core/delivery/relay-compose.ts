@@ -27,7 +27,20 @@ import { type Ctx, type InlineRights, type Lane, type RelayDeps, type RightsNow,
  * bound delivered in the same commit as the wake, so a crash can never leave the wake recorded and its news still held (to go again), or the
  * reverse. If it throws, nothing commits and the row stays owed.
  */
-export function land(r: Ctx, row: OutboxRow, inline?: InlineRights, alongside?: () => OutboxRow | undefined): boolean {
+export function land(
+	r: Ctx,
+	row: OutboxRow,
+	{
+		inline,
+		alongside,
+		gen,
+	}: {
+		inline?: InlineRights;
+		alongside?: () => OutboxRow | undefined;
+		/** The generation the delivery is recorded for, when it is not the one the attempt stamped (a fresh command keeps the one it was composed for). */
+		gen?: number;
+	} = {},
+): boolean {
 	const { d, store } = r;
 	// The block that rode inside the POST is the one the Steward holds now (none at all when the rights could not be read): never the row's own, older one.
 	const full = row.receiver ? undefined : inline ? inline.stamp : row.rights?.filter((s) => s.full).at(-1);
@@ -39,8 +52,8 @@ export function land(r: Ctx, row: OutboxRow, inline?: InlineRights, alongside?: 
 			const stamped = store.wakes.find(row.deliveryId)?.attemptGen ?? row.attemptGen;
 			const done = store.wakes.finish(row.id, "delivered", r.clock());
 			if (done && !row.receiver) {
-				const gen = stamped ?? store.steward.maxGen();
-				if (gen >= 1) store.steward.insertLedger({ outboxId: row.id, gen, origin: "live" });
+				const at = gen ?? stamped ?? store.steward.maxGen();
+				if (at >= 1) store.steward.insertLedger({ outboxId: row.id, gen: at, origin: "live" });
 			}
 			if (full) {
 				const current = rightsEpoch(store);

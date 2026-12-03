@@ -18,6 +18,7 @@ import { LATEST_MIGRATION, MIGRATIONS } from "./migrations.ts";
 import { SchemaTooNewError } from "./schema.ts";
 import { makeChallenges } from "./sqlite-challenges.ts";
 import { makeClaims, makeEvidence, makeSequence, makeState } from "./sqlite-claims.ts";
+import { makeFresh } from "./sqlite-fresh.ts";
 import { makeHandoffs } from "./sqlite-handoffs.ts";
 import { makeItems } from "./sqlite-items.ts";
 import { makeDispositions, makeEvents } from "./sqlite-log.ts";
@@ -25,7 +26,7 @@ import { makePreparePrLinks } from "./sqlite-prepare-pr-links.ts";
 import { makeAway, makeButlers, makeDecisions, makeRulings } from "./sqlite-rulings.ts";
 import { makeStewardSql } from "./sqlite-steward.ts";
 import { ensureUsageIndex, makeUsage } from "./sqlite-usage.ts";
-import { makeWakes } from "./sqlite-wakes.ts";
+import { type Claims, makeWakes } from "./sqlite-wakes.ts";
 import type { Store } from "./store.ts";
 
 export type { OpenOptions };
@@ -46,6 +47,8 @@ export function openStore(path: string, o: OpenOptions = {}): Store {
 	try {
 		ensureUsageIndex(c);
 	} catch {}
+	// Off until the relay that runs the fresh lane asks (`store.fresh.claimNews`): until then no read of the held news touches a fresh table.
+	const claims: Claims = { active: false };
 	const closers: (() => void)[] = [];
 	return {
 		path,
@@ -65,7 +68,8 @@ export function openStore(path: string, o: OpenOptions = {}): Store {
 		decisions: makeDecisions(c),
 		butlers: makeButlers(c),
 		away: makeAway(c),
-		wakes: makeWakes(c),
+		wakes: makeWakes(c, claims),
+		fresh: makeFresh(c, claims),
 		challenges: makeChallenges(c),
 		events: makeEvents(c),
 		state: makeState(c),

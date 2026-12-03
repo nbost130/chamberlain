@@ -9,6 +9,7 @@
  * every wake the retired Steward had already handled.
  */
 import { Database } from "bun:sqlite";
+import { commandSeed } from "../../core/delivery/deliver.ts";
 import { stableId } from "./ping.ts";
 
 /**
@@ -152,16 +153,22 @@ FROM orchestration_v2_projection_messages m
 JOIN orchestration_v2_projection_runs r
 	ON r.thread_id = m.thread_id
 	AND json_extract(r.payload_json, '$.userMessageId') = m.message_id
-WHERE m.role = 'user' AND m.message_id = ?1 AND r.status = 'completed' AND (?2 IS NULL OR m.thread_id = ?2)
+WHERE m.role = 'user' AND m.message_id IN (SELECT value FROM json_each(?1)) AND r.status = 'completed' AND (?2 IS NULL OR m.thread_id = ?2)
 `;
 
-/** The message id a fresh wake of this delivery id carries (ping.ts `messageCommand`: `stableId("msg\0" + seed)`, the seed being the delivery id). */
-export const rpcWakeMessageId = (deliveryId: string): string => stableId(`msg\0${deliveryId}`);
+/** The message id the FIRST fresh command of this delivery id carries (ping.ts `messageCommand`: `stableId("msg\\0" + seed)`, the seed being the delivery id): what the freshContext-off path's transport (fresh-wake.ts) sends. */
+const rpcWakeMessageId = (deliveryId: string): string => stableId(`msg\0${deliveryId}`);
+
+/** How many commands of one wake the receipts look for: a wake needs a new one only after T3 rejected the one before it, and a few retries at most. */
+const COMMANDS_LOOKED_FOR = 16;
+/** The message ids the fresh commands of this delivery id carry (ping.ts `messageCommand`: `stableId("msg\0" + seed)`, the seed from `commandSeed`). */
+export const rpcWakeMessageIds = (deliveryId: string): string[] =>
+	Array.from({ length: COMMANDS_LOOKED_FOR }, (_, i) => stableId(`msg\0${commandSeed(deliveryId, i + 1)}`));
 
 function matchRpcRow(row: MsgRow, deliveryId: string): boolean {
 	return (
 		row.user_msg === row.message_id &&
-		row.message_id === rpcWakeMessageId(deliveryId) &&
+		rpcWakeMessageIds(deliveryId).includes(row.message_id) &&
 		lastFencedDeliveryId(row.text ?? "") === deliveryId
 	);
 }
@@ -175,7 +182,7 @@ function scanDb(db: Database, c: ReceiptCandidate): ReceiptMatch | undefined {
 			.find((h) => h !== undefined);
 	for (const thread of c.threads?.length ? c.threads : [null]) {
 		const webhook = db.query(EVIDENCE_SQL).all(thread, since) as MsgRow[];
-		const rpc = db.query(RPC_EVIDENCE_SQL).all(rpcWakeMessageId(c.deliveryId), thread) as MsgRow[];
+		const rpc = db.query(RPC_EVIDENCE_SQL).all(JSON.stringify(rpcWakeMessageIds(c.deliveryId)), thread) as MsgRow[];
 		const found =
 			first(
 				webhook,

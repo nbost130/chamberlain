@@ -193,7 +193,7 @@ function missingOperateToken(d: RpcPingDeps): PingResult {
 }
 
 /** A socket cleanup failure cannot undo a dispatch the server accepted. */
-function closePing(rpc: { ws: { close(): void } }): void {
+export function closePing(rpc: { ws: { close(): void } }): void {
 	try {
 		rpc.ws.close();
 	} catch {
