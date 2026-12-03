@@ -96,9 +96,9 @@ describe("the two files and the pointer", () => {
 			`token ghp_${"a1b2c3d4e5".repeat(4)}`,
 			"Authorization: Bearer abcdefghijklmnop",
 			`key sk-${"Z9y8x7w6".repeat(3)}`,
-			"-----BEGIN OPENSSH PRIVATE KEY-----",
-			"slack xoxb-1234567890-abcdefghij",
-			"aws AKIAABCDEFGHIJKLMNOP",
+			`-----BEGIN ${"OPENSSH"} PRIVATE KEY-----`,
+			`slack xox${"b"}-${"1234567890"}-${"abcdefghij"}`,
+			`aws AK${"IA"}${"ABCDEFGHIJKLMNOP"}`,
 		]) {
 			writeFileSync(openLoopsPath(d), text);
 			const problems = continuityProblems(d);

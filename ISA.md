@@ -220,6 +220,8 @@ Safety regressions cover stale recovered-source failures, unreadable source hold
 | FRESH-8 | The first fresh wake runs before the Steward has written both continuity files, an oversized or credential-bearing file is relied on, or any file text reaches a wake, log or alarm. `bun test src/core/steward/fresh-context.test.ts src/core/delivery/relay.fresh-context.test.ts` |
 | USAGE-1 | A delivered Claude wake writes no `steward_wake_usage` row, an RPC wake's turn has no delivery id, a Steward with no transcript makes an error, or an unresolvable transcript is reported every minute. `bun test src/core/engine/engine-usage-table.test.ts src/adapters/t3/meter.rpc-wake.test.ts src/core/steward/steward-tokens.idle.test.ts` |
 
+Evidence (fix round 1, after a Sol review of 3530d72): each of FRESH-5 to FRESH-8 and USAGE-1 has a regression test, and `bun run checks` passed on the fix-round head (4333 tests). Four mutations were run and each failed its named test: removing the second usage collector, removing the digest member check, removing the RPC receipt match, and a fresh start without the rights check. The first draft of the fresh transport recursed into itself (caught by its own test), and the first draft of the fallback rule fell back to the webhook after a connection error on a retry, which FRESH-5 now forbids. Not verified live: no fresh wake has been sent to a real Steward thread, and whether T3 expands the rendered `/steward-wake` prompt as it does the webhook task's is the first thing to watch after landing. FRESH-1 to FRESH-8 and USAGE-1 are ticked on the code and tests, not on a live run.
+
 ### Test strategy
 
 | ISC | Type | Probe |
