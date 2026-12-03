@@ -71,6 +71,38 @@ describe("fresh ownership through a restart with the policy off", () => {
 	});
 });
 
+describe("a mode flip never gives a wake two transports (fix round 1, finding 2)", () => {
+	test("T3 proved a command rejected, freshContext went off, the webhook accepted the wake and the daemon was killed, fresh went on again: no command, no second delivery over RPC", async () => {
+		const r = make();
+		r.hold("n1");
+		r.enqueue("w1");
+		r.plan.t3.push("reject");
+		await r.pass();
+		r.advance(16 * 60_000);
+		await r.pass();
+		expect(r.store.fresh.commands("w1")[0]?.result?.outcome).toBe("rejected");
+		// freshContext off, nothing unanswered: main's own relay, which can record nothing about the fresh lane. The webhook accepts, the daemon is killed.
+		r.world.policy = "off";
+		r.restart();
+		r.advance(60_000);
+		r.crashAt("accepted");
+		await drain(r, 1);
+		expect(r.truth.web.map((w) => w.id)).toEqual(["w1"]);
+		expect(r.row("w1")?.status).toBe("pending");
+		// freshContext on again: the wake has another path's attempt behind it, so the lane never mints for it
+		r.world.policy = "every-wake";
+		r.restart();
+		await drain(r, 3);
+		expect(r.truth.messages).toHaveLength(0);
+		expect(r.store.fresh.commands("w1")).toHaveLength(1);
+		expect(r.row("w1")?.status).toBe("delivered");
+		// and the news it would have carried is not in two places: the webhook's wake carries it once
+		const all = r.truth.web.map((w) => w.text).join("\n");
+		expect(all.match(/news text n1/g)?.length ?? 0).toBeLessThanOrEqual(r.truth.web.length);
+		expect(r.truth.messages.filter((m) => m.text.includes("news text n1"))).toHaveLength(0);
+	});
+});
+
 describe("keeping and pruning the commands", () => {
 	test("a finished wake's commands go after three days; a wake still live, and a cancelled wake with an unresolved command, keep theirs", async () => {
 		const r = make();

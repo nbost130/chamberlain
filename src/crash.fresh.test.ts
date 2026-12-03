@@ -58,6 +58,16 @@ describe("a fresh wake: SIGKILL at each step of the try", () => {
 		expect(read(dir, "web.log")).toEqual([]);
 	}, 30_000);
 
+	test("between the two writes of the try (the attempt counted, the command not yet inserted): neither is there, the restart goes fresh, once", async () => {
+		const dir = scratch();
+		killed(await run(dir, { WAKES: "w1", CHAMBERLAIN_CRASH_AT: "command-minting" }));
+		expect(db(dir, (s) => [s.wakes.find("w1")?.attempts, s.fresh.commands("w1").length])).toEqual([0, 0]);
+		await run(dir, { WAKES: "w1" });
+		expect(db(dir, (s) => s.wakes.find("w1")?.status)).toBe("delivered");
+		expect(t3(dir).messages).toHaveLength(1);
+		expect(read(dir, "web.log")).toEqual([]);
+	}, 30_000);
+
 	test("after the commit and before the send: the command exists and the restart sends THAT command", async () => {
 		const dir = scratch();
 		killed(await run(dir, { WAKES: "w1", CHAMBERLAIN_CRASH_AT: "attempt-counted" }));

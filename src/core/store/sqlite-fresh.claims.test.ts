@@ -1,0 +1,82 @@
+/**
+ * The claim on the news (#151, fix round 1, finding 3): a connection that runs the fresh lane sees the news a command claims as claimed whether it
+ * was opened before the first command was minted, and by whom it was minted. A connection that does not run the lane (the page, the command line)
+ * reads exactly what it always read, and no fresh table, until it asks.
+ */
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { testRelay } from "../../testing/relay.ts";
+import { openStore } from "./sqlite-store.ts";
+
+const command = (news: string[]) => ({
+	commandId: "w#1",
+	deliveryId: "w",
+	seq: 1,
+	threadId: "t",
+	gen: 1,
+	text: "x",
+	newsIds: news,
+	createdAt: 1,
+});
+
+test("a lane connection opened BEFORE the first command was minted, by another connection, still sees the news as claimed", () => {
+	const dir = mkdtempSync(`${tmpdir()}/chamberlain-claims-`);
+	try {
+		const path = `${dir}/c.db`;
+		const lane = openStore(path);
+		lane.fresh.claimNews();
+		const other = openStore(path);
+		other.wakes.hold({ deliveryId: "n1", message: "news", queuedAt: 1, kind: "turn_ended" });
+		other.wakes.hold({ deliveryId: "n2", message: "news", queuedAt: 2, kind: "turn_ended" });
+		other.fresh.mint(command(["n1"]));
+		expect(lane.wakes.held().map((h) => h.deliveryId)).toEqual(["n2"]);
+		// a rejection releases it, for every connection that runs the lane
+		other.fresh.record("w#1", "rejected", 5, 4);
+		expect(lane.wakes.held().map((h) => h.deliveryId)).toEqual(["n1", "n2"]);
+		other.close();
+		lane.close();
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("a connection that does not run the lane keeps main's own held-news query: it only displays, and reads no fresh table", () => {
+	const dir = mkdtempSync(`${tmpdir()}/chamberlain-claims-`);
+	try {
+		const path = `${dir}/c.db`;
+		const lane = openStore(path);
+		lane.wakes.hold({ deliveryId: "n1", message: "news", queuedAt: 1, kind: "turn_ended" });
+		lane.fresh.mint(command(["n1"]));
+		const page = openStore(path);
+		expect(page.wakes.held().map((h) => h.deliveryId)).toEqual(["n1"]);
+		page.fresh.claimNews();
+		expect(page.wakes.held()).toEqual([]);
+		page.close();
+		lane.close();
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("the relay that runs the lane turns the claim on for its own connection when it is built, before any command exists there", () => {
+	const dir = mkdtempSync(`${tmpdir()}/chamberlain-claims-`);
+	try {
+		const path = `${dir}/c.db`;
+		const lane = openStore(path);
+		const other = openStore(path);
+		other.wakes.hold({ deliveryId: "n1", message: "news", queuedAt: 1, kind: "turn_ended" });
+		other.fresh.mint(command(["n1"]));
+		expect(lane.wakes.held().map((h) => h.deliveryId)).toEqual(["n1"]);
+		const wake = { ready: () => true, fresh: true as const, send: async () => ({ ok: true }) };
+		testRelay(lane, wake, {
+			freshLane: "mint",
+			freshContext: { policy: "every-wake", thresholdTokens: 1, state: dir },
+		});
+		expect(lane.wakes.held()).toEqual([]);
+		other.close();
+		lane.close();
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

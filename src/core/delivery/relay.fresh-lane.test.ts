@@ -90,6 +90,20 @@ describe("a crash at any step loses neither the wake's fresh start nor its budge
 		expect(r.truth.web).toHaveLength(0);
 	});
 
+	test("killed between the two writes of the try, the count and the command: neither exists (they are one transaction)", async () => {
+		const r = make();
+		r.enqueue("w1");
+		r.crashAt("command-minting");
+		await r.pass();
+		expect(r.row("w1")).toMatchObject({ status: "pending", attempts: 0 });
+		expect(r.row("w1")?.lastAttemptAt).toBeUndefined();
+		expect(r.store.fresh.commands("w1")).toHaveLength(0);
+		r.restart();
+		await r.pass();
+		expect(sentTo(r, "steward-1")).toHaveLength(1);
+		expect(r.truth.web).toHaveLength(0);
+	});
+
 	test("killed after the commit and before the send: the command and the attempt both exist, and the restart sends THAT command", async () => {
 		const r = make();
 		r.enqueue("w1");

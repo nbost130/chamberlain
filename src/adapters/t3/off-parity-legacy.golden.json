@@ -1,0 +1,59 @@
+{
+ "web": [
+  "A"
+ ],
+ "rpc": [],
+ "rows": [
+  {
+   "id": "A",
+   "status": "delivered",
+   "attempts": 3
+  },
+  {
+   "id": "B",
+   "status": "dead_letter",
+   "attempts": 3
+  },
+  {
+   "id": "C",
+   "status": "delivered",
+   "attempts": 2
+  }
+ ],
+ "events": [
+  "deliver-attempt-refunded",
+  "delivered",
+  "deliver-preflight-failed",
+  "delivered",
+  "deliver-dead-letter",
+  "deliver-dead-letter-reported"
+ ],
+ "records": [
+  [
+   "t3:wake-transport:A",
+   {
+    "via": "webhook",
+    "at": 10000,
+    "attemptedAt": 10000
+   }
+  ],
+  [
+   "t3:wake-transport:B",
+   {
+    "via": "rpc",
+    "at": 10000,
+    "dispatchedAt": 10000,
+    "thread": "th"
+   }
+  ],
+  [
+   "t3:wake-transport:C",
+   {
+    "via": "rpc",
+    "at": 10000,
+    "dispatchedAt": 9000,
+    "thread": "th"
+   }
+  ]
+ ]
+}
