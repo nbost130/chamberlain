@@ -73,3 +73,48 @@ test("the off path sends exactly main's request stream (golden captured on main@
 	}
 	expect(got).toEqual(JSON.parse(readFileSync(GOLDEN, "utf8")));
 });
+
+test("the stream does not move by one byte when the database holds saved fresh commands (a landed one, a rejected one) and a lane turned off", async () => {
+	const golden = JSON.parse(readFileSync(GOLDEN, "utf8"));
+	const got = await scenario((store) => {
+		for (const [id, outcome] of [
+			["old-landed", "landed"],
+			["old-rejected", "rejected"],
+		] as const) {
+			store.fresh.mint({
+				commandId: `${id}#1`,
+				deliveryId: id,
+				seq: 1,
+				threadId: "t",
+				gen: 1,
+				text: "x",
+				newsIds: [],
+				createdAt: 1,
+			});
+			store.fresh.record(`${id}#1`, outcome, 2);
+		}
+	});
+	expect(got).toEqual(golden);
+});
+
+test("with freshContext off and nothing unanswered the relay never reads the fresh tables again: one startup read, none in delivery", async () => {
+	const r = fx.rig({ max: 3 });
+	let reads = 0;
+	const watched = new Proxy(r.store, {
+		get(t, key) {
+			if (key === "fresh") reads++;
+			return Reflect.get(t, key);
+		},
+	});
+	const relay = r.relay(watched);
+	const atStart = reads;
+	r.outbox.deliver("text of a", "a", { kind: "needs_input" });
+	r.sweep("held-1");
+	for (let i = 0; i < 4; i++) {
+		await relay.pass();
+		r.clock.t += 2000;
+	}
+	expect(r.ids()).toContain("a");
+	expect(atStart).toBeLessThanOrEqual(1);
+	expect(reads).toBe(atStart);
+});

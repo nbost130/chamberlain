@@ -26,7 +26,7 @@ import { makePreparePrLinks } from "./sqlite-prepare-pr-links.ts";
 import { makeAway, makeButlers, makeDecisions, makeRulings } from "./sqlite-rulings.ts";
 import { makeStewardSql } from "./sqlite-steward.ts";
 import { ensureUsageIndex, makeUsage } from "./sqlite-usage.ts";
-import { makeWakes } from "./sqlite-wakes.ts";
+import { type Claims, makeWakes } from "./sqlite-wakes.ts";
 import type { Store } from "./store.ts";
 
 export type { OpenOptions };
@@ -47,6 +47,8 @@ export function openStore(path: string, o: OpenOptions = {}): Store {
 	try {
 		ensureUsageIndex(c);
 	} catch {}
+	// The one read of the fresh tables outside the lane: whether the held-wakes reads must leave a claimed item out (sqlite-wakes.ts `Claims`).
+	const claims: Claims = { active: c.one("SELECT 1 AS x FROM wake_command LIMIT 1") !== undefined };
 	const closers: (() => void)[] = [];
 	return {
 		path,
@@ -66,8 +68,8 @@ export function openStore(path: string, o: OpenOptions = {}): Store {
 		decisions: makeDecisions(c),
 		butlers: makeButlers(c),
 		away: makeAway(c),
-		wakes: makeWakes(c),
-		fresh: makeFresh(c),
+		wakes: makeWakes(c, claims),
+		fresh: makeFresh(c, claims),
 		challenges: makeChallenges(c),
 		events: makeEvents(c),
 		state: makeState(c),

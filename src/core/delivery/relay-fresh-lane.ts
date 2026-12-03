@@ -86,10 +86,9 @@ function deadLetter(r: Ctx, row: OutboxRow, open: WakeCommand | undefined): void
 		fresh: true,
 		poison: Boolean(open),
 	});
-	if (open) {
-		resolveAlarm(r, unresolvedKey(open));
-		raiseOnce(r, `wake-crashing:${row.deliveryId}`, freshAlarms.crashing(row.deliveryId, r.max));
-	} else raiseOnce(r, `wake-rejected:${row.deliveryId}`, freshAlarms.rejected(row.deliveryId, r.max));
+	// The command's own "waiting too long" alarm, if it was raised, stays open until the command resolves: a retry that sticks again must not alert twice.
+	if (open) raiseOnce(r, `wake-crashing:${row.deliveryId}`, freshAlarms.crashing(row.deliveryId, r.max));
+	else raiseOnce(r, `wake-rejected:${row.deliveryId}`, freshAlarms.rejected(row.deliveryId, r.max));
 }
 
 type Began = number | "dead" | "gone";

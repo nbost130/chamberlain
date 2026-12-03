@@ -1,0 +1,122 @@
+/**
+ * The T3 contract the fresh lane rests on (#151, #155), checked against a LIVE test thread over the raw socket, with the adapter's own decoder.
+ * Off unless CHAMBERLAIN_T3_CONTRACT=1, because it sends real messages:
+ *
+ *   CHAMBERLAIN_T3_CONTRACT=1
+ *   CHAMBERLAIN_T3_CONTRACT_ORIGIN=http://127.0.0.1:3773              the T3 server
+ *   CHAMBERLAIN_T3_CONTRACT_TOKEN_FILE=/path/to/operate-token          a file holding an operate token (mode 0600)
+ *   CHAMBERLAIN_T3_CONTRACT_THREAD=<a throwaway test thread>           NEVER the Steward's thread: the test refuses it
+ *   CHAMBERLAIN_T3_CONTRACT_THREAD2=<another throwaway thread>         optional: enables the cross-thread conflict case
+ *
+ * It proves, on the T3 build in use: (1) a command that was accepted answers success again when sent a second time and creates no second message;
+ * (2) the text of a replay is ignored (the first text stays); (3) the same command id for another thread is refused and is NOT "previously rejected";
+ * (4) a rejected command answers an ordinary error first and "previously rejected" after, and the adapter's decoder reads exactly that.
+ */
+import { describe, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { messageCommand, previouslyRejected, stableId } from "./ping.ts";
+import { connect, RpcFailure } from "./rpc.ts";
+
+const env = process.env;
+const on = env.CHAMBERLAIN_T3_CONTRACT === "1";
+const origin = env.CHAMBERLAIN_T3_CONTRACT_ORIGIN ?? "http://127.0.0.1:3773";
+const thread = env.CHAMBERLAIN_T3_CONTRACT_THREAD ?? "";
+const thread2 = env.CHAMBERLAIN_T3_CONTRACT_THREAD2 ?? "";
+const tokenFile = env.CHAMBERLAIN_T3_CONTRACT_TOKEN_FILE ?? "";
+
+type Answer = { ok: true } | { ok: false; exit: unknown; error: string };
+
+/** One raw `orchestration.dispatchCommand`, as the relay's transport makes it (daemon-signed, fresh, queued), on a socket of its own. */
+async function dispatch(token: string, threadId: string, seed: string, text: string): Promise<Answer> {
+	const rpc = await connect(origin, token);
+	try {
+		await rpc.request(
+			"orchestration.dispatchCommand",
+			messageCommand({ threadId, text, seed, identity: "daemon", freshContext: true }),
+		);
+		return { ok: true };
+	} catch (e) {
+		return { ok: false, exit: e instanceof RpcFailure ? e.exit : undefined, error: String(e).slice(0, 300) };
+	} finally {
+		rpc.ws.close();
+		rpc.fail();
+	}
+}
+
+/** The messages of a thread whose id is the one a seed fixes. */
+async function holds(token: string, threadId: string, seed: string): Promise<{ id: string; text: string }[]> {
+	const rpc = await connect(origin, token);
+	try {
+		const proj = (await rpc.request("orchestration.getThreadProjection", { threadId })) as {
+			messages?: { id?: string; messageId?: string; text?: string }[];
+		};
+		const want = stableId(`msg\0${seed}`);
+		return (proj.messages ?? [])
+			.filter((m) => (m.id ?? m.messageId) === want)
+			.map((m) => ({ id: want, text: m.text ?? "" }));
+	} finally {
+		rpc.ws.close();
+		rpc.fail();
+	}
+}
+
+describe.skipIf(!on)("the T3 contract of the fresh lane (live, opt-in)", () => {
+	const token = on && tokenFile ? readFileSync(tokenFile, "utf8").trim() : "";
+	const seed = (what: string) => `contract-${what}-${randomUUID()}`;
+
+	test("the test is pointed at a throwaway thread, never the Steward's", () => {
+		expect(thread).not.toBe("");
+		expect(token).not.toBe("");
+		const steward = env.CHAMBERLAIN_STEWARD_THREAD ?? "";
+		if (steward) expect(thread).not.toBe(steward);
+		expect(thread).not.toBe(thread2);
+	});
+
+	test("an accepted command answers success again, creates no second message, and ignores the text of the replay", async () => {
+		const s = seed("replay");
+		expect(await dispatch(token, thread, s, "contract: the first text")).toEqual({ ok: true });
+		expect(await dispatch(token, thread, s, "contract: the first text")).toEqual({ ok: true });
+		expect(await dispatch(token, thread, s, "contract: a DIFFERENT text")).toEqual({ ok: true });
+		const held = await holds(token, thread, s);
+		expect(held).toHaveLength(1);
+		expect(held[0]?.text).toContain("the first text");
+	});
+
+	test.skipIf(!thread2)(
+		"the same command id for another thread is refused, and that refusal is not a proof of rejection",
+		async () => {
+			const s = seed("conflict");
+			expect(await dispatch(token, thread, s, "contract: conflict")).toEqual({ ok: true });
+			const other = await dispatch(token, thread2, s, "contract: conflict");
+			expect(other.ok).toBe(false);
+			if (!other.ok)
+				expect(
+					previouslyRejected(
+						other.exit,
+						messageCommand({ threadId: thread2, text: "", seed: s, identity: "daemon" }).commandId as string,
+					),
+				).toBe(false);
+			expect(await holds(token, thread2, s)).toHaveLength(0);
+		},
+	);
+
+	test("a rejected command answers an ordinary error first and previously rejected after: the decoder reads exactly that", async () => {
+		const s = seed("rejected");
+		const id = stableId(`cmd\0${s}`);
+		// a thread that does not exist: T3 rejects the command and keeps the receipt
+		const missing = `contract-missing-${randomUUID()}`;
+		const first = await dispatch(token, missing, s, "contract: rejected");
+		expect(first.ok).toBe(false);
+		if (!first.ok) expect(previouslyRejected(first.exit, id)).toBe(false);
+		const second = await dispatch(token, missing, s, "contract: rejected");
+		expect(second.ok).toBe(false);
+		if (!second.ok) expect(previouslyRejected(second.exit, id)).toBe(true);
+		// and it does not read as proof for any other command id
+		if (!second.ok) expect(previouslyRejected(second.exit, stableId(`cmd\0${s}-other`))).toBe(false);
+	});
+});
+
+test("the contract test is opt-in: it sends real messages, so it needs CHAMBERLAIN_T3_CONTRACT=1 and a throwaway thread", () => {
+	expect(typeof on).toBe("boolean");
+});

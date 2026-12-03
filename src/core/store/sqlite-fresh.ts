@@ -1,6 +1,6 @@
 /** The fresh wake commands (store-fresh.ts): insert-only rows, and the news claim every held-wakes read honours. */
 import { type Db, json, parse, type Row, required } from "./sqlite-db.ts";
-import { CLAIMED_SQL, insertRow, toHeld, toOutboxRow } from "./sqlite-wakes.ts";
+import { CLAIMED_SQL, type Claims, insertRow, toHeld, toOutboxRow } from "./sqlite-wakes.ts";
 import type { FreshStore, WakeCommand } from "./store-fresh.ts";
 import type { Composed, OutboxRow, RightsStamp } from "./store-wakes.ts";
 
@@ -30,8 +30,9 @@ const PRUNABLE = `SELECT c.command_id AS id FROM wake_command c
 		WHERE u.delivery_id = c.delivery_id AND ur.command_id IS NULL
 	)`;
 
-function mint(c: Db, cmd: Omit<WakeCommand, "result">): void {
+function mint(c: Db, claims: Claims, cmd: Omit<WakeCommand, "result">): void {
 	c.tx(() => {
+		claims.active = true;
 		for (const id of cmd.newsIds) {
 			const free = c.one(
 				`SELECT 1 AS x FROM held_wakes WHERE delivery_id = ? AND parked IS NULL AND delivery_id NOT IN (${CLAIMED_SQL})`,
@@ -82,10 +83,10 @@ function prune(c: Db, before: number): number {
 	});
 }
 
-export const makeFresh = (c: Db): FreshStore => ({
+export const makeFresh = (c: Db, claims: Claims): FreshStore => ({
 	commands: (deliveryId) => c.all(`${SELECT} WHERE c.delivery_id = ? ORDER BY c.seq`, deliveryId).map(toCommand),
 	unresolved: () => c.all(`${SELECT} WHERE r.command_id IS NULL ORDER BY c.created_at, c.seq`).map(toCommand),
-	mint: (cmd) => mint(c, cmd),
+	mint: (cmd) => mint(c, claims, cmd),
 	record: (commandId, outcome, at) =>
 		c.run(
 			"INSERT OR IGNORE INTO wake_command_result (command_id, outcome, at) VALUES (?, ?, ?)",

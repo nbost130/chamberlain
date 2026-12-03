@@ -106,6 +106,12 @@ export function insertRow(c: Db, w: WakeRow & { folded?: number }, members: Held
 	return id;
 }
 
+/**
+ * Whether any fresh command exists in this database (migration 22). Until one does, every held-wakes read is main's exact query and nothing of the
+ * fresh tables is read; the first command (minted here, or found when the database was opened) makes it true for good.
+ */
+export type Claims = { active: boolean };
+
 /** The held items a command with no result claims (read by `heldWakes`, so no selector can compose, carry or hand over a claimed item). */
 export const CLAIMED_SQL = `SELECT j.value FROM wake_command c
 	JOIN json_each(c.news_ids) j
@@ -113,9 +119,13 @@ export const CLAIMED_SQL = `SELECT j.value FROM wake_command c
 	WHERE r.command_id IS NULL`;
 
 /** The held wakes the relay composes (`parked` is NULL), or, with `parked`, the question cards held for the principal. */
-const heldWakes = (c: Db, lane?: Lane, parked = false): HeldItem[] => {
+const heldWakes = (c: Db, claims: Claims, lane?: Lane, parked = false): HeldItem[] => {
 	// An item a command with no result carries is claimed by it (migration 22): no read of the held news sees it until that command is proven rejected.
-	const only = parked ? "parked IS NOT NULL" : `parked IS NULL AND delivery_id NOT IN (${CLAIMED_SQL})`;
+	const only = parked
+		? "parked IS NOT NULL"
+		: claims.active
+			? `parked IS NULL AND delivery_id NOT IN (${CLAIMED_SQL})`
+			: "parked IS NULL";
 	return (
 		lane === undefined
 			? c.all(`SELECT * FROM held_wakes WHERE ${only} ORDER BY seq`)
@@ -125,7 +135,7 @@ const heldWakes = (c: Db, lane?: Lane, parked = false): HeldItem[] => {
 
 function unparkWake(c: Db, id: string, now: number, message: string): OutboxRow | undefined {
 	return c.tx(() => {
-		const item = heldWakes(c, undefined, true).find((h) => h.deliveryId === id);
+		const item = heldWakes(c, { active: false }, undefined, true).find((h) => h.deliveryId === id);
 		if (!item) return undefined;
 		const { parked: _parked, ...plain } = item;
 		const rowId = insertRow(c, { ...plain, message, queuedAt: now }, [{ ...plain, message }]);
@@ -152,9 +162,14 @@ function holdWake(c: Db, w: HeldItem): boolean {
 	});
 }
 
-function composeHeld(c: Db, now: number, compose: (held: HeldItem[]) => Composed, lane?: Lane): OutboxRow | undefined {
+function composeHeld(
+	c: Db,
+	now: number,
+	compose: (held: HeldItem[]) => Composed,
+	readHeld: () => HeldItem[],
+): OutboxRow | undefined {
 	return c.tx(() => {
-		const held = heldWakes(c, lane);
+		const held = readHeld();
 		if (!held.length) return undefined;
 		const composed = compose(held);
 		const members = held.filter((h) => composed.members.includes(h.deliveryId));
@@ -197,7 +212,7 @@ function cancelWake(c: Db, id: string, now: number): OutboxStatus | undefined {
 	});
 }
 
-export const makeWakes = (c: Db): Store["wakes"] => ({
+export const makeWakes = (c: Db, claims: Claims): Store["wakes"] => ({
 	enqueue: (w) =>
 		c.tx(() => {
 			if (knownWake(c, w.deliveryId)) return false;
@@ -205,11 +220,11 @@ export const makeWakes = (c: Db): Store["wakes"] => ({
 			return true;
 		}),
 	hold: (w) => holdWake(c, w),
-	held: (lane) => heldWakes(c, lane),
-	parked: (lane) => heldWakes(c, lane, true),
+	held: (lane) => heldWakes(c, claims, lane),
+	parked: (lane) => heldWakes(c, claims, lane, true),
 	unpark: (id, now, message) => unparkWake(c, id, now, message),
 	dropParked: (id) => c.run("DELETE FROM held_wakes WHERE delivery_id = ? AND parked IS NOT NULL", id).changes === 1,
-	compose: (now, compose, lane) => composeHeld(c, now, compose, lane),
+	compose: (now, compose, lane) => composeHeld(c, now, compose, () => heldWakes(c, claims, lane)),
 	rows: (status, lane) => outboxRows(c, status, lane),
 	find: (id) => findWake(c, id),
 	byId: (id) => {
