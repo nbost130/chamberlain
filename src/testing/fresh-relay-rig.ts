@@ -12,13 +12,15 @@ import { freshWake } from "../adapters/t3/fresh-wake.ts";
 import { wakeTransports } from "../adapters/t3/index.ts";
 import type { CrashStep } from "../core/crash.ts";
 import { setCrashHook } from "../core/crash.ts";
+import { type PrepareReason, preparationFailed } from "../core/delivery/preflight.ts";
 import { openLoopsPath, recentConversationPath } from "../core/steward/fresh-context.ts";
 import { rightsEpoch } from "../core/steward/rights-sent.ts";
 import type { Store } from "../core/store/store.ts";
 import { testRelay } from "./relay.ts";
 import { memStore } from "./store.ts";
 
-export type RpcPlan = "ok" | "lost" | "timeout" | "refused" | "unsent" | "crash-before" | "crash-after";
+/** `throw`: the transport throws before its request is begun (no token, a bug), which is neither a refusal nor a start. */
+export type RpcPlan = "ok" | "lost" | "timeout" | "refused" | "unsent" | "throw" | "crash-before" | "crash-after";
 export type WebPlan = "ok" | "lost" | "fail";
 
 class Killed extends Error {}
@@ -42,7 +44,7 @@ type Truth = {
 	/** Sends that really started (the transport's request was begun), by wake id. */
 	started: Map<string, number>;
 	/** Messages that reached T3 over RPC, by thread and wake id (T3 drops a repeat of the same id). */
-	rpc: { thread: string; id: string; text: string }[];
+	rpc: { thread: string; id: string; text: string; at: number }[];
 	/** Messages that reached the webhook. */
 	web: { id: string; text: string }[];
 };
@@ -55,7 +57,19 @@ export function freshRig(o: { max?: number; seedState?: boolean } = {}) {
 	const store = memStore();
 	const truth: Truth = { started: new Map(), rpc: [], web: [] };
 	const plan = { rpc: [] as RpcPlan[], web: [] as WebPlan[] };
-	const world = { busy: false, partitioned: false, thread: "new", enabled: true };
+	/** `notReady`: wakes (by id) whose preflight fails for the reason named, as a busy or unauthorised backend does for them.
+	 * `poison`: wakes whose every send throws before it begins (a bug that breaks the transport for that wake alone).
+	 * `lagMs`: how long T3's projection takes to show a message that reached it (a receipt that comes late). `alarmDown`: the alarm sink throws. */
+	const world = {
+		busy: false,
+		partitioned: false,
+		thread: "new",
+		enabled: true,
+		lagMs: 0,
+		alarmDown: false,
+		notReady: new Map<string, PrepareReason>(),
+		poison: new Set<string>(),
+	};
 	const events: { e: string; id: unknown }[] = [];
 	const alarms: string[] = [];
 	const max = o.max ?? 3;
@@ -88,7 +102,10 @@ export function freshRig(o: { max?: number; seedState?: boolean } = {}) {
 		const wake = freshWake(
 			{
 				ready: () => true,
-				prepare: async () => ({ ok: true as const }),
+				prepare: async (_thread?: string, _target?: string, id?: string) => {
+					const why = id ? world.notReady.get(id) : undefined;
+					return why ? preparationFailed(why) : { ok: true as const };
+				},
 				send: async (id, text) => {
 					began(id);
 					if (call) call.via = "web";
@@ -102,8 +119,10 @@ export function freshRig(o: { max?: number; seedState?: boolean } = {}) {
 				template: () => "{{body.message}}",
 				steward: () => world.thread,
 				send: async (thread, text, id, h) => {
+					if (world.poison.has(id)) throw new Error("the transport failed before it began");
 					const p = plan.rpc.shift() ?? "ok";
 					if (p === "unsent") return { outcome: "unsent", detail: "no connection" };
+					if (p === "throw") throw new Error("the transport failed before it began");
 					h.onDispatch();
 					began(id);
 					if (call) call.via = "rpc";
@@ -113,7 +132,7 @@ export function freshRig(o: { max?: number; seedState?: boolean } = {}) {
 					}
 					if (p === "refused") return { outcome: "refused", detail: "T3 refused" };
 					if (p === "timeout") return { outcome: "unknown", detail: "timed out" };
-					if (!truth.rpc.some((m) => m.thread === thread && m.id === id)) truth.rpc.push({ thread, id, text });
+					if (!truth.rpc.some((m) => m.thread === thread && m.id === id)) truth.rpc.push({ thread, id, text, at: t });
 					if (p === "crash-after") {
 						kill();
 						return hang;
@@ -121,7 +140,11 @@ export function freshRig(o: { max?: number; seedState?: boolean } = {}) {
 					return p === "lost" ? { outcome: "unknown", detail: "reply lost" } : { outcome: "sent", detail: "sent" };
 				},
 				landed: (thread, id) =>
-					world.partitioned ? "unknown" : truth.rpc.some((m) => m.thread === thread && m.id === id) ? "yes" : "no",
+					world.partitioned
+						? "unknown"
+						: truth.rpc.some((m) => m.thread === thread && m.id === id && t - m.at >= world.lagMs)
+							? "yes"
+							: "no",
 				live: (id) => ["pending", "dead_letter"].includes(store.wakes.find(id)?.status ?? ""),
 				earlier: (id) => store.wakes.find(id)?.lastAttemptAt !== undefined,
 				transports: wakeTransports(guarded),
@@ -147,7 +170,10 @@ export function freshRig(o: { max?: number; seedState?: boolean } = {}) {
 				wake: (id: string) => ({ message: `rights for ${id}`, text: "Rights for this fixture.", stamp: stamp() }),
 			}),
 			log: (e, data) => events.push({ e, id: data?.deliveryId }),
-			alarm: (key) => alarms.push(key),
+			alarm: (key) => {
+				if (world.alarmDown) throw new Error("the alarm sink is down");
+				alarms.push(key);
+			},
 			now: () => t,
 			retryAfterMs: () => 1,
 			maxAttempts: max,
@@ -196,6 +222,8 @@ export function freshRig(o: { max?: number; seedState?: boolean } = {}) {
 		/** The real SQLite outbox: a wake, immediate unless it is held news. */
 		enqueue: (id: string, kind = "needs_input") =>
 			store.wakes.enqueue({ deliveryId: id, message: `text of ${id}`, queuedAt: t, kind, rights: [stamp()] }),
+		/** The operator's cancel of a wake, as the CLI does it. */
+		cancel: (id: string) => store.wakes.cancel(id, t),
 		hold: (id: string) =>
 			store.wakes.hold({ deliveryId: id, message: `news text ${id}`, queuedAt: t, kind: "turn_ended" }),
 		/** One relay pass; the process may die in it (a crash armed, or a send that kills it), and then the pass is abandoned, as after a SIGKILL. */

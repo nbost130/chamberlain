@@ -73,11 +73,16 @@ export function land(r: Ctx, row: OutboxRow, inline?: InlineRights, alongside?: 
 	return true;
 }
 
-export function deadLetter(r: Ctx, l: Lane, row: OutboxRow, attempts: number) {
+/** The dead letter itself, without an alarm: a poison wake raises its own, which says why, so the general one is not also raised for it. */
+export function deadLetterQuiet(r: Ctx, l: Lane, row: OutboxRow, attempts: number) {
 	clearLedger(r, row.deliveryId);
 	if (r.store.wakes.finish(row.id, "dead_letter", r.clock()))
 		r.d.log("deliver-dead-letter", { deliveryId: row.deliveryId, attempts, ...(l.name ? { receiver: l.name } : {}) });
 	r.notBefore.delete(row.id);
+}
+
+export function deadLetter(r: Ctx, l: Lane, row: OutboxRow, attempts: number) {
+	deadLetterQuiet(r, l, row, attempts);
 	flagDead(r, l);
 }
 

@@ -12,6 +12,8 @@ export const FRESH_EVENTS = {
 	"deliver-waiting": e("info"),
 	/** A wake at its attempt limit that no send was ever started for got its attempt back instead of being dead-lettered. */
 	"deliver-attempt-refunded": e("info"),
+	/** A wake whose send never began, three attempts in a row (a crash, or a transport that threw first): dead-lettered as a poison wake, with no send behind it. */
+	"deliver-poison": e("error"),
 	/** An unanswered fresh send was found in the thread: the wake landed, and is delivered without a second send. */
 	"wake-fresh-landed": e("info"),
 	/** `freshContext` is none of every-wake, threshold, off: the default (off) is used. */

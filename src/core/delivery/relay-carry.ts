@@ -9,7 +9,7 @@ import type { OutboxRow } from "../store/store-wakes.ts";
 import { DELIVERY_ID_LINE } from "./deliver.ts";
 import { digestOf, land } from "./relay-compose.ts";
 import type { Carried, Ctx, Landing, Lane } from "./relay-ctx.ts";
-import { claimed } from "./relay-ledger.ts";
+import { claimed, readLedger } from "./relay-ledger.ts";
 
 /** Room kept in the POST for the full rights, which may ride in it too (the largest block in use was 9 KB). */
 const RIGHTS_RESERVE_BYTES = 10_000;
@@ -24,9 +24,16 @@ export function previewCarry(r: Ctx, l: Lane, row: OutboxRow): Carried | undefin
 	if (l.desk || (row.kind && NOT_CARRYING.has(row.kind)) || !immediate(row)) return undefined;
 	// Not news another wake's unanswered send is carrying (relay-ledger.ts CLAIM); this wake's own, from an earlier attempt, may ride again.
 	const taken = claimed(r);
+	// A repeat of a send that may have landed carries exactly what that send carried (relay-ledger.ts `frozen`): T3 drops the repeat, so any other news would be lost.
+	const frozen = readLedger(r, row.deliveryId)?.frozen;
 	const held = r.store.wakes
 		.held(l.name)
-		.filter((h) => h.kind !== "transfer" && (taken.get(h.deliveryId) ?? row.deliveryId) === row.deliveryId);
+		.filter(
+			(h) =>
+				h.kind !== "transfer" &&
+				(taken.get(h.deliveryId) ?? row.deliveryId) === row.deliveryId &&
+				(!frozen || frozen.includes(h.deliveryId)),
+		);
 	const room = TRANSFER_DIGEST_MAX_BYTES - encodedSendBytes(row.message, row.deliveryId) - RIGHTS_RESERVE_BYTES;
 	if (!held.length || room <= 0) return undefined;
 	const now = r.clock();
@@ -54,6 +61,12 @@ export function settledCarry(r: Ctx, l: Lane, ids: readonly string[] | undefined
 	return members.length
 		? { now: r.clock(), members, text: "", rights: [], maxBytes: TRANSFER_DIGEST_MAX_BYTES }
 		: undefined;
+}
+
+/** News whose send is now known to have landed, though its wake left the queue (cancelled, dead-lettered): bound delivered, so it is never sent again. */
+export function bindSettled(r: Ctx, l: Lane, ids: readonly string[]): void {
+	const news = settledCarry(r, l, ids);
+	if (news) r.store.tx(() => bindCarried(r, l, news));
 }
 
 /**

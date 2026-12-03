@@ -45,14 +45,14 @@ describe("relay path: the real daemon dies at each step of sending a row, and it
 	);
 
 	test(
-		"after the attempt committed, before the POST: nothing was sent, so the attempt is given back; the restart sends it once, as attempt one",
+		"after the attempt committed, before the POST: the attempt is spent; the restart sends it once, as attempt two",
 		async () => {
 			const w = await left("attempt-counted");
 			expect(outbox(w)).toEqual([{ delivery_id: DELIVERY, status: "pending", attempts: 1 }]);
 			expect(accepted).toHaveLength(0);
 			await daemon(w, () => accepted.length > 0);
 			wakes(ID, DELIVERY);
-			expect(outbox(w)).toEqual([{ delivery_id: DELIVERY, status: "delivered", attempts: 1 }]);
+			expect(outbox(w)).toEqual([{ delivery_id: DELIVERY, status: "delivered", attempts: 2 }]);
 		},
 		TIMEOUT,
 	);
@@ -87,23 +87,21 @@ describe("relay path: the real daemon dies at each step of sending a row, and it
 	);
 
 	test(
-		"killed after the count, before the POST, on every start: no attempt is spent by it, ZERO POSTs, no dead letter, and the third kill raises an alarm",
+		"killed after the count, before the POST, on every start: three attempts, ZERO POSTs, a dead letter nothing delivered",
 		async () => {
 			const w = await left("attempt-counted");
-			for (const _ of [2, 3]) {
+			for (const n of [2, 3]) {
 				await diedAt(w.spawn(daemonArgs, "attempt-counted"), "attempt-counted");
-				// each restart gives the unstarted attempt back and counts it again, so the count never grows: a wake is dead-lettered only after sends that started
-				expect(outbox(w)).toEqual([{ delivery_id: DELIVERY, status: "pending", attempts: 1 }]);
+				expect(outbox(w)).toEqual([{ delivery_id: DELIVERY, status: "pending", attempts: n }]);
 			}
+			await daemon(w, () => outbox(w)[0]!.status === "dead_letter");
 			expect(accepted).toHaveLength(0);
-			await daemon(w, () => accepted.length > 0);
-			wakes(ID, DELIVERY);
-			expect(outbox(w)).toEqual([{ delivery_id: DELIVERY, status: "delivered", attempts: 1 }]);
+			expect(outbox(w)).toEqual([{ delivery_id: DELIVERY, status: "dead_letter", attempts: 3 }]);
 			expect(
 				rows(w, "SELECT dedup_key FROM items WHERE source = 'alarm'")
 					.map((r) => String(r.dedup_key))
 					.join(" "),
-			).toContain("wake-crashing");
+			).toContain("wake-dead-letter");
 		},
 		TIMEOUT,
 	);

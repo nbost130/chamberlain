@@ -2,6 +2,7 @@ import { alarms } from "../messages.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import type { PrepareFailure, PrepareReason } from "./preflight.ts";
 import { type Ctx, type Lane, raise } from "./relay-ctx.ts";
+import { alarmOnce, stuck, tracked } from "./relay-ledger.ts";
 
 const alarmKeys = (l: Lane) => [l.akey("wake-preflight"), l.akey("model-quota")];
 const timerKey = (l: Lane) => l.akey("wake-preflight-since");
@@ -46,6 +47,17 @@ export function recordPreflightFailure(r: Ctx, l: Lane, row: OutboxRow, failure:
 			...(l.name ? { receiver: l.name } : {}),
 		});
 		r.preflightReasons.set(row.id, reason);
+	}
+	if (tracked(r, l, row)) {
+		// A wake on the ledger has its own episode and its own alarm: whatever the other wakes meet, and however many times this one is tried, it raises ONE.
+		stuck(r, row, { episode: "preflight" });
+		alarmOnce(r, row, {
+			key: l.akey(`wake-preflight:${row.deliveryId}`),
+			text: () => alarms.wakePreflight(l.name ?? "Steward", failure),
+			episode: "preflight",
+			immediate: reason !== "busy" && reason !== "unreachable",
+		});
+		return;
 	}
 	const [key, quota] = alarmKeys(l);
 	if (alarmOpen(r, key) || alarmOpen(r, quota) || !sustained(r, l, reason, now)) return;

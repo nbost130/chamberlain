@@ -5,13 +5,13 @@ import { loadRightsSent, needsRights, rightsFirstKey, rightsGap, rightsStateKey 
 import type { GenSnapshot } from "../steward/steward-gens.ts";
 import { exceedsEncodedCap } from "../steward/steward-types.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
-import { beforeAttempt, posted } from "./relay-attempt.ts";
+import { beforeAttempt, countAttempt, posted } from "./relay-attempt.ts";
 import { previewCarry, withNews } from "./relay-carry.ts";
 import { deadLetter, readRightsNow } from "./relay-compose.ts";
 import { type Carried, type Ctx, type InlineRights, type Lane, type RelayDeps, ROUNDS } from "./relay-ctx.ts";
 import { freshStart } from "./relay-fresh.ts";
 import { prepared, readSnap, sameGen } from "./relay-gate.ts";
-import { begin } from "./relay-ledger.ts";
+import { begin, tracked } from "./relay-ledger.ts";
 import {
 	current,
 	findPrerequisite,
@@ -39,8 +39,8 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 	if (!(await prepared(r, l, row, { threadId: snap?.thread, target }))) return [];
 	if (!r.d.lock.held()) return [];
 	if (!l.desk && !sameGen(snap, readSnap(r))) return [];
-	// A send that started and has no answer is settled against the backend first; a counted attempt whose send never started is given back.
-	const done = await beforeAttempt(r, l, row);
+	const ledgered = tracked(r, l, row);
+	const done = await settledFirst(r, l, row, ledgered);
 	if (done) return done;
 	// Encoded replay bound at the send gate: refuse on finalSendMessage size before rights/CAS/POST (R2).
 	if (exceedsEncodedCap(row.message, row.deliveryId)) {
@@ -55,10 +55,31 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 	// Generation moved during rights: do not POST under a stale rights decision; next pass rechecks.
 	if (snap && !sameGen(snap, readSnap(r))) return before;
 	const expectGen = l.desk ? undefined : snap?.gen;
-	const n = begin(r, row, expectGen, carried?.members ?? []);
+	const n = counted(r, row, { ledgered, expectGen, news: carried?.members ?? [] });
 	if (n === undefined) return before;
 	crashPoint("attempt-counted");
 	return posted(r, { l, row, post, n, before, target, inline, carried, fresh, thread: snap?.thread });
+}
+
+/** The attempt, counted: on the ledger with the news it carries, or as it always was (before the POST, nothing more). */
+function counted(
+	r: Ctx,
+	row: OutboxRow,
+	a: { ledgered: boolean; expectGen: number | undefined; news: readonly string[] },
+) {
+	return a.ledgered ? begin(r, row, a.expectGen, a.news) : countAttempt(r, row, a.expectGen);
+}
+
+/**
+ * A wake on the ledger: a send that started and has no answer is settled against the backend first, and a counted attempt whose send never
+ * started is given back. Any other wake is main's: its attempts are counted before the POST and dead-lettered at the cap, crashes included.
+ * The rows to return when the wake is done for this pass, undefined to go on to the attempt.
+ */
+async function settledFirst(r: Ctx, l: Lane, row: OutboxRow, ledgered: boolean): Promise<OutboxRow[] | undefined> {
+	if (ledgered) return beforeAttempt(r, l, row);
+	if (row.attempts < r.max) return undefined;
+	deadLetter(r, l, row, row.attempts);
+	return [];
 }
 
 /** The text a row goes with: held news rides in an immediate wake (relay-carry.ts), and the rights are settled for that whole text. `post` is the row as POSTed; the stored one is untouched. */

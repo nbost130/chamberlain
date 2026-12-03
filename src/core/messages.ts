@@ -69,8 +69,8 @@ export const alarms = {
 		summary: `${failures} wake attempts in a row failed. The ${desk ? "Alert Desk" : "Steward"} thread may be deleted, the webhook revoked, or the server down or asleep. Each wake is tried ${attempts} times, then kept as a dead letter.`,
 	}),
 	wakeCrashing: (deliveryId: string, times: number): AlarmText => ({
-		title: "chamberlain died before it could send a wake, again and again",
-		summary: `Wake ${deliveryId} has been counted as an attempt ${times} times and the daemon died before its send began each time, so no attempt of it has been spent. Nothing is lost, but something in building or sending this wake kills the process: check the daemon's log, or cancel the wake.`,
+		title: "chamberlain stopped a wake that keeps killing it",
+		summary: `Wake ${deliveryId} was a poison wake: the daemon died, or its transport threw, before the send began, ${times} attempts in a row, so nothing of it was ever sent. It is kept as a dead letter (the only one with no send behind it) so the daemon can go on with the others. Something in building or sending this wake fails: check the daemon's log, fix it, then "${selfCommand("wakes")} retry ${deliveryId}", or "${selfCommand("wakes")} cancel ${deliveryId}" to give it up.`,
 	}),
 	wakeHeld: (deliveryId: string, minutes: number): AlarmText => ({
 		title: "chamberlain has held a wake for a long time without sending it",

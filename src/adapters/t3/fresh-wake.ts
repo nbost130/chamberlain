@@ -37,6 +37,8 @@ export type TransportRecord = {
 	via: "rpc" | "webhook";
 	at: number;
 	dispatchedAt?: number;
+	/** How many RPC dispatches were begun for this wake: a refusal of the first proves nothing landed, a refusal of a later one proves nothing at all. */
+	dispatches?: number;
 	thread?: string;
 };
 /**
@@ -121,8 +123,11 @@ function afterRpc(
 ): Promise<WakeResult> | WakeResult {
 	if (res.outcome === "sent") return { ok: true };
 	if (res.outcome === "unknown") return { ok: false, error: "the send over RPC is not confirmed", unknown: true };
-	const neverDispatched = c.get(a.id)?.dispatchedAt === undefined;
-	if (res.outcome === "refused" || neverDispatched)
+	const begun = c.get(a.id)?.dispatches ?? 0;
+	// T3's refusal of a REPEAT of a dispatch that may yet land says nothing of that earlier one: the wake stays on RPC and is settled, never sent twice.
+	if (res.outcome === "refused" && begun > 1)
+		return { ok: false, error: "the repeat over RPC was refused; the earlier send is not settled", unknown: true };
+	if (res.outcome === "refused" || begun === 0)
 		return toWebhook(c, a, `the send over RPC was ${res.outcome}`, byWebhook);
 	return unsent("the send over RPC was not accepted; it is retried over RPC");
 }
@@ -145,7 +150,7 @@ async function viaRpc(
 	const res = await c.d.send(thread, text, a.id, {
 		fresh: a.fresh,
 		onDispatch: () => {
-			c.mark(a.id, { via: "rpc", dispatchedAt: c.now(), thread });
+			c.mark(a.id, { via: "rpc", dispatchedAt: c.now(), thread, dispatches: (c.get(a.id)?.dispatches ?? 0) + 1 });
 			a.onStart();
 		},
 	});
@@ -195,7 +200,7 @@ export function freshWake(transport: WakeTransport, d: FreshWakeDeps): WakeTrans
 	};
 	return Object.assign(transport, {
 		fresh: true,
-		reports: true,
+		reports: () => d.enabled?.() !== false,
 		settle: async (id: string): Promise<SettleVerdict | undefined> => settleOf(c, id),
 		prepare: async (threadId?: string, target?: string, deliveryId?: string): Promise<PrepareResult> => {
 			const base = web.prepare ? await web.prepare(threadId, target, deliveryId) : { ok: true as const };

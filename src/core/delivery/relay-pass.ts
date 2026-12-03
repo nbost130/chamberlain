@@ -1,6 +1,7 @@
 /** One pass of the relay over a lane: composing what is ready, sending it, and dead-lettering what cannot be sent. */
 import { alarms } from "../messages.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
+import { reconcileCarriers } from "./relay-attempt.ts";
 import { landWith } from "./relay-carry.ts";
 import { compose, serially } from "./relay-compose.ts";
 import { type Ctx, type Lane, laneOf, raise } from "./relay-ctx.ts";
@@ -17,6 +18,8 @@ async function passOnce(r: Ctx): Promise<string[]> {
 	}
 	for (const row of [...r.owed.values()])
 		landWith(r, row, r.landing.get(row.id) ?? { l: laneOf(r, row.receiver) as Lane });
+	// Wakes that left the queue with a send unsettled: their news is bound if it landed and released if not, before anything is composed.
+	await reconcileCarriers(r);
 	const ready = composeReady(r, r.clock());
 	const out: string[] = [];
 	// Every receiver's pending rows, oldest first: each receiver's own rows keep their order, and each row goes to its receiver's transport.

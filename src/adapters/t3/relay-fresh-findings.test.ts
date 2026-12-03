@@ -117,7 +117,7 @@ test("#156-3: a timeout on the FINAL attempt does not dead-letter a wake whose R
 	expect(landed(r, "text of w")).toBe(1);
 });
 
-test("#156-3: a final-attempt timeout that did NOT land is dead-lettered, but only once the backend shows it absent", async () => {
+test("#156-3: a final-attempt timeout that did NOT land is not a failure: once the backend shows it absent the attempt is given back and the wake is sent again", async () => {
 	const r = make(1);
 	r.enqueue("w");
 	r.plan.rpc.push("timeout");
@@ -127,8 +127,9 @@ test("#156-3: a final-attempt timeout that did NOT land is dead-lettered, but on
 	expect(r.row("w")).toMatchObject({ status: "pending" }); // inside the grace: not yet shown absent
 	r.advance(LANDING_GRACE_MS);
 	await r.pass();
-	expect(r.row("w")).toMatchObject({ status: "dead_letter" });
-	expect(r.truth.started.get("w")).toBe(1);
+	expect(r.row("w")).toMatchObject({ status: "delivered", attempts: 1 });
+	expect(r.truth.started.get("w")).toBe(2);
+	expect(landed(r, "text of w")).toBe(1);
 });
 
 test("#156-4: a wake that waits while other wakes deliver normally raises exactly ONE alarm, across restarts; healthy wakes raise none", async () => {
@@ -182,7 +183,7 @@ test("#155-1: after one real failed send, a crash before the final send does not
 	expect(r.truth.started.get("w")).toBe(2);
 });
 
-test("#155-1: a send that DID start in the last counted attempt, then a crash, spends it: dead-lettered once the backend shows it absent", async () => {
+test("#155-1: a send that DID start in the last counted attempt, then a crash, is settled against the backend: absent, it is sent again, never dead-lettered unanswered", async () => {
 	const r = make(1);
 	r.enqueue("w");
 	r.plan.rpc.push("crash-before");
@@ -190,8 +191,8 @@ test("#155-1: a send that DID start in the last counted attempt, then a crash, s
 	expect(r.truth.started.get("w")).toBe(1);
 	r.restart();
 	await drain(r, "w", 6, LANDING_GRACE_MS);
-	expect(r.row("w")).toMatchObject({ status: "dead_letter" });
-	expect(r.truth.started.get("w")).toBe(1);
+	expect(r.row("w")).toMatchObject({ status: "delivered" });
+	expect(r.truth.started.get("w")).toBe(2);
 });
 
 test("#155-2: a record from before the upgrade (one entry, no thread, no ledger row) is read: an RPC wake that landed is not sent again", async () => {
@@ -199,7 +200,7 @@ test("#155-2: a record from before the upgrade (one entry, no thread, no ledger 
 	r.enqueue("legacy");
 	r.store.wakes.beginAttempt(r.row("legacy")?.id as number, r.now());
 	r.store.state.set("t3:wake-transport", { legacy: { via: "rpc", at: r.now(), dispatchedAt: r.now() } });
-	r.truth.rpc.push({ thread: "old", id: "legacy", text: "text of legacy" });
+	r.truth.rpc.push({ thread: "old", id: "legacy", text: "text of legacy", at: r.now() });
 	r.advance(LANDING_GRACE_MS * 3);
 	for (let i = 0; i < 3; i++) {
 		await r.pass();
@@ -209,7 +210,7 @@ test("#155-2: a record from before the upgrade (one entry, no thread, no ledger 
 	expect(r.row("legacy")).toMatchObject({ status: "pending" });
 	expect(r.truth.rpc).toHaveLength(1);
 	expect(r.truth.web).toEqual([]);
-	r.truth.rpc.push({ thread: "new", id: "legacy", text: "text of legacy" });
+	r.truth.rpc.push({ thread: "new", id: "legacy", text: "text of legacy", at: r.now() });
 	r.advance(STEP);
 	await r.pass();
 	expect(r.row("legacy")).toMatchObject({ status: "delivered" });
@@ -232,7 +233,7 @@ test("#153-3: a wake the webhook may have accepted while the feature was off sta
 	expect(r.row("w")).toMatchObject({ status: "delivered" });
 });
 
-test("#153-1: a crash after the dispatch began, with T3's record unreadable, waits (never counted) however long, and never dead-letters a wake that was not sent", async () => {
+test("#153-1: a crash after the dispatch began, with T3's record unreadable, waits (never counted) however long, and is sent once the record can be read", async () => {
 	const r = make(1);
 	r.enqueue("w");
 	r.plan.rpc.push("crash-before");
@@ -246,5 +247,5 @@ test("#153-1: a crash after the dispatch began, with T3's record unreadable, wai
 	expect(r.row("w")).toMatchObject({ status: "pending", attempts: 1 });
 	r.world.partitioned = false;
 	await drain(r, "w", 6, LANDING_GRACE_MS);
-	expect(r.row("w")).toMatchObject({ status: "dead_letter" });
+	expect(r.row("w")).toMatchObject({ status: "delivered" });
 });

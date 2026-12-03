@@ -3,6 +3,7 @@ import { type GenSnapshot, snapshotGen } from "../steward/steward-gens.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import { prepareSafely } from "./preflight.ts";
 import type { Ctx, Lane } from "./relay-ctx.ts";
+import { endPreflight, tracked } from "./relay-ledger.ts";
 import { clearPreflightAlarm, recordPreflightFailure } from "./relay-preflight.ts";
 
 export async function prepared(
@@ -23,7 +24,8 @@ export async function prepared(
 	if (!r.d.lock.held()) return false;
 	if (result.ok) {
 		r.preflightReasons.delete(row.id);
-		clearPreflightAlarm(r, l);
+		if (tracked(r, l, row)) endPreflight(r, l, row);
+		else clearPreflightAlarm(r, l);
 		return true;
 	}
 	recordPreflightFailure(r, l, row, result);

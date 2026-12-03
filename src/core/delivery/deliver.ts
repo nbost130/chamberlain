@@ -63,9 +63,11 @@ export type WakeTransport = {
 	 */
 	send: (deliveryId: string, message: string, opts?: WakeSendOptions) => Promise<WakeResult>;
 	/**
-	 * True when `send` calls `opts.onStart` just before its request. Absent: the relay records the start itself, before it calls `send`.
+	 * True when this transport reports the start of each send (`opts.onStart`, just before its request) and settles an answerless one: the relay
+	 * then keeps the delivery ledger for the wake (relay-ledger.ts). Read fresh on every send. Absent or false (a plain transport, or a decorated
+	 * one while its feature is off): the relay counts an attempt before the POST and nothing more, exactly as it always did.
 	 */
-	reports?: boolean;
+	reports?: () => boolean;
 	/**
 	 * Asked of a wake whose send started and ended without an answer (or was cut short by a crash), before it is sent again or dead-lettered:
 	 * `landed` (it is delivered), `gone` (it is not there: the attempt failed), `wait` (not yet), `unknown` (cannot be told). Undefined: this
