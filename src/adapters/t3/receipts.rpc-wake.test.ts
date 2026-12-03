@@ -1,5 +1,5 @@
 /**
- * A wake sent over RPC (fresh-wake.ts) is a plain user message, not a scheduled-task one. Its receipt must still be found, or a finished
+ * A wake sent over RPC (fresh-send.ts) is a plain user message, not a scheduled-task one. Its receipt must still be found, or a finished
  * wake stays eligible for transfer and a Steward switch replays it to the next Steward (#151).
  */
 import { describe, expect, test } from "bun:test";
@@ -11,7 +11,7 @@ import { transferPass } from "../../core/steward/steward-transfer.ts";
 import { WAKE_PROMPT_FILE } from "../../embedded.ts";
 import { useStewardSwitchFixtures } from "../../testing/steward-switch-fixtures.ts";
 import { fakeT3 } from "../../testing/steward-switch-t3-fixtures.ts";
-import { findReceipt, rpcWakeLanded, rpcWakeMessageId } from "./receipts.ts";
+import { findReceipt, rpcWakeMessageIds } from "./receipts.ts";
 import { renderWakePrompt } from "./wake-render.ts";
 
 const { scratch, confWorld, memStoreSeeded, writeSwitchRefs, deliverAndLedger, fakeClock } = useStewardSwitchFixtures();
@@ -30,7 +30,7 @@ const seedRpcWake = (
 	t3.seedCompletedWake({
 		threadId,
 		deliveryId,
-		messageId: over.messageId ?? rpcWakeMessageId(deliveryId),
+		messageId: over.messageId ?? rpcWakeMessageIds(deliveryId)[0] ?? "",
 		noScheduled: true,
 		noTemplate: true,
 		body: over.text ?? renderWakePrompt(template, { message: "[chamberlain] digest: x", deliveryId }),
@@ -72,13 +72,17 @@ describe("receipts for a wake sent over RPC", () => {
 		t3.close();
 	});
 
-	test("whether a fresh wake's message is in the thread, at all, is T3's own record", () => {
+	test("the receipt is found whichever command of the wake landed: a new command exists only after T3 rejected the one before it", () => {
 		const t3 = fakeT3(`${scratch()}/t3.sqlite`);
-		seedRpcWake(t3, "th", "D1");
-		expect(rpcWakeLanded(t3.path, "th", "D1")).toBe("yes");
-		expect(rpcWakeLanded(t3.path, "th", "D2")).toBe("no");
-		expect(rpcWakeLanded(t3.path, "other-thread", "D1")).toBe("no");
-		expect(rpcWakeLanded(`${scratch()}/missing/t3.sqlite`, "th", "D1")).toBe("unknown");
+		const find = (deliveryId: string) =>
+			findReceipt(t3.path, { outboxId: 1, deliveryId, landedAt: Date.now(), threads: ["th"] });
+		const ids = rpcWakeMessageIds("D-second");
+		expect(new Set(ids).size).toBe(ids.length);
+		seedRpcWake(t3, "th", "D-second", { messageId: ids[1] as string });
+		expect(find("D-second")).toMatchObject({ thread: "th" });
+		// another wake's second command is not this wake's
+		seedRpcWake(t3, "th", "D-third", { messageId: rpcWakeMessageIds("D-other")[1] as string });
+		expect(find("D-third")).toBeUndefined();
 		t3.close();
 	});
 });

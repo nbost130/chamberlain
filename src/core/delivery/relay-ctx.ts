@@ -6,9 +6,10 @@ import type { FreshConfig } from "../steward/fresh-context.ts";
 import type { RightsState } from "../steward/rights-sent.ts";
 import type { GenSnapshot } from "../steward/steward-gens.ts";
 import type { Store } from "../store/store.ts";
-import type { HoldClock, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
+import type { Composed, HoldClock, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
 import type { WakeResult, WakeTransport } from "./deliver.ts";
 import type { PrepareReason } from "./preflight.ts";
+import type { FreshLane } from "./relay-fresh-lane.ts";
 import type { RelayLock } from "./singleton.ts";
 
 /** The pause before a failed row is tried again: one minute, then four, so a webhook back within about five minutes loses nothing. */
@@ -134,13 +135,27 @@ export type InlineRights = {
 };
 
 /** The held news chosen to ride in an immediate wake's POST (relay-carry.ts); `now` fixes its "held N min" notes, so the row bound later reads like what was sent. */
-export type Carried = { now: number; members: string[]; text: string; rights: RightsStamp[]; maxBytes: number };
+export type Carried = {
+	now: number;
+	members: string[];
+	text: string;
+	rights: RightsStamp[];
+	maxBytes: number;
+	/** The digest those members were composed into: a fresh command freezes it, and binds exactly it when it lands. */
+	composed: Composed;
+};
 
 /** What a POSTed row's delivered commit needs besides the row: the lane, the rights that rode in it, and the news that rode in it. Kept while the commit is owed. */
 export type Landing = { l: Lane; inline?: InlineRights; carried?: Carried };
 
 /** What one POST is given besides its row: the generation's URL (B1), the text when it is not the row's own, and a fresh start (relay-fresh.ts) with the thread it is for. */
-export type PostOptions = { target?: string; message?: string; fresh?: { thread?: string } };
+export type PostOptions = {
+	target?: string;
+	message?: string;
+	fresh?: { thread?: string };
+	/** The fresh lane's command (WakeSendOptions.command), sent with `message` exactly as given: no delivery-id line is added to it. */
+	command?: { seed: string };
+};
 
 /** The Steward and the rights in force now, as `rightsNow` answers them, with the epoch read from the database. */
 export type RightsNow = Awaited<ReturnType<NonNullable<RelayDeps["rightsNow"]>>>;
@@ -172,6 +187,8 @@ export type Ctx = {
 	reported: Set<string>;
 	/** Most recent reported preflight reason per pending row. */
 	preflightReasons: Map<number, PrepareReason>;
+	/** The fresh-context lane (relay-fresh-lane.ts): absent while `freshContext` is off and nothing is unresolved, which is the whole of the off path. */
+	fresh?: FreshLane;
 	/** The one POST of a row to its lane's transport. Optional target pins the generation snapshot's wake URL (B1). */
 	post: (l: Lane, row: OutboxRow, send?: PostOptions) => Promise<WakeResult>;
 	run: {

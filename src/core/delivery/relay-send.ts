@@ -19,7 +19,7 @@ import {
 	raise,
 } from "./relay-ctx.ts";
 import { deliveredLog } from "./relay-delivered-log.ts";
-import { type FreshStart, freshStart, settleFresh } from "./relay-fresh.ts";
+import { type FreshStart, freshStart, settleWebhook } from "./relay-fresh.ts";
 import { prepared, readSnap, sameGen } from "./relay-gate.ts";
 import {
 	current,
@@ -27,13 +27,14 @@ import {
 	inlineRights,
 	noticeFits,
 	noticeFor,
+	ownText,
 	prerequisiteBlocked,
 	queuePrerequisite,
 	undeliveredRights,
 	unreadableRights,
 	withInlineRights,
 } from "./relay-prereq.ts";
-import { atLimit, held, refuseOversized } from "./relay-refuse.ts";
+import { held, refuseOversized } from "./relay-refuse.ts";
 
 /**
  * One attempt of one row: counted and committed first, then the POST. The rows delivered: any prerequisite sent ahead of it, then the
@@ -44,17 +45,15 @@ import { atLimit, held, refuseOversized } from "./relay-refuse.ts";
 export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false): Promise<OutboxRow[]> {
 	const { store } = r;
 	if (!r.d.lock.held()) return [];
+	// A wake whose command T3 has not answered is sent again exactly as frozen, before any gate that could change it (relay-fresh-lane.ts).
+	const again = await r.fresh?.resume(l, row, prerequisite);
+	if (again) return again;
 	const snap = l.desk ? undefined : readSnap(r);
 	const target = snap ? snap.wakeUrl : l.wake.target?.();
 	if (!(await prepared(r, l, row, { threadId: snap?.thread, target }))) return [];
 	if (!r.d.lock.held()) return [];
 	if (!l.desk && !sameGen(snap, readSnap(r))) return [];
-	if (row.attempts >= r.max && atLimit(r, l, row)) return [];
-	// Encoded replay bound at the send gate: refuse on finalSendMessage size before rights/CAS/POST (R2).
-	if (exceedsEncodedCap(row.message, row.deliveryId)) {
-		refuseOversized(r, l, row);
-		return [];
-	}
+	if (refusedAtGate(r, l, row)) return [];
 	// A wake the policy sends fresh drops the rights record first, so the rights ride inside it (relay-fresh.ts).
 	const fresh = await freshStart(r, l, row, { prerequisite, steward: snap?.thread });
 	// Sample once before any awaited rights work so CAS and POST share the same generation.
@@ -62,6 +61,9 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 	if (!go) return before;
 	// Generation moved during rights: do not POST under a stale rights decision; next pass rechecks.
 	if (snap && !sameGen(snap, readSnap(r))) return before;
+	// A wake that goes fresh is minted as one immutable command and sent by the fresh lane; any other goes on, by the webhook, as it always did.
+	const minted = await r.fresh?.mint({ l, row, post, inline, carried, want: fresh, snap, before });
+	if (minted) return minted;
 	const expectGen = l.desk ? undefined : snap?.gen;
 	const n = store.tx(() => {
 		const n = store.wakes.beginAttempt(row.id, r.clock(), expectGen);
@@ -71,6 +73,17 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 	if (n === undefined) return before;
 	crashPoint("attempt-counted");
 	return posted(r, { l, row, post, n, before, target, inline, carried, fresh, thread: snap?.thread });
+}
+
+/** The refusals of the send gate: a row at its attempt limit is dead-lettered, and one over the encoded replay bound is refused on finalSendMessage size before rights/CAS/POST (R2). */
+function refusedAtGate(r: Ctx, l: Lane, row: OutboxRow): boolean {
+	if (row.attempts >= r.max) {
+		deadLetter(r, l, row, row.attempts);
+		return true;
+	}
+	if (!exceedsEncodedCap(row.message, row.deliveryId)) return false;
+	refuseOversized(r, l, row);
+	return true;
 }
 
 /** The one POST of an attempt (the full rights riding in it, when `rightsInline` found a gap), and what follows its answer. */
@@ -92,12 +105,11 @@ async function posted(
 	},
 ): Promise<OutboxRow[]> {
 	const { l, row, post, n, before, target, inline, carried } = a;
-	const own = inline ? withInlineRights(post, inline) : carried ? post.message : undefined;
-	const { text, fresh } = settleFresh(r, row, { want: a.fresh, inline, text: own ?? post.message, own });
+	const own = ownText(post, inline, carried);
+	const text = settleWebhook(r, row, { want: a.fresh, inline, text: own ?? post.message, own });
 	const res = await r.post(l, row, {
 		...(target ? { target } : {}),
 		...(text !== undefined ? { message: text } : {}),
-		...(fresh ? { fresh: { ...(a.thread ? { thread: a.thread } : {}) } } : {}),
 	});
 	const p: Posted = { l, row, n, res, before, ...(inline ? { inline } : {}), ...(carried ? { carried } : {}) };
 	return res.ok ? accepted(r, p) : refused(r, p);

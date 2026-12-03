@@ -175,6 +175,10 @@ export function withInlineRights(row: OutboxRow, inline: InlineRights): string {
 	return exceedsEncodedCap(noted, row.deliveryId) ? `${body}\n${line}` : noted;
 }
 
+/** The text a row is POSTed with before the fresh pointer: with the full rights when they ride in it, its own with the carried news, or undefined when it goes as queued. */
+export const ownText = (post: OutboxRow, inline: InlineRights | undefined, carried: unknown): string | undefined =>
+	inline ? withInlineRights(post, inline) : carried ? post.message : undefined;
+
 /** The ids `:1`, `:2`, ... of the prerequisite for a state, where each stands: delivered, cancelled, or not ended (or unknown). */
 function prerequisiteStatus(store: Store, id: string): string | undefined {
 	const row = store.wakes.find(id);

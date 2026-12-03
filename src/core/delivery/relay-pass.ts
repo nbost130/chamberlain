@@ -17,6 +17,7 @@ async function passOnce(r: Ctx): Promise<string[]> {
 	}
 	for (const row of [...r.owed.values()])
 		landWith(r, row, r.landing.get(row.id) ?? { l: laneOf(r, row.receiver) as Lane });
+	r.fresh?.scan();
 	const ready = composeReady(r, r.clock());
 	const out: string[] = [];
 	// Every receiver's pending rows, oldest first: each receiver's own rows keep their order, and each row goes to its receiver's transport.

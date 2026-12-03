@@ -18,6 +18,7 @@ import { LATEST_MIGRATION, MIGRATIONS } from "./migrations.ts";
 import { SchemaTooNewError } from "./schema.ts";
 import { makeChallenges } from "./sqlite-challenges.ts";
 import { makeClaims, makeEvidence, makeSequence, makeState } from "./sqlite-claims.ts";
+import { makeFresh } from "./sqlite-fresh.ts";
 import { makeHandoffs } from "./sqlite-handoffs.ts";
 import { makeItems } from "./sqlite-items.ts";
 import { makeDispositions, makeEvents } from "./sqlite-log.ts";
@@ -66,6 +67,7 @@ export function openStore(path: string, o: OpenOptions = {}): Store {
 		butlers: makeButlers(c),
 		away: makeAway(c),
 		wakes: makeWakes(c),
+		fresh: makeFresh(c),
 		challenges: makeChallenges(c),
 		events: makeEvents(c),
 		state: makeState(c),

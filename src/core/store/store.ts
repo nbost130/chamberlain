@@ -13,6 +13,7 @@
 import type { Butler } from "../ops/butler.ts";
 import type { Ruling } from "../ops/rulings.ts";
 import type { StewardSql } from "./sqlite-steward.ts";
+import type { FreshStore } from "./store-fresh.ts";
 import type { HandoffStore } from "./store-handoffs.ts";
 import type { PreparePrLinkStore } from "./store-prepare-pr-links.ts";
 import type { DispositionStore, UsageStore } from "./store-records.ts";
@@ -246,6 +247,8 @@ export interface Store {
 	readonly butlers: ButlerStore;
 	readonly away: AwayStore;
 	readonly wakes: WakeStore;
+	/** The fresh-context wake commands (store-fresh.ts); unused while `freshContext` is off. */
+	readonly fresh: FreshStore;
 	readonly challenges: ChallengeStore;
 	readonly events: EventStore;
 	readonly state: StateStore;

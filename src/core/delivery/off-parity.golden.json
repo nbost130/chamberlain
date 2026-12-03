@@ -1,0 +1,126 @@
+{
+ "posts": [
+  {
+   "id": "clean",
+   "message": "text of clean\ndelivery id: clean (the same id again is a repeat: do not act on it twice)",
+   "opts": null
+  },
+  {
+   "id": "flaky",
+   "message": "text of flaky\ndelivery id: flaky (the same id again is a repeat: do not act on it twice)",
+   "opts": null
+  },
+  {
+   "id": "dead",
+   "message": "text of dead\ndelivery id: dead (the same id again is a repeat: do not act on it twice)",
+   "opts": null
+  },
+  {
+   "id": "carrier",
+   "message": "text of carrier\ndelivery id: carrier (the same id again is a repeat: do not act on it twice)",
+   "opts": null
+  },
+  {
+   "id": "digest:d3dc30c89f756181",
+   "message": "[chamberlain] digest: 2 wakes were held while you were busy and arrive together as this one wake, oldest first. Treat each item below as its own wake; each keeps its delivery ID, and if one reaches you twice the second is a repeat.\n\n=== item 1 of 2 · deliveryId: held-1 · held 0 min ===\ntext of held-1\n\n=== item 2 of 2 · deliveryId: held-2 · held 0 min ===\ntext of held-2\ndelivery id: digest:d3dc30c89f756181 (the same id again is a repeat: do not act on it twice)",
+   "opts": null
+  },
+  {
+   "id": "flaky",
+   "message": "text of flaky\ndelivery id: flaky (the same id again is a repeat: do not act on it twice)",
+   "opts": null
+  },
+  {
+   "id": "dead",
+   "message": "text of dead\ndelivery id: dead (the same id again is a repeat: do not act on it twice)",
+   "opts": null
+  },
+  {
+   "id": "flaky",
+   "message": "text of flaky\ndelivery id: flaky (the same id again is a repeat: do not act on it twice)",
+   "opts": null
+  },
+  {
+   "id": "dead",
+   "message": "text of dead\ndelivery id: dead (the same id again is a repeat: do not act on it twice)",
+   "opts": null
+  },
+  {
+   "id": "dead",
+   "message": "text of dead\ndelivery id: dead (the same id again is a repeat: do not act on it twice)",
+   "opts": null
+  },
+  {
+   "id": "dead",
+   "message": "text of dead\ndelivery id: dead (the same id again is a repeat: do not act on it twice)",
+   "opts": null
+  },
+  {
+   "id": "dead",
+   "message": "text of dead\ndelivery id: dead (the same id again is a repeat: do not act on it twice)",
+   "opts": null
+  }
+ ],
+ "outbox": [
+  {
+   "id": "clean",
+   "status": "delivered",
+   "attempts": 1,
+   "members": [
+    "clean"
+   ]
+  },
+  {
+   "id": "flaky",
+   "status": "delivered",
+   "attempts": 3,
+   "members": [
+    "flaky"
+   ]
+  },
+  {
+   "id": "dead",
+   "status": "dead_letter",
+   "attempts": 3,
+   "members": [
+    "dead"
+   ]
+  },
+  {
+   "id": "carrier",
+   "status": "delivered",
+   "attempts": 1,
+   "members": [
+    "carrier"
+   ]
+  },
+  {
+   "id": "digest:d3dc30c89f756181",
+   "status": "delivered",
+   "attempts": 1,
+   "members": [
+    "held-1",
+    "held-2"
+   ]
+  }
+ ],
+ "held": [],
+ "events": [
+  "composed",
+  "delivered",
+  "deliver-error",
+  "deliver-error",
+  "delivered",
+  "delivered",
+  "deliver-error",
+  "deliver-error",
+  "delivered",
+  "deliver-error",
+  "deliver-dead-letter",
+  "deliver-dead-letter-reported",
+  "deliver-error",
+  "deliver-error",
+  "deliver-error",
+  "deliver-dead-letter"
+ ]
+}

@@ -1,0 +1,107 @@
+/**
+ * The fresh lane (#151, #155): the claim on the news, finishing commands with the policy off, and the legacy transport records of #152 and #154.
+ */
+import { describe, expect, test } from "bun:test";
+import { useFreshRig } from "../../testing/fresh-lane-fixtures.ts";
+import type { FreshRig } from "../../testing/fresh-relay-rig.ts";
+import { LEGACY_KEY, legacyKeys } from "./relay-fresh-legacy.ts";
+
+const { make, drain, alarmCount } = useFreshRig();
+
+describe("the claim on the news", () => {
+	test("while a command is unresolved no read of the held news sees its items, and the composition of other news leaves them out", async () => {
+		const r = make();
+		r.hold("n1");
+		r.enqueue("w1");
+		r.plan.t3.push("down");
+		await r.pass();
+		expect(r.store.wakes.held()).toHaveLength(0);
+		r.store.wakes.hold({ deliveryId: "s1", message: "sweep text", queuedAt: r.now(), kind: "sweep" });
+		r.world.busy = false;
+		r.advance(10 * 60_000);
+		await r.pass();
+		const digests = r.store.wakes.rows("all").filter((w) => w.members.some((m) => m.deliveryId === "s1"));
+		expect(digests.flatMap((w) => w.members.map((m) => m.deliveryId))).not.toContain("n1");
+		expect(() =>
+			r.store.fresh.mint({
+				commandId: "x#1",
+				deliveryId: "x",
+				seq: 1,
+				threadId: "t",
+				gen: 1,
+				text: "t",
+				newsIds: ["n1"],
+				createdAt: 1,
+			}),
+		).toThrow();
+	});
+});
+
+describe("fresh ownership through a restart with the policy off", () => {
+	test("an unresolved command is finished by the same command, never the webhook, and nothing new is started fresh", async () => {
+		const r = make();
+		r.enqueue("w1");
+		r.plan.t3.push("lost");
+		await r.pass();
+		expect(r.store.fresh.commands("w1")[0]?.result).toBeUndefined();
+		// freshContext is turned off and the daemon restarted, over the same database
+		r.world.policy = "off";
+		r.restart();
+		r.advance(16 * 60_000);
+		await r.pass();
+		expect(r.row("w1")?.status).toBe("delivered");
+		expect(r.truth.web).toHaveLength(0);
+		expect(r.truth.messages).toHaveLength(1);
+		expect(r.events.some((e) => e.e === "fresh-draining")).toBe(true);
+		expect(alarmCount(r, "fresh-draining")).toBe(1);
+		// and a NEW wake goes by the webhook, as it always did
+		r.enqueue("w2");
+		await r.pass();
+		expect(r.truth.web.map((m) => m.id)).toEqual(["w2"]);
+		expect(r.store.fresh.commands("w2")).toHaveLength(0);
+	});
+
+	test("with nothing unanswered and the policy off there is no lane at all: no alarm, no command, the webhook as ever", async () => {
+		const r = make({ policy: "off" });
+		r.enqueue("w1");
+		await r.pass();
+		expect(r.truth.web.map((m) => m.id)).toEqual(["w1"]);
+		expect(r.store.fresh.commands("w1")).toHaveLength(0);
+		expect(r.alerts).toEqual([]);
+	});
+});
+
+describe("the legacy transport records of #152 and #154", () => {
+	const seedLegacy = (r: FreshRig) => {
+		r.store.state.set("t3:wake-transport", {
+			"singleton-rpc": { via: "rpc", at: 1, dispatchedAt: 2, thread: "steward-1" },
+			"singleton-web": { via: "webhook", at: 1, attemptedAt: 2 },
+		});
+		r.store.state.set("t3:wake-transport:perwake-rpc", { via: "rpc", at: 1, dispatchedAt: 2 });
+		for (const id of ["singleton-rpc", "singleton-web", "perwake-rpc"]) r.enqueue(id, "handoff");
+	};
+
+	test("the exact key, with no trailing colon, and the per-wake keys are both found: a wake that may have landed over RPC is never sent by the webhook", async () => {
+		const r = make({ policy: "off" });
+		expect(legacyKeys(r.store)).toEqual([]);
+		seedLegacy(r);
+		r.restart();
+		await drain(r, 3);
+		expect(r.row("singleton-rpc")?.status).toBe("dead_letter");
+		expect(r.row("perwake-rpc")?.status).toBe("dead_letter");
+		expect(r.truth.web.map((m) => m.id)).toEqual(["singleton-web"]);
+		expect(alarmCount(r, "wake-legacy-fenced")).toBe(1);
+		expect(legacyKeys(r.store)).toEqual([]);
+		// the bug this guards: a prefix with the colon never matches the singleton
+		expect(LEGACY_KEY.endsWith(":")).toBe(false);
+	});
+
+	test("on or off, the fence is the same", async () => {
+		const r = make({ policy: "every-wake" });
+		seedLegacy(r);
+		r.restart();
+		await drain(r, 3);
+		expect(r.row("singleton-rpc")?.status).toBe("dead_letter");
+		expect(r.truth.web.some((m) => m.id === "singleton-rpc" || m.id === "perwake-rpc")).toBe(false);
+	});
+});

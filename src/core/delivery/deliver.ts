@@ -35,9 +35,17 @@ export type WakeResult = {
 	 * delivered; what rode in THIS attempt's text (the rights, held news) was not sent and is not recorded as delivered.
 	 */
 	settled?: true;
+	/** T3 PROVED the command of this send was rejected and never will be: its receipt says so (the fresh lane only; src/core/delivery/relay-fresh-lane.ts). Nothing else is proof. */
+	rejected?: true;
 };
 /** What the relay may ask of one send besides the text (see `WakeTransport.send`). */
-export type WakeSendOptions = { target?: string; freshContext?: boolean; thread?: string };
+export type WakeSendOptions = {
+	target?: string;
+	freshContext?: boolean;
+	thread?: string;
+	/** The fresh lane's send: ONE immutable command, whose T3 ids the transport derives from `seed`. The same seed is the same command, so a repeat is a receipt lookup. */
+	command?: { seed: string };
+};
 export type WakeTransport = {
 	/** Is there a place to send to right now? Read fresh on every call. False means nothing is attempted: rows wait (the `wake-not-ready` alarm says why) and no attempt is used. */
 	ready: () => boolean;
@@ -51,16 +59,20 @@ export type WakeTransport = {
 	 * and `thread` is the Steward thread of the send's generation snapshot, when there is one.
 	 */
 	send: (deliveryId: string, message: string, opts?: WakeSendOptions) => Promise<WakeResult>;
-	/**
-	 * Whether a send of this wake was ever really started: false when the transport knows none was, undefined when it cannot say. A wake is
-	 * never dead-lettered while this is false: its attempt budget is given back instead.
-	 */
-	attempted?: (deliveryId: string) => boolean | undefined;
-	/** True when `send` honours `freshContext`. Absent: the relay never asks, and the wake continues the session as before. */
+	/** True when `send` honours `freshContext` and `command`. Absent: the relay never asks, and the wake continues the session as before. */
 	fresh?: boolean;
+	/**
+	 * The text a fresh command carries for a wake text, rendered as the thread receives it (the wake template filled in); undefined when none can be made
+	 * (no template, no operate token), and the wake goes by the webhook. Called ONCE, when the command is minted: the text is then frozen. Absent: the text as it is.
+	 */
+	render?: (message: string, deliveryId: string) => string | undefined;
 };
 /** A wake ready to enter the outbox: the text, its one delivery id and what it is about. */
 export type WakeDraft = { message: string; deliveryId: string; meta?: WakeMeta };
+
+/** The T3 command seed of a wake's command: the delivery id itself for the first (the id the receipts and the meter read), then `<id>\0<seq>`. Both derive T3's ids from it. */
+export const commandSeed = (deliveryId: string, seq: number): string =>
+	seq === 1 ? deliveryId : `${deliveryId}\0${seq}`;
 
 /** How many attempts one row gets before it is dead-lettered (CHAMBERLAIN_MAX_ATTEMPTS overrides it). */
 export const MAX_ATTEMPTS = 3;

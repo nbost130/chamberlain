@@ -42,7 +42,7 @@ const parkedOf = (r: Row): { parked?: Parked } => {
 		},
 	};
 };
-const toHeld = (r: Row): HeldItem => ({
+export const toHeld = (r: Row): HeldItem => ({
 	deliveryId: r.delivery_id as string,
 	message: (r.message as string | undefined) ?? "",
 	queuedAt: r.queued_at as number,
@@ -50,7 +50,7 @@ const toHeld = (r: Row): HeldItem => ({
 	...stampsOf(r),
 	...parkedOf(r),
 });
-const toOutboxRow = (c: Db, r: Row): OutboxRow => ({
+export const toOutboxRow = (c: Db, r: Row): OutboxRow => ({
 	id: r.id as number,
 	deliveryId: r.delivery_id as string,
 	message: r.message as string,
@@ -82,7 +82,7 @@ const findWake = (c: Db, id: string) => {
 	return r ? toOutboxRow(c, r) : undefined;
 };
 /** Inserts a row and binds its members, inside the caller's transaction. */
-function insertRow(c: Db, w: WakeRow & { folded?: number }, members: HeldItem[]): number {
+export function insertRow(c: Db, w: WakeRow & { folded?: number }, members: HeldItem[]): number {
 	const id = c.run(
 		"INSERT INTO outbox (delivery_id, message, kind, thread, receiver, rights_for, created_at, folded) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 		w.deliveryId,
@@ -106,9 +106,16 @@ function insertRow(c: Db, w: WakeRow & { folded?: number }, members: HeldItem[])
 	return id;
 }
 
+/** The held items a command with no result claims (read by `heldWakes`, so no selector can compose, carry or hand over a claimed item). */
+export const CLAIMED_SQL = `SELECT j.value FROM wake_command c
+	JOIN json_each(c.news_ids) j
+	LEFT JOIN wake_command_result r ON r.command_id = c.command_id
+	WHERE r.command_id IS NULL`;
+
 /** The held wakes the relay composes (`parked` is NULL), or, with `parked`, the question cards held for the principal. */
 const heldWakes = (c: Db, lane?: Lane, parked = false): HeldItem[] => {
-	const only = parked ? "parked IS NOT NULL" : "parked IS NULL";
+	// An item a command with no result carries is claimed by it (migration 22): no read of the held news sees it until that command is proven rejected.
+	const only = parked ? "parked IS NOT NULL" : `parked IS NULL AND delivery_id NOT IN (${CLAIMED_SQL})`;
 	return (
 		lane === undefined
 			? c.all(`SELECT * FROM held_wakes WHERE ${only} ORDER BY seq`)
