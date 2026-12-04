@@ -121,7 +121,7 @@ export function awayModeLine(a: {
 
 /** What a sweep wake says when its principal is not away. */
 export const notAwayNote = () =>
-	`${principal()} is not away, so away mode does not apply to this sweep. Your decision rights stand. Skip the new-sessions step and start no new sessions.`;
+	`${principal()} is not away, so away mode does not apply to this sweep. Your decision rights stand. Run the new-sessions step (step 5) as usual: away mode changes only what needs ${principalPoss()} (asks and holds), never whether you start builders.`;
 
 // ---- wakes --------------------------------------------------------------------------------------------------
 
