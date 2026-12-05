@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import {
+	continuityNote,
 	continuityProblems,
 	DEFAULT_FRESH_POLICY,
 	DEFAULT_FRESH_TOKENS,
@@ -66,6 +67,11 @@ describe("the two files and the pointer", () => {
 		expect(recentConversationPath("/state")).toBe("/state/steward-recent-conversation.md");
 		expect(p).toContain("FIRST");
 		expect(p).toContain("about 20 lines");
+	});
+	test("both blocks name what only the conversation held: fix-round counts, rollup membership, promised follow-ups, holds", () => {
+		for (const text of [freshPointer("/state"), continuityNote("/state", ["x"])])
+			for (const word of ["fix-round count", "next rollup", "follow-up", "holds with their owners"])
+				expect(text).toContain(word);
 	});
 	test("ensureFreshFiles creates what is missing at mode 0600 and never touches a file that exists", () => {
 		const d = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);

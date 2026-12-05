@@ -132,6 +132,13 @@ export function ensureFreshFiles(state: string): string[] {
 	return made;
 }
 
+/**
+ * What a loop is, spelled out once for both blocks below. A fresh session remembers none of these, and until fresh wakes each was kept only in the
+ * conversation: say so, or the next wake starts without them.
+ */
+const LOOPS_ARE =
+	"every loop only the conversation holds: each pull request's fix-round count, the pull requests gathered for the next rollup and what they wait on, follow-ups you promised, and holds with their owners";
+
 /** Pure: the block a fresh wake carries, after the rights: where the two files are and the rules that keep them current. */
 export function freshPointer(state: string): string {
 	return [
@@ -139,7 +146,7 @@ export function freshPointer(state: string): string {
 		"Read both files FIRST, before anything else in this wake:",
 		`- open loops: ${openLoopsPath(state)} (at most ${OPEN_LOOPS_CAP} bytes)`,
 		`- recent conversation: ${recentConversationPath(state)} (at most ${RECENT_CONVERSATION_CAP} bytes)`,
-		"Before this wake ends, rewrite the open-loops file with every loop still open. After each exchange with the operator, update the recent-conversation file (their last few messages and your replies, about 20 lines). Never put a token, password, key or credential URL in either file.",
+		`Before this wake ends, rewrite the open-loops file with every loop still open: ${LOOPS_ARE}. After each exchange with the operator, update the recent-conversation file (their last few messages and your replies, about 20 lines). Never put a token, password, key or credential URL in either file.`,
 	].join("\n");
 }
 
@@ -148,6 +155,6 @@ export function continuityNote(state: string, problems: string[]): string {
 	return [
 		"[chamberlain] fresh-context wakes are on, but this wake continues your current session: the continuity files are not ready.",
 		...problems.map((p) => `- ${p}`),
-		`Before this wake ends, write every loop you hold to ${openLoopsPath(state)} (at most ${OPEN_LOOPS_CAP} bytes) and the operator's last few messages with your replies to ${recentConversationPath(state)} (about 20 lines, at most ${RECENT_CONVERSATION_CAP} bytes). Never put a token, password, key or credential URL in either. Wakes start fresh once both are written.`,
+		`Before this wake ends, write every loop you hold (${LOOPS_ARE}) to ${openLoopsPath(state)} (at most ${OPEN_LOOPS_CAP} bytes) and the operator's last few messages with your replies to ${recentConversationPath(state)} (about 20 lines, at most ${RECENT_CONVERSATION_CAP} bytes). Never put a token, password, key or credential URL in either. Wakes start fresh once both are written.`,
 	].join("\n");
 }
