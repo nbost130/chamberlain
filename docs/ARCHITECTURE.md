@@ -351,8 +351,9 @@ Three terms in that statement mean exactly this:
    terminal rows: `delivered` and `cancelled` rows finished more than 30 days ago that no unresolved claim names, resolved items, old
    events, and consumed or expired challenges; the database refuses to delete a `pending` or `dead_letter` row.
 9. **Every wake carries its delivery id**, twice: in the POST body (`deliveryId`) and as the last line of the text (`delivery id: ...`).
-   A digest also names each member's delivery id. The Steward's templates (`docs/steward-wake-prompt.md`, `docs/steward-sweep-prompt.md`,
-   `.claude/commands/steward-wake.md`) tell it to treat a delivery id it has **already handled** as a **repeat**: the receiver-side
+   A digest also names each member's delivery id. The Steward's standing wake rules (`src/core/steward/wake-rules.ts`, carried in the
+   hand-off and in every full decision-rights block), its sweep template (`docs/steward-sweep-prompt.md`) and the legacy
+   `.claude/commands/steward-wake.md` tell it to treat a delivery id it has **already handled** as a **repeat**: the receiver-side
    idempotency the webhook cannot provide.
 
 **The windows that remain, exactly.** In every one, the receiver sees the same row's POST more than once, under the same delivery id

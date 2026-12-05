@@ -16,6 +16,22 @@ import {
 	type WakeUsage,
 } from "./steward-tokens.ts";
 
+describe("a wake in either template shape (#166)", () => {
+	const message = (kind: string) =>
+		`[chamberlain] ${kind}: thread "Alpha" finished a turn.\ndelivery id: d1 (the same id again is a repeat: do not act on it twice)`;
+	const current = (kind: string) =>
+		`Steward wake (the standing wake rules are in your decision-rights block and your hand-off).\n\n<webhook-data-aa11>${message(kind)}</webhook-data-aa11>\n\nDelivery id: <webhook-data-aa11>d1</webhook-data-aa11>`;
+	const legacy = (kind: string) =>
+		`<command-message>steward-wake</command-message>\n<command-name>/steward-wake</command-name>\n<command-args>[Chamberlain standing hook.]\n\nYou are the Steward.\n\n<webhook-data-aa11>${message(kind)}</webhook-data-aa11></command-args>`;
+	test.each([
+		["current", current],
+		["legacy", legacy],
+	])("a %s wake is a wake of its kind with its delivery id", (_shape, render) => {
+		expect(classifyPrompt(render("turn_ended"))).toEqual({ kind: "turn_ended", deliveryId: "d1" });
+		expect(classifyPrompt(render("note"))).toEqual({ kind: "note", deliveryId: "d1" });
+	});
+});
+
 describe("segmentation", () => {
 	test("one segment per turn-starting prompt, in order; continuations, tool results and meta rows start none", async () => {
 		const segs = await segments();

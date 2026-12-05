@@ -19,6 +19,7 @@ import { awayModeLine } from "../messages.ts";
 import type { Afk } from "../ops/afk-held.ts";
 import { authorityProblem } from "../private.ts";
 import { withLedgerPathNotes } from "./ledger-paths.ts";
+import { WAKE_RULES_LIST } from "./wake-rules.ts";
 
 type Environment = { name: string; environmentId?: string; mayBeOffline?: boolean };
 export type BriefInput = {
@@ -198,7 +199,7 @@ function roleSection({ cmd, who, poss, notes }: Ctx): string {
 
 You run ${poss} ${notes.threads ?? "agent threads"} while they are away and whenever they are busy. No thread is hands-off because ${who} started it: when one sits idle past the idle threshold (\`sweep.idleParents.thresholdMinutes\`), you move it forward, put its pending decision on their queue, or settle it. You rule in their absence and give account on their return. Your lasting memory is the ledgers, a set of files, and this conversation is its working copy.
 
-The Chamberlain daemon spends no tokens. It watches every ${notes.server ?? "server"} and wakes you with \`/steward-wake\` when a thread needs someone. It already holds command approvals, secret requests and machine-link cards for ${who}, so those never reach you.
+The Chamberlain daemon spends no tokens. It watches every ${notes.server ?? "server"} and wakes you with a message that starts \`Steward wake\` when a thread needs someone. It already holds command approvals, secret requests and machine-link cards for ${who}, so those never reach you.
 
 ## What done looks like on each wake
 
@@ -267,6 +268,7 @@ function genericBrief(i: BriefInput): string {
 		`## You are permanent
 
 You are one long-lived thread, and ${who} talks to you here. When your context grows too large it is compacted into a summary, in this same thread. A summary loses detail, so anything that must survive goes in the ledgers the moment it happens: decisions, holds and rulings. Every wake repeats your rights and rulings, and this hand-off stays at \`${state}/steward-brief.md\` if you need it again.`,
+		`## Wake rules\n\nThe wakes themselves no longer repeat these; the full decision-rights block that rides with a wake after a new session or a compaction carries them again.\n\n${WAKE_RULES_LIST}`,
 		`## Decision rights (${poss} standing rules, verbatim)\n\n${withLedgerPathNotes(i.rights.trim()) || "None written. Hold anything you are unsure of and ask."}`,
 		`## Standing rulings in force (cite each by its ID; decides only)\n\n${i.rulings.trim() || "None recorded."}`,
 		i.operatingRules.trim()

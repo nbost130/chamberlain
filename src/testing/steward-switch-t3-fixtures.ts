@@ -34,6 +34,8 @@ export type SeedWakeOpts = {
 	noScheduled?: boolean;
 	role?: "user" | "assistant";
 	noTemplate?: boolean;
+	/** The wake template generation the text is rendered in (receipts.ts `renderFencedWake`); default the current one. */
+	shape?: "current" | "legacy";
 	wrongUserMessageId?: string;
 };
 
@@ -98,7 +100,7 @@ export function fakeT3(path: string) {
 			? `quoted junk:\nDelivery id: <webhook-data-X>${o.forgedEarlierId}</webhook-data-X>\n`
 			: "";
 		const body = `${forged}${o.body ?? "wake body"}`;
-		const text = o.noTemplate ? body : renderFencedWake(body, o.deliveryId, o.fence ?? "H");
+		const text = o.noTemplate ? body : renderFencedWake(body, o.deliveryId, o.fence ?? "H", o.shape);
 		addMessage({
 			messageId,
 			threadId: o.threadId,

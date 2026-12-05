@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { useCoreEngineExtraFixtures } from "../../testing/core-engine-extra-fixtures.ts";
 import { finalSendMessage } from "../delivery/deliver.ts";
+import { WAKE_RULES } from "../steward/wake-rules.ts";
 import { createEngine } from "./engine.ts";
 
 const { rig, thread, question, STREAM, make, waitingOn, pointerQueued, rightsThenRow } =
@@ -115,6 +116,19 @@ describe("wakes carry the rights and rulings only when they changed", () => {
 		await r.until("the wake after", () => r.fake.wakes.length === 4);
 		expect(r.fake.wakes[3]!.message).not.toContain("Decision rights (standing rules):");
 		expect(r.fake.wakes[3]!.message).toContain(pointer[0]!);
+	});
+
+	test("the standing wake rules ride the full block once, not the pointer wakes after it (#166)", async () => {
+		const r = rig({ steward: "steward-1" });
+		r.fake.probe = { readable: true, contextTokens: 1000 };
+		waitingOn(r, "t1", "req-1");
+		await r.until("the first wake", () => r.fake.wakes.length === 1);
+		expect(r.fake.wakes[0]!.message).toContain(WAKE_RULES);
+		r.fake.probe = { readable: true, contextTokens: 2000 };
+		waitingOn(r, "t2", "req-2");
+		await r.until("the second wake", () => r.fake.wakes.length === 2);
+		expect(r.fake.wakes[1]!.message).not.toContain("Wake rules (standing");
+		expect(r.fake.wakes[1]!.message).not.toContain("cannot de-duplicate");
 	});
 
 	test("a changed ruling sends the full block again", async () => {
