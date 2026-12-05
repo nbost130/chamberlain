@@ -36,7 +36,9 @@ export function smokeBriefs() {
 	const wake = exec("brief", "wake-prompt");
 	check(
 		"brief wake-prompt prints the wake task's prompt",
-		wake.exitCode === 0 && wake.stdout.toString().startsWith("/steward-wake"),
+		wake.exitCode === 0 &&
+			wake.stdout.toString().startsWith("Steward wake") &&
+			wake.stdout.toString().includes("{{body.message}}"),
 		`exit ${wake.exitCode}: ${wake.stdout}${wake.stderr}`,
 	);
 	// A diagnostic command under `debug`, and by the old name a prompt written before the grouping still uses.
