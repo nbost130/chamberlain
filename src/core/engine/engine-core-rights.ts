@@ -23,7 +23,8 @@ export abstract class CoreRights extends CoreBase {
 		const rules = this.rightsRules();
 		if (rules === undefined) {
 			this.raiseAlarm("rights-unreadable", alarms.rightsUnreadable());
-			return { text: [rightsUnreadable(), mandate].filter(Boolean).join("\n") };
+			// The standing wake rules go even now: the Steward may have lost them in a compaction, and an unreadable rights file must not cost it the dedupe rule too.
+			return { text: [rightsUnreadable(), WAKE_RULES, mandate].filter(Boolean).join("\n") };
 		}
 		// One Steward identity: snapshot (when supplied), else MAX(gen), else mirrored config (R1).
 		const id = o.steward ?? this.store.steward.current()?.thread ?? this.privateFile("steward-thread");
