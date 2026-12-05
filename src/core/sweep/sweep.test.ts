@@ -145,12 +145,26 @@ describe("sweepMessage", () => {
 		expect(out).not.toContain("<!--");
 		expect(out).not.toContain("{{");
 		expect(out).toStartWith("Run this full supervision sweep");
-		expect(out).toContain("only while Ada is away");
+		expect(out).toContain("whether or not Ada is away");
 	});
-	test("the bundled full-sweep prompt keeps its ASK rule and limits new sessions to absence", async () => {
+	test("the bundled full-sweep prompt keeps its ASK rule and runs new sessions away or not", async () => {
 		const body = await Bun.file(new URL("../../../docs/steward-sweep-prompt.md", import.meta.url)).text();
 		expect(body).toContain("mid-sweep");
-		expect(body).toMatch(/New sessions, only while .* is away/);
+		expect(body).toMatch(/5\. New sessions, whether or not .* is away/);
+		expect(body).not.toMatch(/only while .* is away/);
+	});
+	test("a full sweep forbids new sessions in neither mode (#164)", async () => {
+		const body = renderSweepPrompt(
+			await Bun.file(new URL("../../../docs/steward-sweep-prompt.md", import.meta.url)).text(),
+			"Ada",
+		);
+		const none: SweepAction = { wake: "full", fresh: [], errored: [], shadow: [] };
+		for (const away of [true, false]) {
+			const m = sweepMessage(none, body, away);
+			expect(m).toContain("5. New sessions, whether or not Ada is away");
+			expect(m).not.toMatch(/Skip the new-sessions step|start no new sessions|only while Ada is away/);
+		}
+		expect(principalHereNote()).toContain("step 5");
 	});
 });
 
