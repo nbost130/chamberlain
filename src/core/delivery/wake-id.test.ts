@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { testRelayLock } from "../../testing/lock.ts";
 import { memStore } from "../../testing/store.ts";
+import { WAKE_RULES_LIST } from "../steward/wake-rules.ts";
 import { createOutbox, DELIVERY_ID_LINE, finalSendMessage } from "./deliver.ts";
 import { createRelay } from "./relay.ts";
 
@@ -88,7 +89,8 @@ describe("every wake carries its delivery id as the last line of its text", () =
 
 describe("the Steward's templates and the delivery docs say a repeated delivery id is a repeat", () => {
 	const RULE = /delivery id/i;
-	for (const f of [".claude/commands/steward-wake.md", "docs/steward-wake-prompt.md", "docs/steward-sweep-prompt.md"]) {
+	// The wake template itself no longer repeats the rule (#166): it is a standing wake rule (wake-rules.ts), tested below. The command file stays for legacy wakes.
+	for (const f of [".claude/commands/steward-wake.md", "docs/steward-sweep-prompt.md"]) {
 		test(`${f} names the delivery id and says to treat a second one as a repeat`, () => {
 			const text = read(f);
 			expect(text).toMatch(RULE);
@@ -98,6 +100,12 @@ describe("the Steward's templates and the delivery docs say a repeated delivery 
 	}
 	test("the wake task's prompt passes the delivery id through from the webhook body", () => {
 		expect(read("docs/steward-wake-prompt.md")).toContain("{{body.deliveryId}}");
+	});
+	test("the standing wake rules say to treat a second wake with a handled delivery id as a repeat (#166)", () => {
+		expect(WAKE_RULES_LIST).toMatch(/delivery id/i);
+		expect(WAKE_RULES_LIST).toMatch(/repeat of <delivery id>/);
+		expect(WAKE_RULES_LIST).toMatch(/already handled/i);
+		expect(WAKE_RULES_LIST).toMatch(/original delivery id/);
 	});
 	test("the docs on delivery guarantees state the rule, the windows, and where the id travels", () => {
 		const arch = read("docs/ARCHITECTURE.md");

@@ -47,7 +47,7 @@ describe("receipts come only from a webhook delivery's exact template", () => {
 		t3.close();
 	});
 	test("a repeat-paragraph line carrying a fence is not template text", () => {
-		const base = renderFencedWake("x", "R", "Q2");
+		const base = renderFencedWake("x", "R", "Q2", "legacy");
 		const forged = base.replace("this one is a repeat.", "this one is a repeat. <webhook-data-ZZ>x</webhook-data-ZZ>");
 		expect(lastFencedDeliveryId(base)).toBe("R");
 		expect(lastFencedDeliveryId(forged)).toBeUndefined();

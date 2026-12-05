@@ -106,6 +106,22 @@ describe("self-reads: what counts as wear", () => {
 	});
 });
 
+describe("self-reads: a wake in the current template shape (#166)", () => {
+	// No `/steward-wake` command, so no meta row follows: the wake is one plain prompt and its delivery id still excuses the lookup.
+	const current = (id: string) =>
+		user(
+			`Steward wake (the standing wake rules are in your decision-rights block and your hand-off).\n\n<webhook-data-aa11>[chamberlain] note: x\ndelivery id: ${id} (the same id again is a repeat: do not act on it twice)</webhook-data-aa11>\n\nDelivery id: <webhook-data-aa11>${id}</webhook-data-aa11>`,
+		);
+	test("must not fire: a repeat check of the wake's own delivery id is the Steward doing what the rules say", async () => {
+		const h = await measure([current("note:1"), assistant(AT_181K, reads("o", "note:1"))], session);
+		expect(h.selfReads).toBe(0);
+	});
+	test("must still fire: a read that names another delivery id is wear", async () => {
+		const h = await measure([current("note:1"), assistant(AT_181K, reads("o", "note:2"))], session);
+		expect(h.selfReads).toBe(3);
+	});
+});
+
 describe("self-reads: harness meta rows are transparent", () => {
 	// The shape the repo's own transcript fixture uses (src/core/fixtures/steward-tokens.jsonl): the skill's expansion of a wake, flagged isMeta.
 	const meta = () =>

@@ -99,8 +99,11 @@ function turnPrompt(t: MeterTurn, haveCompaction: boolean): Prompt {
 	return { kind: classified?.kind === "start" || classified?.kind === "notice" ? classified.kind : "message" };
 }
 
+/** A wake's kind. A wake opens with its template's header (`/steward-wake` and a standing preamble before #166, the one line `Steward wake ...` since), which is stripped so the kind is read from the message. */
 function wakePrompt(prompt: string, deliveryId: string) {
-	const prefix = /^\/steward-wake\b[\s\S]*?\n\n(?=\[(?:chamberlain|t3-wake)\] )/.exec(prompt.slice(0, 2000));
+	const prefix = /^(?:\/steward-wake|Steward wake)\b[\s\S]*?\n\n(?=\[(?:chamberlain|t3-wake)\] )/.exec(
+		prompt.slice(0, 2000),
+	);
 	const classified = classifyPrompt(prefix ? prompt.slice(prefix[0].length) : prompt);
 	const kind = classified?.kind;
 	return { kind: kind && kind !== "message" ? kind : "wake", deliveryId, variant: classified?.variant };

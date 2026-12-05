@@ -6,6 +6,7 @@ import { readRulings } from "../ops/rulings.ts";
 import { renderInForce } from "../ops/rulings-read.ts";
 import { withLedgerPathNotes } from "../steward/ledger-paths.ts";
 import { epochOf, fullStamp, rightsFirstMessage, rightsFor, rightsHash } from "../steward/rights-sent.ts";
+import { WAKE_RULES } from "../steward/wake-rules.ts";
 import { CoreBase } from "./engine-core.ts";
 
 export abstract class CoreRights extends CoreBase {
@@ -22,7 +23,8 @@ export abstract class CoreRights extends CoreBase {
 		const rules = this.rightsRules();
 		if (rules === undefined) {
 			this.raiseAlarm("rights-unreadable", alarms.rightsUnreadable());
-			return { text: [rightsUnreadable(), mandate].filter(Boolean).join("\n") };
+			// The standing wake rules go even now: the Steward may have lost them in a compaction, and an unreadable rights file must not cost it the dedupe rule too.
+			return { text: [rightsUnreadable(), WAKE_RULES, mandate].filter(Boolean).join("\n") };
 		}
 		// One Steward identity: snapshot (when supplied), else MAX(gen), else mirrored config (R1).
 		const id = o.steward ?? this.store.steward.current()?.thread ?? this.privateFile("steward-thread");
@@ -46,10 +48,14 @@ export abstract class CoreRights extends CoreBase {
 		});
 	}
 
-	/** The decision rights and the in-force rulings, as one text, or undefined when either cannot be read. */
+	/**
+	 * The decision rights and the in-force rulings, then the standing wake rules (wake-rules.ts), as one text, or undefined when either cannot be
+	 * read. The wake rules are part of the text the hash covers, so the Steward gets them with the rights: once per session, after a compaction,
+	 * and again whenever they change (#166).
+	 */
 	protected rightsRules(): string | undefined {
 		const [rights, rulings] = [this.privateFile("decision-rights.md"), this.stewardRulings()];
-		return rights && rulings ? `${withLedgerPathNotes(rights)}\n${rulings}` : undefined;
+		return rights && rulings ? `${withLedgerPathNotes(rights)}\n${rulings}\n\n${WAKE_RULES}` : undefined;
 	}
 
 	/** The Steward's current session, when the adapter can say (`transcriptPath`). Undefined when it cannot, or the read fails. */

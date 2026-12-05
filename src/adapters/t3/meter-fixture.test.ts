@@ -19,7 +19,7 @@ export const complete = {
 	reasoningTokens: 12,
 };
 
-function projection(db: Database, bare = false) {
+function projection(db: Database, bare = false, shape?: "current" | "legacy") {
 	db.exec(`
 		CREATE TABLE ${base}threads (thread_id, active_provider_thread_id);
 		CREATE TABLE ${base}provider_threads (provider_thread_id, thread_id, driver, payload_json);
@@ -41,7 +41,7 @@ function projection(db: Database, bare = false) {
 		message,
 		JSON.stringify({
 			scheduledTaskId: "fixture",
-			text: renderFencedWake(bare ? body : `<webhook-data-abc>${body}</webhook-data-abc>`, deliver, "abc"),
+			text: renderFencedWake(bare ? body : `<webhook-data-abc>${body}</webhook-data-abc>`, deliver, "abc", shape),
 		}),
 	]);
 }
@@ -73,12 +73,16 @@ export function turn(db: Database, driver: string, session = "fixture-provider",
 	}
 }
 
-export async function fixture(run: (db: Database, path: string) => void | Promise<void>, bare = false) {
+export async function fixture(
+	run: (db: Database, path: string) => void | Promise<void>,
+	bare = false,
+	shape?: "current" | "legacy",
+) {
 	const dir = mkdtempSync(join(tmpdir(), "chamberlain-meter-"));
 	try {
 		const path = join(dir, "state.sqlite");
 		using db = new Database(path);
-		projection(db, bare);
+		projection(db, bare, shape);
 		await run(db, path);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { base } from "../../testing/core-brief-fixtures.ts";
 import { stewardBrief } from "./brief.ts";
+import { WAKE_RULES_LIST } from "./wake-rules.ts";
 
 describe("stewardBrief", () => {
+	test("carries the standing wake rules once, and no longer names the /steward-wake command (#166)", () => {
+		const b = stewardBrief(base);
+		expect(b.split(WAKE_RULES_LIST).length - 1).toBe(1);
+		expect(b).toContain("must NOT delete the task");
+		expect(b).toContain('say "repeat of <delivery id>"');
+		expect(b).not.toContain("/steward-wake");
+	});
 	test("carries rights and rulings verbatim", () => {
 		const b = stewardBrief(base);
 		expect(b).toContain(base.rights);
