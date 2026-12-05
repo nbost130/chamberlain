@@ -56,7 +56,7 @@ function refuseOff(deliveryIds: string[]): FreshStartRefusal {
 	const many = deliveryIds.length !== 1;
 	return {
 		title: "chamberlain will not start with freshContext off: fresh commands have no answer from T3",
-		summary: `${deliveryIds.length} fresh wake command${many ? "s have" : " has"} no answer from T3: ${named(deliveryIds)}. ${many ? "They" : "It"} may already have landed, and starting off would send ${many ? "those wakes" : "that wake"} again by the webhook. Nothing was changed. Check: \`${wakes()} fresh-check off\`. Drain by hand: start with freshContext on and leave it on until the check says none is unanswered (the daemon sends each command again, unchanged, until T3 answers); or give a wake up with \`${wakes()} cancel <id>\`, after which its command and its news stay claimed and are never sent again.`,
+		summary: `${deliveryIds.length} fresh wake command${many ? "s have" : " has"} no answer from T3: ${named(deliveryIds)}. ${many ? "They" : "It"} may already have landed, and starting off would send ${many ? "those wakes" : "that wake"} again by the webhook. Nothing was changed. Check: \`${wakes()} fresh-check off\`. Drain by hand: start with freshContext on and leave it on until the check says none is unanswered (the daemon sends each command again, unchanged, until T3 answers). \`${wakes()} cancel <id>\` gives a wake up but does not answer its command, so this check keeps refusing (issue 167).`,
 	};
 }
 
