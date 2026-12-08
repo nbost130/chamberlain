@@ -20,6 +20,8 @@ export type RightsStamp = {
 	used?: number;
 	/** How many compactions of the Steward's thread had completed when the wake was composed: the baseline a later count is judged against. */
 	compactions?: number;
+	/** Pre-fresh session identity a fresh-context wake is leaving, carried onto `rights-sent` when the command lands. */
+	freshFrom?: { contextSession?: string; session?: string };
 	/** The rights epoch the wake was composed under (rights-sent.ts): a delivered full stamp writes the record only while it is still current. Absent is 0. */
 	epoch?: number;
 	/**

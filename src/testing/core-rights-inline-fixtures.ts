@@ -22,7 +22,8 @@ export function inlineWorldOf({ rig, H1, stamp, BLOCK }: Fixtures) {
 		const store = memStore();
 		const st: {
 			steward: string;
-			session: string;
+			session?: string;
+			contextSession?: string;
 			hash?: string;
 			used?: number;
 			compactions?: number;

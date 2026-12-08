@@ -8,13 +8,39 @@ import {
 	rightsUndeliveredNotice,
 	rightsUnreadNotice,
 } from "../messages.ts";
-import { loadRightsSent, rightsFirstId, rightsFirstKey, rightsGap, rightsStateKey } from "../steward/rights-sent.ts";
+import { cleanFreshFrom } from "../steward/rights-fresh.ts";
+import {
+	latchRightsSent,
+	loadRightsSent,
+	rightsFirstId,
+	rightsFirstKey,
+	rightsGap,
+	rightsStateKey,
+} from "../steward/rights-sent.ts";
 import { encodedSendBytes, exceedsEncodedCap } from "../steward/steward-types.ts";
 import type { Store } from "../store/store.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import { DELIVERY_ID_LINE } from "./deliver.ts";
 import { readRightsNow } from "./relay-compose.ts";
 import { type Ctx, type InlineRights, type Lane, type RelayDeps, type RightsNow, raise } from "./relay-ctx.ts";
+
+function composeInline(
+	now: RightsNow,
+	deliveryId: string,
+	o: { stale?: true; freshOnly?: true; forFresh?: boolean },
+): InlineRights {
+	const w = now.wake(deliveryId);
+	const freshFrom = o.forFresh
+		? cleanFreshFrom({ contextSession: now.contextSession, session: now.session })
+		: undefined;
+	return {
+		text: w.text ?? w.message,
+		...(w.stamp ? { stamp: w.stamp } : {}),
+		...(o.stale ? { stale: true as const } : {}),
+		...(o.freshOnly ? { freshOnly: true as const } : {}),
+		...(freshFrom ? { freshFrom } : {}),
+	};
+}
 
 /**
  * `rightsInline`: what a Steward row that depends on the rights carries in its own POST. Nothing (undefined) when the durable record shows the
@@ -25,21 +51,24 @@ export async function inlineRights(
 	r: Ctx,
 	row: OutboxRow,
 	rightsNow: NonNullable<RelayDeps["rightsNow"]>,
-	{ steward, gaps }: { steward: string | undefined; gaps: boolean },
+	{
+		steward,
+		gaps,
+		forceFull,
+		forFresh,
+	}: { steward: string | undefined; gaps: boolean; forceFull?: boolean; forFresh?: boolean },
 ): Promise<InlineRights | undefined> {
 	const now = await readRightsNow(r, row, () => rightsNow(steward ? { steward } : undefined));
 	if (!now) return unreadableRights(r, row);
 	const record = loadRightsSent(r.store);
 	const stale = staleFull(row, now);
 	const reason = stale ?? (gaps ? rightsGap(record, now) : undefined);
-	if (!reason) return undefined;
-	const w = now.wake(row.deliveryId);
+	if (!reason) {
+		if (gaps) latchRightsSent(r.store, record, now);
+		return forceFull ? composeInline(now, row.deliveryId, { freshOnly: true, forFresh: true }) : undefined;
+	}
 	r.d.log("rights-inlined", { deliveryId: row.deliveryId, reason });
-	return {
-		text: w.text ?? w.message,
-		...(w.stamp ? { stamp: w.stamp } : {}),
-		...(stale ? { stale: true as const } : {}),
-	};
+	return composeInline(now, row.deliveryId, { ...(stale ? { stale: true } : {}), forFresh: forFresh ?? forceFull });
 }
 
 /**

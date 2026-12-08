@@ -7,6 +7,7 @@ import { readRulings } from "../ops/rulings.ts";
 import { renderInForce } from "../ops/rulings-read.ts";
 import { loopsCommand } from "../steward/fresh-context.ts";
 import { withLedgerPathNotes } from "../steward/ledger-paths.ts";
+import { settleFresh } from "../steward/rights-fresh.ts";
 import { epochOf, fullStamp, rightsFirstMessage, rightsFor, rightsHash } from "../steward/rights-sent.ts";
 import { WAKE_RULES } from "../steward/wake-rules.ts";
 import { CoreBase } from "./engine-core.ts";
@@ -34,16 +35,23 @@ export abstract class CoreRights extends CoreBase {
 		const sent = this.rightsSent.get(),
 			epoch = this.rightsSent.epoch(),
 			probe = id ? this.probe() : undefined;
-		const held =
-			!o.full && sent && sent.steward === id && sent.session === o.session && epochOf(sent) === epoch
-				? sent
+		const settled =
+			!o.full && sent && sent.steward === id && epochOf(sent) === epoch
+				? settleFresh(sent, {
+						contextSession: probe?.contextSession,
+						session: o.session,
+						used: probe?.contextTokens,
+						compactions: probe?.compactions,
+					})
 				: undefined;
+		const held =
+			settled && (settled.awaitingSession || settled.record.session === o.session) ? settled.record : undefined;
 		return rightsFor(held, {
 			stewardId: id,
 			rules,
 			mandate,
-			used: probe?.contextTokens,
-			...(probe?.compactions !== undefined ? { compactions: probe.compactions } : {}),
+			used: settled?.awaitingMetrics ? undefined : probe?.contextTokens,
+			...(!settled?.awaitingMetrics && probe?.compactions !== undefined ? { compactions: probe.compactions } : {}),
 			now: new Date().toISOString(),
 			epoch,
 			...(o.forcePointer ? { forcePointer: true } : {}),
@@ -93,6 +101,7 @@ export abstract class CoreRights extends CoreBase {
 		return {
 			...(steward ? { steward } : {}),
 			...(session ? { session } : {}),
+			...(probe?.contextSession ? { contextSession: probe.contextSession } : {}),
 			...(hash ? { hash } : {}),
 			...(used !== undefined ? { used } : {}),
 			...(probe?.compactions !== undefined ? { compactions: probe.compactions } : {}),

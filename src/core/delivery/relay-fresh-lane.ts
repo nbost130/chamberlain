@@ -24,6 +24,8 @@
  */
 import { crashPoint } from "../crash.ts";
 import type { AlarmText } from "../messages.ts";
+import { freshStamp } from "../steward/rights-fresh.ts";
+import { invalidateRights } from "../steward/rights-sent.ts";
 import type { GenSnapshot } from "../steward/steward-gens.ts";
 import type { WakeCommand } from "../store/store-fresh.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
@@ -112,7 +114,11 @@ function begin(
 		const n = r.store.wakes.beginAttempt(cur.id, r.clock(), o.expectGen);
 		if (n === undefined) return "gone";
 		crashPoint("command-minting");
-		if (o.mint) r.store.fresh.mint(o.mint);
+		if (o.mint) {
+			const epoch = invalidateRights(r.store);
+			const minted = o.mint.stamp ? { ...o.mint, stamp: { ...o.mint.stamp, epoch } } : o.mint;
+			r.store.fresh.mint(minted);
+		}
 		crashPoint("attempt-begun");
 		return n;
 	});
@@ -147,6 +153,7 @@ function landed(r: Ctx, row: OutboxRow, cmd: WakeCommand, n: number): boolean {
 	const ok = land(r, row, {
 		...(cmd.stamp ? { inline: { text: "", stamp: cmd.stamp } } : {}),
 		gen: cmd.gen,
+		fresh: true,
 		alongside: () => {
 			r.store.fresh.record(cmd.commandId, "landed", r.clock());
 			resolveAlarm(r, unresolvedKey(cmd));
@@ -192,6 +199,7 @@ function unanswered(
 /** The ids a wake's text is minted with: its own at seq 1, the held news it carries, the thread and generation of the snapshot it was composed in. */
 function commandOf(a: MintArgs, text: string, seq: number, now: number): Omit<WakeCommand, "result"> {
 	const { row, snap, carried, inline } = a;
+	const stamp = inline?.stamp ? freshStamp(inline.stamp, inline.freshFrom) : undefined;
 	return {
 		commandId: `${row.deliveryId}#${seq}`,
 		deliveryId: row.deliveryId,
@@ -201,7 +209,7 @@ function commandOf(a: MintArgs, text: string, seq: number, now: number): Omit<Wa
 		text,
 		newsIds: carried?.members ?? [],
 		...(carried ? { news: carried.composed } : {}),
-		...(inline?.stamp ? { stamp: inline.stamp } : {}),
+		...(stamp ? { stamp } : {}),
 		createdAt: now,
 	};
 }
@@ -266,9 +274,12 @@ async function mint(r: Ctx, lane: FreshLane, a: MintArgs): Promise<OutboxRow[] |
 	}
 	if (typeof n !== "number") return a.before;
 	crashPoint("attempt-counted");
+	const persisted = r.store.fresh.commands(row.deliveryId).at(-1) ?? cmd;
+	if (a.inline?.freshOnly)
+		r.d.log("rights-inlined", { deliveryId: row.deliveryId, reason: "fresh context wake starts a new session" });
 	r.d.log(fit.event, fit.fields);
-	r.d.log("wake-command-minted", { deliveryId: row.deliveryId, seq, news: cmd.newsIds.length });
-	return [...a.before, ...(await attempt(r, { lane, l, row, cmd, n }))];
+	r.d.log("wake-command-minted", { deliveryId: row.deliveryId, seq, news: persisted.newsIds.length });
+	return [...a.before, ...(await attempt(r, { lane, l, row, cmd: persisted, n }))];
 }
 
 /** The alarms of one unresolved command, by what became of its wake. A poison or rejected wake raised its own when it was dead-lettered. */
