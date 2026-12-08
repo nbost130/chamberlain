@@ -190,8 +190,9 @@ describe("fresh-context wakes", () => {
 			expect(r.posts[0]!.opts).toBeUndefined();
 			expect(r.posts[0]!.message).toContain("continuity is not ready");
 			expect(r.posts[0]!.message).toContain("legacy steward-open-loops.md");
+			expect(r.posts[0]!.message).toContain("do not run `cutover` without the operator's approval");
 			expect(r.posts[0]!.message).toContain(`export CHAMBERLAIN_STATE=${d}`);
-			expect(r.posts[0]!.message).toContain("cutover");
+			expect(r.posts[0]!.message).toContain("cutover --empty");
 			expect(r.events.find((e) => e.event === "wake-fresh-skipped")?.data?.reason).toContain("not ready");
 			expect(r.record()).toMatchObject({ steward: "steward-1" });
 

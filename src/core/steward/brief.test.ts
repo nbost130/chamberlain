@@ -86,6 +86,8 @@ describe("stewardBrief", () => {
 		expect(b).toContain("decisions-thread");
 		expect(b).toContain("Never call `AskUserQuestion` in this thread");
 		expect(b).toContain("bun /opt/chamberlain/src/core/ops/afk.ts held");
+		expect(b).toContain("CHAMBERLAIN_STATE=");
+		expect(b).toContain("bun /opt/chamberlain/src/core/ops/loops-cli.ts list");
 		expect(b).toContain("afk.ts close");
 		expect(b).toContain("afk.ts note <id>");
 		expect(b).toContain("An FYI is never a hold");

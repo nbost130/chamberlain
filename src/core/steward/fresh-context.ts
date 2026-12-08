@@ -60,10 +60,11 @@ const RECENT_CONVERSATION_STARTER =
 	"# Recent conversation with the operator\n\nNot written yet. The operator's last few direct messages and your replies, about 20 lines.\n";
 const RECENT_CONVERSATION_CAP = 4 * 1024;
 
-const shellArg = (s: string): string => (/^[\w./:@+-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+export const shellArg = (s: string): string => (/^[\w./:@+-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
 
 /** The loops CLI command bound explicitly to `state` so the Steward reads and writes the daemon's own database. */
-export const loopsCommand = (state: string): string => `CHAMBERLAIN_STATE=${shellArg(state)} ${selfCommand("loops")}`;
+export const loopsCommand = (state: string, o?: { repo?: string }): string =>
+	`CHAMBERLAIN_STATE=${shellArg(state)} ${selfCommand("loops", o)}`;
 
 /** True when a legacy `steward-open-loops.md` exists with real content (neither empty nor the old starter placeholder). */
 function hasLegacyOpenLoops(state: string): boolean {
@@ -147,13 +148,27 @@ export function freshPointer(state: string): string {
 	].join("\n");
 }
 
-/** Pure: what a wake carries while continuity is not ready: continues the session and names exact cutover/file steps. */
+/** Pure: what a wake carries while continuity is not ready: continues the session and names only the steps needed for the listed problems. */
 export function continuityNote(state: string, problems: string[]): string {
 	const cmd = selfCommand("loops");
 	const exp = `export CHAMBERLAIN_STATE=${shellArg(state)}`;
+	const needsCutover = problems.some((p) => p.startsWith("open loops:"));
+	const needsRecent = problems.some((p) => p.startsWith("steward-recent-conversation.md:"));
+	const steps: string[] = [];
+	if (needsCutover) {
+		steps.push(
+			`Open-loops cutover is pending: do not run \`cutover\` without the operator's approval. Run \`${exp}\` and record ${LOOPS_ARE} with \`${cmd} set <key> "<summary>" [--rounds <n>] [--owner <who>]\` (migrating any entries from ${openLoopsPath(state)} if present, leaving that file intact as a rollback copy), then tell the operator so they can run \`${cmd} cutover\` (or \`${cmd} cutover --empty\` if no loops are open).`,
+		);
+	}
+	if (needsRecent) {
+		steps.push(
+			`Write the operator's last few messages with your replies to ${recentConversationPath(state)} (about 20 lines, at most ${RECENT_CONVERSATION_CAP} bytes).`,
+		);
+	}
 	return [
 		"[chamberlain] fresh-context wakes are on, but this wake continues your current session: continuity is not ready.",
 		...problems.map((p) => `- ${p}`),
-		`Before this wake ends, run \`${exp}\` and record ${LOOPS_ARE} with \`${cmd} set <key> "<summary>" [--rounds <n>] [--owner <who>]\` (migrating any entries from ${openLoopsPath(state)} if present, leaving that file intact as a rollback copy), then run \`${cmd} cutover\`. Write the operator's last few messages with your replies to ${recentConversationPath(state)} (about 20 lines, at most ${RECENT_CONVERSATION_CAP} bytes). Never put a token, password, key or credential URL in either. Wakes start fresh once both are ready.`,
+		...steps,
+		"Never put a token, password, key or credential URL in either. Wakes start fresh once every problem above is cleared.",
 	].join("\n");
 }

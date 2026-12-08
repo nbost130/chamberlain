@@ -1,9 +1,11 @@
 /** The engine's core, second layer: the decision rights and rulings a wake carries. */
+import { dirname } from "node:path";
 import { has } from "../adapter/adapter-conformance.ts";
 import { type RightsSent, rightsUnreadable } from "../decide/decide.ts";
 import { alarms } from "../messages.ts";
 import { readRulings } from "../ops/rulings.ts";
 import { renderInForce } from "../ops/rulings-read.ts";
+import { loopsCommand } from "../steward/fresh-context.ts";
 import { withLedgerPathNotes } from "../steward/ledger-paths.ts";
 import { epochOf, fullStamp, rightsFirstMessage, rightsFor, rightsHash } from "../steward/rights-sent.ts";
 import { WAKE_RULES } from "../steward/wake-rules.ts";
@@ -48,6 +50,12 @@ export abstract class CoreRights extends CoreBase {
 		});
 	}
 
+	private loopsStateLine(): string {
+		const dir =
+			this.d.relay?.freshContext?.state ?? (this.store.path !== ":memory:" ? dirname(this.store.path) : undefined);
+		return dir ? `\n- Open-loops command for this daemon's database: \`${loopsCommand(dir)} list|set|close\`.` : "";
+	}
+
 	/**
 	 * The decision rights and the in-force rulings, then the standing wake rules (wake-rules.ts), as one text, or undefined when either cannot be
 	 * read. The wake rules are part of the text the hash covers, so the Steward gets them with the rights: once per session, after a compaction,
@@ -55,7 +63,9 @@ export abstract class CoreRights extends CoreBase {
 	 */
 	protected rightsRules(): string | undefined {
 		const [rights, rulings] = [this.privateFile("decision-rights.md"), this.stewardRulings()];
-		return rights && rulings ? `${withLedgerPathNotes(rights)}\n${rulings}\n\n${WAKE_RULES}` : undefined;
+		return rights && rulings
+			? `${withLedgerPathNotes(rights)}\n${rulings}\n\n${WAKE_RULES}${this.loopsStateLine()}`
+			: undefined;
 	}
 
 	/** The Steward's current session, when the adapter can say (`transcriptPath`). Undefined when it cannot, or the read fails. */

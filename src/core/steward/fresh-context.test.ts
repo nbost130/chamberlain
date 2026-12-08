@@ -81,9 +81,24 @@ describe("live loops pointer and recent-conversation file", () => {
 	});
 
 	test("both blocks name what only the conversation holds: fix-round counts, rollup membership, promised follow-ups, and ask + afk hold", () => {
-		for (const text of [freshPointer("/state"), continuityNote("/state", ["x"])])
+		for (const text of [
+			freshPointer("/state"),
+			continuityNote("/state", ["open loops: database cutover not recorded yet"]),
+		])
 			for (const word of ["fix-round count", "next rollup", "follow-up", "`ask` + `afk hold`"])
 				expect(text).toContain(word);
+	});
+
+	test("continuityNote reports cutover as operator-approved and omits legacy migration when only recent-conversation has a problem", () => {
+		const cutoverOnly = continuityNote("/state", ["open loops: legacy steward-open-loops.md has not been cut over"]);
+		expect(cutoverOnly).toContain("do not run `cutover` without the operator's approval");
+		expect(cutoverOnly).toContain("cutover --empty");
+		expect(cutoverOnly).not.toContain("Write the operator's last few messages");
+
+		const recentOnly = continuityNote("/state", ["steward-recent-conversation.md: over its 4096 byte cap"]);
+		expect(recentOnly).toContain("steward-recent-conversation.md");
+		expect(recentOnly).not.toContain("steward-open-loops.md");
+		expect(recentOnly).not.toContain("cutover");
 	});
 
 	test("ensureFreshFiles creates only steward-recent-conversation.md at mode 0600 and never touches legacy steward-open-loops.md", () => {
@@ -133,6 +148,7 @@ describe("live loops pointer and recent-conversation file", () => {
 			`-----BEGIN ${"OPENSSH"} PRIVATE KEY-----`,
 			`slack xox${"b"}-${"1234567890"}-${"abcdefghij"}`,
 			`aws AK${"IA"}${"ABCDEFGHIJKLMNOP"}`,
+			"page key AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE",
 		]) {
 			writeFileSync(recentConversationPath(d), text);
 			const problems = continuityProblems(d, store);

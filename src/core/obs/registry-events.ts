@@ -122,7 +122,7 @@ export const EVENTS = {
 	"held-close-error": serverFailure(),
 	"held-closed-for-item": e("info", { item: ITEM, closed: int() }),
 	"held-close-failed": e("warn", { item: ITEM, err: ERR }),
-	"held-reconciled": e("info", { closed: int(), errors: int(), ran: bool() }),
+	"held-reconciled": e("info", { closed: int(), loopsClosed: int(), errors: int(), ran: bool() }),
 	"held-reconcile-error": e("warn", { pass: f(T.enm("items", "refs", "cards")), err: ERR }),
 	"claim-recovered": e("info", { item: ITEM }),
 	"claim-recover-error": e("warn", { item: ITEM, err: ERR }),

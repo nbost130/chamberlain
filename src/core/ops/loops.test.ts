@@ -1,19 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { memStore } from "../../testing/store.ts";
 import { REPO } from "../config/config.ts";
-import {
-	closeLoop,
-	hasLoopsCutover,
-	LOOPS,
-	loopPrRef,
-	loopsOpen,
-	parseLoopKey,
-	recordLoopsCutover,
-	setLoop,
-} from "./loops.ts";
+import { loopsCommand } from "../steward/fresh-context.ts";
+import { closeLoop, hasLoopsCutover, LOOPS, loopPrRef, loopsOpen, parseLoopKey, setLoop } from "./loops.ts";
 import { runLoops } from "./loops-cli.ts";
 
 const dirs: string[] = [];
@@ -23,15 +15,15 @@ afterEach(() => {
 
 describe("canonical loop keys", () => {
 	test("accepts pr:, rollup:, and followup: keys and extracts PR refs only for PR/rollup", () => {
-		expect(parseLoopKey("pr:nbost130/chamberlain#162")).toEqual({
+		expect(parseLoopKey("pr:example-org/app#162")).toEqual({
 			kind: "pr",
-			key: "pr:nbost130/chamberlain#162",
-			pr: "nbost130/chamberlain#162",
+			key: "pr:example-org/app#162",
+			pr: "example-org/app#162",
 		});
-		expect(parseLoopKey("rollup:nbost130/chamberlain#165")).toEqual({
+		expect(parseLoopKey("rollup:example-org/app#165")).toEqual({
 			kind: "rollup",
-			key: "rollup:nbost130/chamberlain#165",
-			pr: "nbost130/chamberlain#165",
+			key: "rollup:example-org/app#165",
+			pr: "example-org/app#165",
 		});
 		expect(parseLoopKey("followup:check-nightly-sweep")).toEqual({
 			kind: "followup",
@@ -42,7 +34,8 @@ describe("canonical loop keys", () => {
 		expect(loopPrRef("followup:o/r#9")).toBeUndefined();
 	});
 
-	test("rejects malformed keys, bad PR refs, unknown prefixes, and surrounding whitespace", () => {
+	test("rejects malformed keys, credential-shaped keys, bad PR refs, unknown prefixes, and surrounding whitespace", () => {
+		const pageKey = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE";
 		for (const bad of [
 			"",
 			"pr:o/r#0",
@@ -51,6 +44,8 @@ describe("canonical loop keys", () => {
 			"rollup:bad#1",
 			"followup:",
 			"followup:has space",
+			`followup:ghp_${"a1b2c3d4e5".repeat(4)}`,
+			`followup:${pageKey}`,
 			"watch:o/r#1",
 			" pr:o/r#1",
 			"pr:o/r#1 ",
@@ -80,7 +75,6 @@ describe("loops store operations", () => {
 			subject: { kind: "pr", id: "o/r#42" },
 		});
 
-		// Updating summary without --rounds preserves existing rounds and advances lastSeen.
 		const t2 = new Date("2026-12-07T10:05:00.000Z");
 		const updated = setLoop(store, { key: "pr:o/r#42", summary: "waiting on CI" }, t2);
 		expect(updated.action).toBe("updated");
@@ -92,13 +86,11 @@ describe("loops store operations", () => {
 			lastSeen: t2.getTime(),
 		});
 
-		// Explicit absolute --rounds is idempotent on retries.
 		const t3 = new Date("2026-12-07T10:10:00.000Z");
 		setLoop(store, { key: "pr:o/r#42", summary: "second review fix", rounds: 2 }, t3);
 		const retry = setLoop(store, { key: "pr:o/r#42", summary: "second review fix", rounds: 2 }, t3);
 		expect(retry.loop.rounds).toBe(2);
 
-		// Close and reopen increments occurrence and clears old rounds unless given.
 		const closed = closeLoop(store, "pr:o/r#42", "merged", new Date("2026-12-07T10:15:00.000Z"));
 		expect(closed?.key).toBe("pr:o/r#42");
 		expect(loopsOpen(store)).toEqual([]);
@@ -112,18 +104,27 @@ describe("loops store operations", () => {
 		expect(reopened.loop.firstSeen).toBe(t4.getTime());
 	});
 
-	test("refuses secrets, multiline text, oversized text, and invalid rounds", () => {
+	test("refuses secrets (including page keys and credential-shaped keys without echoing), multiline, oversized, and invalid rounds", () => {
 		const store = memStore();
+		const pageKey = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE";
+		const ghTok = `ghp_${"a1b2c3d4e5".repeat(4)}`;
 		for (const secret of [
-			`token ghp_${"a1b2c3d4e5".repeat(4)}`,
+			`token ${ghTok}`,
 			"Authorization: Bearer abcdefghijklmnop",
 			`key sk-${"Z9y8x7w6".repeat(3)}`,
 			`-----BEGIN ${"OPENSSH"} PRIVATE KEY-----`,
 			`slack xox${"b"}-${"1234567890"}-${"abcdefghij"}`,
 			`aws AK${"IA"}${"ABCDEFGHIJKLMNOP"}`,
 			`https://${"user"}:${"pa55word"}@example.com/repo`,
+			`page key ${pageKey}`,
 		]) {
 			expect(() => setLoop(store, { key: "followup:s", summary: secret })).toThrow(/credential-shaped/);
+		}
+		for (const badKey of [`followup:${ghTok}`, `followup:${pageKey}`, `bad_${ghTok}`]) {
+			const r = runLoops(store, ["set", badKey, "summary"]);
+			expect(r.exit).toBe(2);
+			expect(r.err).not.toContain(ghTok);
+			expect(r.err).not.toContain(pageKey);
 		}
 		expect(() => setLoop(store, { key: "followup:a", summary: "line1\nline2" })).toThrow(/single line/);
 		expect(() => setLoop(store, { key: "followup:a", summary: "x".repeat(241) })).toThrow(/at most 240/);
@@ -132,19 +133,28 @@ describe("loops store operations", () => {
 		expect(() => closeLoop(store, "followup:ok", `Bearer ${"secrettoken12345"}`)).toThrow(/credential-shaped/);
 	});
 
-	test("cutover state is false until explicitly recorded", () => {
+	test("cutover distinguishes migrated loops from explicit --empty acknowledgment", () => {
 		const store = memStore();
 		expect(hasLoopsCutover(store)).toBe(false);
-		setLoop(store, { key: "pr:o/r#1", summary: "migrated loop" });
-		// Writing a loop alone does NOT mark cutover complete (multi-loop migration safety).
+		expect(runLoops(store, ["cutover"]).exit).toBe(2);
 		expect(hasLoopsCutover(store)).toBe(false);
-		recordLoopsCutover(store);
+		expect(runLoops(store, ["cutover", "--empty"])).toEqual({
+			exit: 0,
+			out: "cutover recorded (empty ledger acknowledged)",
+		});
 		expect(hasLoopsCutover(store)).toBe(true);
+
+		const store2 = memStore();
+		setLoop(store2, { key: "pr:o/r#1", summary: "migrated loop" });
+		expect(hasLoopsCutover(store2)).toBe(false);
+		expect(runLoops(store2, ["cutover", "--empty"]).exit).toBe(2);
+		expect(runLoops(store2, ["cutover"])).toEqual({ exit: 0, out: "cutover recorded (1 open loop)" });
+		expect(hasLoopsCutover(store2)).toBe(true);
 	});
 });
 
 describe("loops CLI", () => {
-	test("runLoops handles list, set (including 3-round warning), close, cutover, --json, and errors", () => {
+	test("runLoops handles list, set (including 3-round warning), close, --json, and errors", () => {
 		const store = memStore();
 		const now = new Date("2026-12-07T14:22:00.000Z");
 		expect(runLoops(store, ["list"], now)).toEqual({ exit: 0, out: "none" });
@@ -165,8 +175,7 @@ describe("loops CLI", () => {
 		expect(asJson).toHaveLength(1);
 		expect(asJson[0]).toMatchObject({ key: "pr:o/r#10", rounds: 3, owner: "Worker", summary: "third attempt" });
 
-		expect(runLoops(store, ["cutover"], now)).toEqual({ exit: 0, out: "cutover recorded (1 open loop)" });
-		expect(runLoops(store, ["close", "pr:o/r#10", "held for Nathan"], now)).toEqual({
+		expect(runLoops(store, ["close", "pr:o/r#10", "held for operator"], now)).toEqual({
 			exit: 0,
 			out: "closed pr:o/r#10",
 		});
@@ -175,19 +184,28 @@ describe("loops CLI", () => {
 		expect(runLoops(store, ["nope"], now).exit).toBe(2);
 	});
 
-	test("standalone CLI subprocess respects CHAMBERLAIN_STATE and persists across calls", () => {
+	test("rendered state-bound command writes to the daemon's non-default state dir instead of the shell default", () => {
 		const dir = mkdtempSync(`${tmpdir()}/chamberlain-loops-cli-`);
 		dirs.push(dir);
+		const conf = `${dir}/conf`;
+		const defaultState = `${dir}/default-state`;
+		const daemonState = `${dir}/daemon-state`;
+		for (const d of [conf, defaultState, daemonState]) mkdirSync(d, { mode: 0o700 });
 		const { XDG_STATE_HOME: _s, XDG_CONFIG_HOME: _c, CHAMBERLAIN_STATE: _a, ...rest } = process.env;
-		const run = (...args: string[]) =>
-			spawnSync(process.execPath, [`${REPO}/src/core/ops/loops-cli.ts`, ...args], {
-				env: { ...rest, HOME: dir, CHAMBERLAIN_CONF: `${dir}/conf`, CHAMBERLAIN_STATE: `${dir}/state` },
-				encoding: "utf8",
-			});
-		expect(run("set", "rollup:o/r#5", "waiting on #4").stdout.trim()).toBe("rollup:o/r#5 (created)");
-		expect(run("list").stdout.trim()).toContain("rollup:o/r#5 | owner=Steward | waiting on #4");
-		expect(run("cutover").stdout.trim()).toBe("cutover recorded (1 open loop)");
-		expect(run("close", "rollup:o/r#5", "merged").stdout.trim()).toBe("closed rollup:o/r#5");
-		expect(run("list").stdout.trim()).toBe("none");
+		const env = { ...rest, HOME: dir, CHAMBERLAIN_CONF: conf, CHAMBERLAIN_STATE: defaultState };
+
+		const cmd = loopsCommand(daemonState);
+		const write = spawnSync("/bin/sh", ["-c", `${cmd} set rollup:o/r#5 "waiting on #4"`], { env, encoding: "utf8" });
+		expect(write.status).toBe(0);
+		expect(write.stdout.trim()).toBe("rollup:o/r#5 (created)");
+
+		// Daemon's DB sees the loop; the shell's default DB stays empty.
+		const daemonList = spawnSync("/bin/sh", ["-c", `${cmd} list`], { env, encoding: "utf8" });
+		expect(daemonList.stdout.trim()).toContain("rollup:o/r#5 | owner=Steward | waiting on #4");
+		const defaultList = spawnSync(process.execPath, [`${REPO}/src/core/ops/loops-cli.ts`, "list"], {
+			env,
+			encoding: "utf8",
+		});
+		expect(defaultList.stdout.trim()).toBe("none");
 	});
 });

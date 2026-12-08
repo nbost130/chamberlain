@@ -23,6 +23,7 @@ import {
 	closeHeldWhere,
 	type Held,
 	type HoldRef,
+	heldId,
 	heldOpen,
 	isCardHold,
 	itemIdOf,
@@ -216,11 +217,12 @@ async function lookupRemote(pass: Pass, gh: GhRead | undefined, refs: Map<string
 	}
 }
 
-/** Any one done ref closes its hold: each ref is the Steward's own statement of what the hold waits on. */
-function closeDoneHolds(store: Store, results: Map<string, Seen>, now: number): number {
+/** Any one done ref closes its hold, restricted to holds that were already open when this pass began. */
+function closeDoneHolds(store: Store, holdIds: Set<string>, results: Map<string, Seen>, now: number): number {
 	return closeHeldWhere(
 		store,
 		(h) => {
+			if (!holdIds.has(heldId(h))) return undefined;
 			const done = refsOf(h)
 				.map((r) => results.get(r.key))
 				.find((s): s is Extract<Seen, { state: "done" }> => s?.state === "done");
@@ -251,6 +253,7 @@ export async function reconcileRefHolds(d: ReconcileDeps): Promise<RefPassResult
 	const st = store.state.get<State>(STATE_KEY) ?? {};
 	if (st.lastPassAt !== undefined && now - st.lastPassAt < REF_PASS_MS)
 		return { ran: false, closed: 0, lookups: 0, requests: 0, errors: 0 };
+	const holdIds = new Set(heldOpen(store).map(heldId));
 	const loopSnaps = openLoopPrs(store);
 	const refs = openRefs(store, loopSnaps);
 	const pass: Pass = {
@@ -266,7 +269,7 @@ export async function reconcileRefHolds(d: ReconcileDeps): Promise<RefPassResult
 	};
 	await resolveThreads(pass, refs, d.snapshots);
 	await lookupRemote(pass, d.gh, refs);
-	const closed = closeDoneHolds(store, pass.results, now);
+	const closed = closeDoneHolds(store, holdIds, pass.results, now);
 	const loopsClosed = closeDonePrLoops(
 		store,
 		loopSnaps,

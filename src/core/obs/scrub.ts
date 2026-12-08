@@ -43,9 +43,9 @@ export function scrub<T extends Record<string, unknown>>(
 	return { clean, hits };
 }
 
-/** Credential shapes from RULES plus private keys, Slack/AWS tokens and URLs with userinfo credentials. */
+/** Credential shapes from RULES (including page keys) plus private keys, Slack/AWS tokens and URLs with userinfo credentials. */
 const SECRET_VALUE_RULES = [
-	...RULES.filter((r) => r.value && ["bearer", "jwt", "sk-key", "github-token"].includes(r.name)).map(
+	...RULES.filter((r) => r.value && ["bearer", "jwt", "sk-key", "github-token", "page-key"].includes(r.name)).map(
 		(r) => r.value as RegExp,
 	),
 	/-----BEGIN [A-Z ]*PRIVATE KEY-----/,

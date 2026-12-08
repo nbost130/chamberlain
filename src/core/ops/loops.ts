@@ -43,10 +43,10 @@ const MAX_OWNER = 40;
 const MAX_HOW = 240;
 export const FIX_ROUND_LIMIT = 3;
 
-/** Pure: parse and validate a canonical loop key, or undefined when malformed. */
+/** Pure: parse and validate a canonical loop key, or undefined when malformed or credential-shaped. */
 export function parseLoopKey(raw: string): ParsedLoopKey | undefined {
 	const key = raw.trim();
-	if (key !== raw || !key) return undefined;
+	if (key !== raw || !key || looksSecret(key)) return undefined;
 	if (key.startsWith("pr:")) {
 		const pr = key.slice(3);
 		return REF_SHAPES.pr.test(pr) ? { kind: "pr", key, pr } : undefined;
@@ -60,6 +60,13 @@ export function parseLoopKey(raw: string): ParsedLoopKey | undefined {
 		return FOLLOWUP_SLUG.test(slug) ? { kind: "followup", key } : undefined;
 	}
 	return undefined;
+}
+
+function requireLoopKey(raw: string): ParsedLoopKey {
+	if (looksSecret(raw)) throw Error("loops: key holds credential-shaped text and was refused");
+	const parsed = parseLoopKey(raw);
+	if (!parsed) throw Error("loops: invalid key; expected pr:<owner/repo#n>, rollup:<owner/repo#n>, or followup:<slug>");
+	return parsed;
 }
 
 /** Pure: the PR ref (`owner/repo#n`) a loop key names for PR reconciliation, or undefined for `followup:` / malformed keys. */
@@ -130,11 +137,7 @@ function nextLoopPayload(
  * Every reopen increments `occurrence` so in-flight reconciler lookups from an older occurrence cannot close the new one.
  */
 export function setLoop(store: Store, input: SetLoopInput, now = new Date()): SetLoopResult {
-	const parsed = parseLoopKey(input.key);
-	if (!parsed)
-		throw Error(
-			`loops: invalid key "${input.key}"; expected pr:<owner/repo#n>, rollup:<owner/repo#n>, or followup:<slug>`,
-		);
+	const parsed = requireLoopKey(input.key);
 	const summary = cleanLine("summary", input.summary, MAX_SUMMARY);
 	const owner = input.owner !== undefined ? cleanLine("owner", input.owner, MAX_OWNER) : undefined;
 	if (input.rounds !== undefined && (!Number.isInteger(input.rounds) || input.rounds < 0))
@@ -174,11 +177,7 @@ export function loopsOpen(store: Store): OpenLoop[] {
 
 /** Close one open loop by canonical key. Returns the closed loop, or undefined when not open. */
 export function closeLoop(store: Store, rawKey: string, rawHow?: string, now = new Date()): OpenLoop | undefined {
-	const parsed = parseLoopKey(rawKey);
-	if (!parsed)
-		throw Error(
-			`loops: invalid key "${rawKey}"; expected pr:<owner/repo#n>, rollup:<owner/repo#n>, or followup:<slug>`,
-		);
+	const parsed = requireLoopKey(rawKey);
 	const how = rawHow !== undefined && rawHow.trim() !== "" ? cleanLine("how", rawHow, MAX_HOW) : undefined;
 	return store.tx(() => {
 		const cur = store.items.get(LOOPS, parsed.key);
@@ -243,10 +242,14 @@ export function hasLoopsCutover(store: Store): boolean {
 	return Boolean(v && typeof v.at === "string" && v.at.length > 0);
 }
 
-/** Record explicit cutover to the database-backed loops ledger. Returns the ISO timestamp stored. */
-export function recordLoopsCutover(store: Store, now = new Date()): string {
+/** Record explicit cutover to the database-backed loops ledger (`migrated` with open loops, or `empty` when explicitly acknowledged). */
+export function recordLoopsCutover(
+	store: Store,
+	now = new Date(),
+	mode: "migrated" | "empty" = loopsOpen(store).length > 0 ? "migrated" : "empty",
+): string {
 	const at = now.toISOString();
-	store.state.set(LOOPS_CUTOVER_KEY, { at });
+	store.state.set(LOOPS_CUTOVER_KEY, { at, mode });
 	return at;
 }
 

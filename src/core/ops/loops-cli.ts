@@ -22,7 +22,7 @@ const usage = (): string => {
 		`usage: ${cmd} list [--json]`,
 		`       ${cmd} set <pr:owner/repo#n|rollup:owner/repo#n|followup:slug> "<summary>" [--rounds <n>] [--owner <who>]`,
 		`       ${cmd} close <key> ["<how>"]`,
-		`       ${cmd} cutover`,
+		`       ${cmd} cutover [--empty]`,
 	].join("\n");
 };
 
@@ -76,10 +76,26 @@ function runClose(store: Store, rest: string[], now: Date): CliOut {
 }
 
 function runCutover(store: Store, rest: string[], now: Date): CliOut {
-	if (rest.length > 0) return { exit: 2, err: usage() };
-	recordLoopsCutover(store, now);
+	if (rest.length > 1 || (rest.length === 1 && rest[0] !== "--empty")) return { exit: 2, err: usage() };
+	const emptyAck = rest[0] === "--empty";
 	const n = loopsOpen(store).length;
-	return { exit: 0, out: `cutover recorded (${n} open loop${n === 1 ? "" : "s"})` };
+	if (!emptyAck && n === 0)
+		return {
+			exit: 2,
+			err: "loops: refused cutover with 0 open loops; migrate loops with `loops set` first, or pass --empty to acknowledge an empty ledger",
+		};
+	if (emptyAck && n > 0)
+		return {
+			exit: 2,
+			err: `loops: --empty refused because ${n} open loop${n === 1 ? " is" : "s are"} recorded; run \`cutover\` without --empty`,
+		};
+	recordLoopsCutover(store, now, emptyAck ? "empty" : "migrated");
+	return {
+		exit: 0,
+		out: emptyAck
+			? "cutover recorded (empty ledger acknowledged)"
+			: `cutover recorded (${n} open loop${n === 1 ? "" : "s"})`,
+	};
 }
 
 /** Run `loops` against a given store and return `{ exit, out, err }` (seam for unit tests and `main`). */

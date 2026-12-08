@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { facts, fakeGh, hold, machine, NOW, run } from "../../testing/core-hold-reconcile-fixtures.ts";
+import { facts, fakeGh, hold, machine, NOW, run, whats } from "../../testing/core-hold-reconcile-fixtures.ts";
 import { memStore } from "../../testing/store.ts";
+import { obsFor } from "../log.ts";
 import { closeLoop, LOOPS, loopsOpen, setLoop } from "../ops/loops.ts";
 import type { GhRead } from "./hold-lookup.ts";
 import { BACKOFF_MS, REF_PASS_MS } from "./hold-reconcile.ts";
@@ -83,5 +84,33 @@ describe("ref reconciler: PR-bearing open loops", () => {
 		const after = await run(store, okGh, undefined, NOW + BACKOFF_MS + 1);
 		expect(after).toMatchObject({ ran: true, loopsClosed: 1, lookups: 1 });
 		expect(loopsOpen(store)).toEqual([]);
+	});
+
+	test("a hold created while a loop-only lookup is in flight is NOT closed by that lookup", async () => {
+		const store = memStore();
+		setLoop(store, { key: "pr:o/r#66", summary: "fix round 1", rounds: 1 }, new Date(NOW));
+		const gh: GhRead = async () => {
+			// New hold arrives on the same PR after the pass captured open holds.
+			hold(store, { thread: "Deploy", what: "post-merge gate", ref: { pr: "o/r#66" } });
+			return { state: "closed", merged_at: "2026-12-07T14:30:00Z" };
+		};
+		const r = await run(store, gh);
+		expect(r).toMatchObject({ ran: true, closed: 0, loopsClosed: 1 });
+		expect(loopsOpen(store)).toEqual([]);
+		expect(whats(store)).toEqual(["Deploy"]);
+	});
+
+	test("telemetry registry persists loopsClosed on held-reconciled events", async () => {
+		const store = memStore();
+		setLoop(store, { key: "pr:o/r#81", summary: "review fixes", rounds: 1 }, new Date(NOW));
+		const { gh } = fakeGh({ "repos/o/r/pulls/81": { state: "closed", merged_at: "2026-12-07T16:00:00Z" } });
+		const r = await run(store, gh);
+		const obs = obsFor(store);
+		expect(obs.record("info", "held-reconciled", { ...r }, { ctx: { mod: "reconcile" } })).toBe("stored");
+		const rows = obs.handle?.query("SELECT data FROM events WHERE event = 'held-reconciled'").all() as {
+			data: string;
+		}[];
+		expect(rows).toHaveLength(1);
+		expect(JSON.parse(rows[0]!.data)).toMatchObject({ closed: 0, loopsClosed: 1, errors: 0, ran: true });
 	});
 });
