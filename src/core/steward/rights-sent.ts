@@ -8,26 +8,35 @@ import { RIGHTS_MARKER, type RightsSent, rightsInFull, rightsLost, rightsUnchang
 import { rightsWake } from "../messages.ts";
 import type { Store } from "../store/store.ts";
 import type { RightsStamp } from "../store/store-wakes.ts";
+import { cleanFreshFrom, parseFreshFrom, settleFresh } from "./rights-fresh.ts";
 
 export const RIGHTS_SENT_KEY = "rights-sent";
+
+function validRightsFields(o: Record<string, unknown>): boolean {
+	const { hash, at, steward, session, epoch, used, compactions } = o;
+	if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) return false;
+	if (epoch !== undefined && !isEpoch(epoch)) return false;
+	if (![at, steward, session].every(isAbsentOrText)) return false;
+	return [used, compactions].every((n) => n === undefined || isCount(n));
+}
 
 /** Pure: the record a stored value holds, or undefined when it is anything but a well-formed record. */
 export function parseRightsSent(raw: unknown): RightsSent | undefined {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const o = raw as Record<string, unknown>;
+	if (!validRightsFields(o)) return undefined;
+	const parsedFrom = parseFreshFrom(o.freshFrom);
+	if (!parsedFrom.ok) return undefined;
 	const { hash, at, steward, session, epoch, used, compactions } = o;
-	if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) return undefined;
-	if (epoch !== undefined && !isEpoch(epoch)) return undefined;
-	if (![at, steward, session].every(isAbsentOrText)) return undefined;
-	if (![used, compactions].every((n) => n === undefined || isCount(n))) return undefined;
 	return {
-		hash,
+		hash: hash as string,
 		...(used !== undefined ? { used: used as number } : {}),
 		...(at ? { at: at as string } : {}),
 		...(steward ? { steward: steward as string } : {}),
 		...(session ? { session: session as string } : {}),
 		...(epoch !== undefined ? { epoch: epoch as number } : {}),
 		...(compactions !== undefined ? { compactions: compactions as number } : {}),
+		...(parsedFrom.value ? { freshFrom: parsedFrom.value } : {}),
 	};
 }
 
@@ -118,13 +127,17 @@ export function rightsHighWater(
 	sent: RightsSent | undefined,
 	used: number | undefined,
 	compactions?: number,
+	contextSession?: string,
 ): RightsSent | undefined {
-	if (!sent || rightsLost(sent, { used, compactions })) return undefined;
-	const mark = used !== undefined ? Math.max(sent.used ?? 0, used) : sent.used;
-	const count = sent.compactions ?? compactions;
-	if (mark === sent.used && count === sent.compactions) return sent;
+	if (!sent) return undefined;
+	const { record, awaitingMetrics } = settleFresh(sent, { contextSession, used, compactions });
+	if (awaitingMetrics) return sent;
+	if (rightsLost(record, { used, compactions })) return undefined;
+	const mark = used !== undefined ? Math.max(record.used ?? 0, used) : record.used;
+	const count = record.compactions ?? compactions;
+	if (record === sent && mark === sent.used && count === sent.compactions) return sent;
 	return {
-		...sent,
+		...record,
 		...(mark !== undefined ? { used: mark } : {}),
 		...(count !== undefined ? { compactions: count } : {}),
 	};
@@ -212,15 +225,19 @@ export const fullStamp = (
 });
 
 /** Pure: the rights record a delivered full stamp proves (under the epoch the stamp was composed in: `land` writes it only if that is still current). */
-export const recordOf = (st: RightsStamp): RightsSent => ({
-	hash: st.hash,
-	...(st.used !== undefined ? { used: st.used } : {}),
-	...(st.at ? { at: st.at } : {}),
-	...(st.steward ? { steward: st.steward } : {}),
-	...(st.session ? { session: st.session } : {}),
-	...(st.epoch !== undefined ? { epoch: st.epoch } : {}),
-	...(st.compactions !== undefined ? { compactions: st.compactions } : {}),
-});
+export const recordOf = (st: RightsStamp): RightsSent => {
+	const freshFrom = cleanFreshFrom(st.freshFrom);
+	return {
+		hash: st.hash,
+		...(st.used !== undefined ? { used: st.used } : {}),
+		...(st.at ? { at: st.at } : {}),
+		...(st.steward ? { steward: st.steward } : {}),
+		...(st.session ? { session: st.session } : {}),
+		...(st.epoch !== undefined ? { epoch: st.epoch } : {}),
+		...(st.compactions !== undefined ? { compactions: st.compactions } : {}),
+		...(freshFrom ? { freshFrom } : {}),
+	};
+};
 
 /** Pure: does a row depend on the Steward already holding the rights? It does when it carries any stamp that is not a full block: a pointer, or a legacy stamp. */
 export const needsRights = (stamps: readonly RightsStamp[] | undefined) => Boolean(stamps?.some((s) => !s.full));
@@ -229,6 +246,7 @@ export const needsRights = (stamps: readonly RightsStamp[] | undefined) => Boole
 export type RightsState = {
 	steward?: string;
 	session?: string;
+	contextSession?: string;
 	hash?: string;
 	epoch?: number;
 	used?: number;
@@ -244,17 +262,26 @@ export function rightsGap(record: RightsSent | undefined, now: RightsState): str
 	if (!record) return "no full-rights wake is recorded as delivered (none yet, a compaction, or an upgrade)";
 	if (record.steward !== now.steward)
 		return `the Steward thread changed (${record.steward ?? "none recorded"} to ${now.steward ?? "none"}) since the rights were last delivered`;
-	if (record.session !== now.session)
-		return `the Steward session changed (${record.session ?? "none recorded"} to ${now.session ?? "unknown"}) since the rights were last delivered`;
-	if (record.hash !== now.hash) return "the rights or rulings changed since they were last delivered";
-	if (epochOf(record) !== epochOf(now))
-		return `a compaction or context shrink since the rights were last delivered (epoch ${epochOf(record)} to ${epochOf(now)})`;
-	const lost = rightsLost(record, now);
+	const { record: cur, awaitingMetrics, awaitingSession } = settleFresh(record, now);
+	if (!awaitingSession && cur.session !== now.session)
+		return `the Steward session changed (${cur.session ?? "none recorded"} to ${now.session ?? "unknown"}) since the rights were last delivered`;
+	if (cur.hash !== now.hash) return "the rights or rulings changed since they were last delivered";
+	if (epochOf(cur) !== epochOf(now))
+		return `a compaction or context shrink since the rights were last delivered (epoch ${epochOf(cur)} to ${epochOf(now)})`;
+	if (awaitingMetrics) return undefined;
+	const lost = rightsLost(cur, now);
 	if (lost === "compaction")
-		return `a compaction (the daemon's, the harness's own or a manual one) since the rights were last delivered (${record.compactions} to ${now.compactions} completed)`;
+		return `a compaction (the daemon's, the harness's own or a manual one) since the rights were last delivered (${cur.compactions} to ${now.compactions} completed)`;
 	if (lost === "shrink")
-		return `the context collapsed (${record.used} to ${now.used}) since the rights were last delivered: a compaction`;
+		return `the context collapsed (${cur.used} to ${now.used}) since the rights were last delivered: a compaction`;
 	return undefined;
+}
+
+/** Persists a settled `freshFrom` transition onto `rights-sent` (same-epoch guard via `saveRightsSent`) when a wake observes the new session with no gap. */
+export function latchRightsSent(store: Store, record: RightsSent | undefined, now: RightsState): void {
+	if (!record?.freshFrom) return;
+	const settled = settleFresh(record, now);
+	if (settled.changed) saveRightsSent(settled.record, store);
 }
 
 /** The stamp of a Steward wake queued before the stamps existed (migration 10): its text is never read. */

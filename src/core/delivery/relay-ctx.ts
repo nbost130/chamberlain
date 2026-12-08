@@ -1,5 +1,6 @@
 /** What the relay runs on: its dependencies and one lane of the outbox, and the context every step is given. */
 
+import type { FreshFrom } from "../decide/decide.ts";
 import type { Gate, ThreadNews } from "../decide/hold.ts";
 import type { AlarmText } from "../messages.ts";
 import type { FreshConfig } from "../steward/fresh-context.ts";
@@ -132,6 +133,10 @@ export type InlineRights = {
 	prepend?: true;
 	/** The row carries a full rights block of its own that cannot be confirmed as current: the notice says it is possibly out of date. */
 	staleCopy?: true;
+	/** The block was composed ONLY because a fresh-context wake needs full rights (the current session already holds them): omitted on webhook fallback. */
+	freshOnly?: true;
+	/** Pre-fresh session identity captured alongside a fresh-context wake's inline block, stamped onto the minted fresh command. */
+	freshFrom?: FreshFrom;
 };
 
 /** The held news chosen to ride in an immediate wake's POST (relay-carry.ts); `now` fixes its "held N min" notes, so the row bound later reads like what was sent. */

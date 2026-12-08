@@ -254,6 +254,16 @@ export function needsCompact(usedTokens: number | undefined, limit: number, cool
 
 /** What the Steward was last sent of its rights: the hash of the rights and rulings, its context size then, and when the full text last went out. */
 /**
+ * Pre-fresh session identity a fresh-context wake is leaving, kept on `RightsSent` until T3 activates the new session:
+ * - `contextSession`: the old active provider thread (`StewardProbe.contextSession`). While unchanged (or unread), `used` and `compactions`
+ *   still belong to the old session and are neither adopted nor judged as lost.
+ * - `session`: the old transcript session (e.g. Claude UUID). While unchanged (or unread), the new session has not appeared yet.
+ */
+export type FreshFrom = {
+	contextSession?: string;
+	session?: string;
+};
+/**
  * What the Steward was last delivered of its rights (the durable `rights-sent` record): the hash, its context size then (raised every minute),
  * when the full text went out, and the Steward thread and session it went to (absent in a record written before they were kept).
  */
@@ -266,6 +276,8 @@ export type RightsSent = {
 	epoch?: number;
 	/** How many compactions of the Steward's thread had completed when the full text went out: a later count is evidence they may have dropped it. */
 	compactions?: number;
+	/** Set on a fresh-context wake's record until the new provider session is observed and latched. */
+	freshFrom?: FreshFrom;
 };
 /** The one line a wake carries when the rights and rulings have not changed since the full text went out at `at`. The hand-off holds them. */
 export const rightsUnchanged = (at?: string) =>

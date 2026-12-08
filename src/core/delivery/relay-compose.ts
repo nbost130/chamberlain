@@ -4,7 +4,7 @@ import { type composeWake, debouncing, observe, overdue, type ThreadNews } from 
 import { composeDigestBatch } from "../decide/hold-digest-batch.ts";
 import { scrubSecretHeldMessages } from "../items/questions-claim.ts";
 import { alarms } from "../messages.ts";
-import { epochOf, RIGHTS_SENT_KEY, recordOf, rightsEpoch } from "../steward/rights-sent.ts";
+import { epochOf, loadRightsSent, RIGHTS_SENT_KEY, recordOf, rightsEpoch } from "../steward/rights-sent.ts";
 import {
 	composeTransferBatch,
 	deadLetterOversizedDigests,
@@ -27,6 +27,32 @@ import { type Ctx, type InlineRights, type Lane, type RelayDeps, type RightsNow,
  * bound delivered in the same commit as the wake, so a crash can never leave the wake recorded and its news still held (to go again), or the
  * reverse. If it throws, nothing commits and the row stays owed.
  */
+function commitRights(
+	store: Ctx["store"],
+	full: RightsStamp,
+	o: { inline?: InlineRights; fresh?: boolean; kind?: string },
+): number | undefined {
+	const current = rightsEpoch(store);
+	const existing = loadRightsSent(store);
+	if (o.fresh && (epochOf(full) !== current || existing !== undefined)) {
+		// Another wake or compaction moved the epoch/record while this fresh command was unresolved: T3 answers a replay and
+		// a first delivery identically, so this retry may have just started a brand-new session with older rights. Fail closed.
+		const next = current + 1;
+		const queuedFresh = existing?.freshFrom?.contextSession
+			? {
+					contextSession: existing.freshFrom.contextSession,
+					...(existing.steward ? { steward: existing.steward } : {}),
+				}
+			: undefined;
+		store.state.set(RIGHTS_SENT_KEY, { epoch: next, ...(queuedFresh ? { queuedFresh } : {}) });
+		return next;
+	}
+	if (epochOf(full) !== current) return current;
+	if (!o.inline && o.kind !== "rights" && existing !== undefined && existing.hash === full.hash) return current;
+	store.state.set(RIGHTS_SENT_KEY, { ...recordOf(full), epoch: current });
+	return undefined;
+}
+
 export function land(
 	r: Ctx,
 	row: OutboxRow,
@@ -34,11 +60,14 @@ export function land(
 		inline,
 		alongside,
 		gen,
+		fresh,
 	}: {
 		inline?: InlineRights;
 		alongside?: () => OutboxRow | undefined;
 		/** The generation the delivery is recorded for, when it is not the one the attempt stamped (a fresh command keeps the one it was composed for). */
 		gen?: number;
+		/** True when landing a fresh-context command: never overwrites a newer record that already landed at its minted epoch (lost-reply replay). */
+		fresh?: boolean;
 	} = {},
 ): boolean {
 	const { d, store } = r;
@@ -55,11 +84,7 @@ export function land(
 				const at = gen ?? stamped ?? store.steward.maxGen();
 				if (at >= 1) store.steward.insertLedger({ outboxId: row.id, gen: at, origin: "live" });
 			}
-			if (full) {
-				const current = rightsEpoch(store);
-				if (epochOf(full) === current) store.state.set(RIGHTS_SENT_KEY, { ...recordOf(full), epoch: current });
-				else stale = current;
-			}
+			if (full) stale = commitRights(store, full, { inline, fresh, kind: row.kind });
 			carried = alongside?.();
 			return done;
 		});

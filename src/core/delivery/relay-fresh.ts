@@ -1,12 +1,13 @@
 /**
  * Fresh-context wakes at the send gate (#151, src/core/steward/fresh-context.ts for the policy). A Steward wake that starts a new session
- * holds none of the rights or rulings, so it goes fresh only when the full rights ride INSIDE its own POST (`rightsInline`): the rights record
- * is dropped first (the same epoch bump a compaction makes), so the existing inline path finds the gap and composes the block.
- * A wake that cannot carry them (rights unreadable, undelivered, sent alone, or past the size cap with the pointer) goes as it always did.
- * A wake that does go fresh is minted as one immutable command and sent by the fresh lane (relay-fresh-lane.ts); the webhook never starts one.
+ * holds none of the rights or rulings, so it goes fresh only when the full rights ride INSIDE its own POST (`rightsInline`): `send` passes
+ * `forceFull` to `inlineRights` instead of mutating `rights-sent` upfront, so a fallback to the webhook never leaves the current session's
+ * record invalidated. A wake that cannot carry them (rights unreadable, undelivered, sent alone, or past the size cap with the pointer) goes
+ * as it always did. A wake that does go fresh is minted as one immutable command and sent by the fresh lane (relay-fresh-lane.ts); the webhook
+ * never starts one.
  */
 import { continuityNote, continuityProblems, freshDecision, freshPointer } from "../steward/fresh-context.ts";
-import { invalidateRights } from "../steward/rights-sent.ts";
+import { loadRightsSent, RIGHTS_SENT_KEY } from "../steward/rights-sent.ts";
 import { exceedsEncodedCap } from "../steward/steward-types.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import { DELIVERY_ID_LINE } from "./deliver.ts";
@@ -22,11 +23,52 @@ const isKept = (row: OutboxRow): boolean =>
 
 /** `notReady` lists why the continuity files cannot be relied on yet (fresh-context.ts): the wake then goes on the session with a note. */
 export type FreshStart = { reason: string; tokens?: number; notReady?: string[] };
+/** True when `freshStart` wants this wake to start a fresh session (ready to carry full rights and pointer). */
+export const wantsFresh = (f: FreshStart | undefined): boolean => Boolean(f && !f.notReady);
+
+/** True when a fresh wake for this Steward was already accepted/minted on `contextSession` and T3 has not switched away from it yet. */
+function freshQueuedOn(
+	r: Ctx,
+	contextSession: string | undefined,
+	steward: { rights?: string; thread?: string },
+): boolean {
+	if (!contextSession) return false;
+	const raw = r.store.state.get<{ queuedFresh?: { contextSession?: string; steward?: string } }>(RIGHTS_SENT_KEY);
+	const queued = raw?.queuedFresh;
+	if (queued?.contextSession === contextSession && (!steward.rights || queued.steward === steward.rights)) return true;
+	const sent = loadRightsSent(r.store);
+	if (sent?.freshFrom?.contextSession === contextSession && (!steward.rights || sent.steward === steward.rights))
+		return true;
+	return r.store.fresh
+		.unresolved()
+		.some(
+			(c) =>
+				c.stamp?.freshFrom?.contextSession === contextSession &&
+				(!steward.thread || c.threadId === steward.thread) &&
+				r.store.wakes.find(c.deliveryId)?.status === "pending",
+		);
+}
+
+function logFreshSkipped(
+	r: Ctx,
+	row: OutboxRow,
+	o: { policy: string; reason: string; tokens?: number; thresholdTokens: number },
+): undefined {
+	r.d.log("wake-fresh-skipped", {
+		deliveryId: row.deliveryId,
+		kind: row.kind,
+		policy: o.policy,
+		reason: o.reason,
+		...(o.tokens !== undefined ? { contextTokens: o.tokens } : {}),
+		thresholdTokens: o.thresholdTokens,
+	});
+	return undefined;
+}
 
 /**
- * Whether this attempt wants a fresh start, and, if so, the rights record is dropped so the row picks the full block up. Call it before the
- * rights are settled. A policy of `off`, a lane that is not the Steward's, a prerequisite, a transport that cannot start fresh, `rightsInline` off
- * or no `rightsNow` all return undefined without reading anything.
+ * Whether this attempt wants a fresh start. Call it before the rights are settled (`send` passes `forceFull` to `inlineRights` when
+ * ready, leaving `rights-sent` intact until a fresh command actually mints). A policy of `off`, a lane that is not the Steward's, a
+ * prerequisite, a transport that cannot start fresh, `rightsInline` off or no `rightsNow` all return undefined without reading anything.
  */
 export async function freshStart(
 	r: Ctx,
@@ -44,22 +86,24 @@ export async function freshStart(
 	if (cfg.policy === "threshold") {
 		const now = await readRightsNow(r, row, () => rightsNow(a.steward ? { steward: a.steward } : undefined));
 		tokens = now?.used;
+		if (freshQueuedOn(r, now?.contextSession, { rights: now?.steward ?? a.steward, thread: a.steward ?? now?.steward }))
+			return logFreshSkipped(r, row, {
+				policy: cfg.policy,
+				reason: "a fresh wake is already queued for this session",
+				tokens,
+				thresholdTokens: cfg.thresholdTokens,
+			});
 	}
 	const d = freshDecision(cfg, tokens);
-	if (!d.fresh) {
-		r.d.log("wake-fresh-skipped", {
-			deliveryId: row.deliveryId,
-			kind: row.kind,
+	if (!d.fresh)
+		return logFreshSkipped(r, row, {
 			policy: cfg.policy,
 			reason: d.reason,
-			...(tokens !== undefined ? { contextTokens: tokens } : {}),
+			tokens,
 			thresholdTokens: cfg.thresholdTokens,
 		});
-		return undefined;
-	}
 	const notReady = continuityProblems(cfg.state, r.store);
 	if (notReady.length) return { reason: d.reason, ...(tokens !== undefined ? { tokens } : {}), notReady };
-	invalidateRights(r.store);
 	return { reason: d.reason, ...(tokens !== undefined ? { tokens } : {}) };
 }
 

@@ -1,7 +1,13 @@
 /** One attempt of one row, counted and committed before the POST, and what follows an acceptance or a refusal. */
 import { crashPoint } from "../crash.ts";
-import { alarms } from "../messages.ts";
-import { loadRightsSent, needsRights, rightsFirstKey, rightsGap, rightsStateKey } from "../steward/rights-sent.ts";
+import {
+	latchRightsSent,
+	loadRightsSent,
+	needsRights,
+	rightsFirstKey,
+	rightsGap,
+	rightsStateKey,
+} from "../steward/rights-sent.ts";
 import type { GenSnapshot } from "../steward/steward-gens.ts";
 import { exceedsEncodedCap } from "../steward/steward-types.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
@@ -16,10 +22,9 @@ import {
 	type Lane,
 	type RelayDeps,
 	ROUNDS,
-	raise,
 } from "./relay-ctx.ts";
 import { deliveredLog } from "./relay-delivered-log.ts";
-import { type FreshStart, freshStart, settleWebhook } from "./relay-fresh.ts";
+import { type FreshStart, freshStart, settleWebhook, wantsFresh } from "./relay-fresh.ts";
 import { prepared, readSnap, sameGen } from "./relay-gate.ts";
 import {
 	current,
@@ -34,7 +39,7 @@ import {
 	unreadableRights,
 	withInlineRights,
 } from "./relay-prereq.ts";
-import { atLimit, held, refuseOversized } from "./relay-refuse.ts";
+import { refused, refusedAtGate } from "./relay-refuse.ts";
 
 /**
  * One attempt of one row: counted and committed first, then the POST. The rows delivered: any prerequisite sent ahead of it, then the
@@ -54,10 +59,17 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 	if (!r.d.lock.held()) return [];
 	if (!l.desk && !sameGen(snap, readSnap(r))) return [];
 	if (refusedAtGate(r, l, row)) return [];
-	// A wake the policy sends fresh drops the rights record first, so the rights ride inside it (relay-fresh.ts).
+	// A wake the policy sends fresh forces inline full rights without invalidating rights-sent ahead of fitFresh (relay-fresh.ts).
 	const fresh = await freshStart(r, l, row, { prerequisite, steward: snap?.thread });
 	// Sample once before any awaited rights work so CAS and POST share the same generation.
-	const { before, go, inline, post, carried } = await readyToPost({ r, l, row, prerequisite, snap });
+	const { before, go, inline, post, carried } = await readyToPost({
+		r,
+		l,
+		row,
+		prerequisite,
+		snap,
+		forceFull: wantsFresh(fresh),
+	});
 	if (!go) return before;
 	// Generation moved during rights: do not POST under a stale rights decision; next pass rechecks.
 	if (snap && !sameGen(snap, readSnap(r))) return before;
@@ -73,14 +85,6 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 	if (n === undefined) return before;
 	crashPoint("attempt-counted");
 	return posted(r, { l, row, post, n, before, target, inline, carried, fresh, thread: snap?.thread });
-}
-
-/** The refusals of the send gate: a row at its attempt limit is dead-lettered, and one over the encoded replay bound is refused on finalSendMessage size before rights/CAS/POST (R2). */
-function refusedAtGate(r: Ctx, l: Lane, row: OutboxRow): boolean {
-	if (row.attempts >= r.max && atLimit(r, l, row)) return true;
-	if (!exceedsEncodedCap(row.message, row.deliveryId)) return false;
-	refuseOversized(r, l, row);
-	return true;
 }
 
 /** The one POST of an attempt (the full rights riding in it, when `rightsInline` found a gap), and what follows its answer. */
@@ -102,13 +106,24 @@ async function posted(
 	},
 ): Promise<OutboxRow[]> {
 	const { l, row, post, n, before, target, inline, carried } = a;
-	const own = ownText(post, inline, carried);
-	const text = settleWebhook(r, row, { want: a.fresh, inline, text: own ?? post.message, own });
-	const res = await r.post(l, row, {
-		...(target ? { target } : {}),
-		...(text !== undefined ? { message: text } : {}),
+	const keepInline = inline?.freshOnly ? undefined : inline;
+	const own = ownText(post, keepInline, carried);
+	const text = settleWebhook(r, row, {
+		want: a.fresh,
+		inline,
+		text: ownText(post, inline, carried) ?? post.message,
+		own,
 	});
-	const p: Posted = { l, row, n, res, before, ...(inline ? { inline } : {}), ...(carried ? { carried } : {}) };
+	const res = await r.post(l, row, { ...(target ? { target } : {}), ...(text !== undefined ? { message: text } : {}) });
+	const p: Posted = {
+		l,
+		row,
+		n,
+		res,
+		before,
+		...(keepInline ? { inline: keepInline } : {}),
+		...(carried ? { carried } : {}),
+	};
 	return res.ok ? accepted(r, p) : refused(r, p);
 }
 
@@ -130,24 +145,6 @@ function accepted(r: Ctx, { l, row, n, res, before, inline, carried }: Posted): 
 	};
 	r.landing.set(row.id, landing);
 	return landWith(r, row, landing) ? [...before, row] : before;
-}
-
-/** The POST failed: the attempt stays counted, attempt_gen is cleared, the failure may raise the alarm, and the row is dead-lettered at the cap or waits its pause. */
-function refused(r: Ctx, p: Posted): OutboxRow[] {
-	const { l, row, n, res, before } = p;
-	r.store.tx(() => r.store.steward.clearAttemptGen(row.id));
-	if (res.unsent) return held(r, p);
-	r.d.log("deliver-error", {
-		deliveryId: row.deliveryId,
-		attempt: n,
-		...(l.name ? { receiver: l.name } : {}),
-		...(res.status !== undefined ? { http: res.status } : {}),
-		...(res.error ? { error: res.error.slice(0, 200) } : {}),
-	});
-	if (++l.failures >= 2) raise(r, l.akey("wake-delivery"), alarms.wakeUnreachable(l.desk, l.failures, r.max));
-	if (n >= r.max) deadLetter(r, l, row, n);
-	else r.notBefore.set(row.id, r.clock() + r.pause(n));
-	return before;
 }
 
 /** The text a row goes with: held news rides in an immediate wake (relay-carry.ts), and the rights are settled for that whole text. `post` is the row as POSTed; the stored one is untouched. */
@@ -176,7 +173,15 @@ async function sendPrerequisites(a: PrereqArgs): Promise<Prereq> {
 		hasFull = Boolean(row.rights?.some((s) => s.full));
 	if (!dependent && !hasFull) return GO;
 	const gaps = dependent && Boolean(r.d.rightsInline);
-	const inline = gaps || hasFull ? await inlineRights(r, row, rightsNow, { steward: a.snap?.thread, gaps }) : undefined;
+	const inline =
+		gaps || hasFull
+			? await inlineRights(r, row, rightsNow, {
+					steward: a.snap?.thread,
+					gaps,
+					forceFull: Boolean(a.forceFull && gaps),
+					forFresh: Boolean(a.forceFull),
+				})
+			: undefined;
 	if (inline) return withinCap(a, inline);
 	return dependent && !r.d.rightsInline ? viaPrerequisite(a) : GO;
 }
@@ -201,6 +206,8 @@ async function withinCap(a: PrereqArgs, inline: InlineRights): Promise<Prereq> {
 	const replaceAlone = Boolean(inline.stale) && !r.d.rightsInline;
 	if (inline.unreadable || inline.undelivered) return carryNotice(a, inline);
 	if (!replaceAlone && !exceedsEncodedCap(withInlineRights(row, inline), row.deliveryId)) return { ...GO, inline };
+	// When the full block was only composed for a fresh start (current session already holds the rights), falling back to the webhook needs no standalone prerequisite.
+	if (inline.freshOnly) return GO;
 	r.d.log("rights-inline-oversized", {
 		deliveryId: row.deliveryId,
 		stale: Boolean(inline.stale),
@@ -243,6 +250,7 @@ type PrereqArgs = {
 	row: OutboxRow;
 	prerequisite: boolean;
 	snap: GenSnapshot | undefined;
+	forceFull?: boolean;
 };
 
 type AheadArgs = {
@@ -259,8 +267,10 @@ async function aheadRound(a: AheadArgs): Promise<"ready" | "stop" | "unreadable"
 	const { store } = r;
 	const now = await readRightsNow(r, row, () => rightsNow(snap ? { steward: snap.thread } : undefined));
 	if (!now) return "unreadable";
-	const reason = rightsGap(loadRightsSent(store), now);
+	const record = loadRightsSent(store);
+	const reason = rightsGap(record, now);
 	if (!reason) {
+		latchRightsSent(store, record, now);
 		r.waitingOn.delete(row.deliveryId);
 		return "ready";
 	}

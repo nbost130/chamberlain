@@ -10,6 +10,7 @@ import type { WakeResult } from "../delivery/deliver.ts";
 import type { Log } from "../log.ts";
 import { type AlarmText, alarms } from "../messages.ts";
 import { redactUrls } from "../redact.ts";
+import { settleFresh } from "../steward/rights-fresh.ts";
 import { type openRightsSent, rightsHighWater } from "../steward/rights-sent.ts";
 
 const QUEUE_READ_FAILURES_MAX = 5;
@@ -78,10 +79,15 @@ export const COMPACT_STATE_KEY = "steward-compact";
  */
 function keepRightsMark(c: StewardCheckDeps, p: StewardProbe): void {
 	const sent = c.rightsSent.get(),
-		high = rightsHighWater(sent, p.contextTokens, p.compactions);
+		high = rightsHighWater(sent, p.contextTokens, p.compactions, p.contextSession);
 	if (high) c.rightsSent.set(high);
 	else if (sent) {
-		const lost = rightsLost(sent, { used: p.contextTokens, compactions: p.compactions });
+		const { record } = settleFresh(sent, {
+			contextSession: p.contextSession,
+			used: p.contextTokens,
+			compactions: p.compactions,
+		});
+		const lost = rightsLost(record, { used: p.contextTokens, compactions: p.compactions });
 		c.rightsSent.set(undefined);
 		c.log("rights-invalidated", {
 			reason: lost === "compaction" ? "compaction" : "context shrink",
