@@ -137,21 +137,23 @@ const LOOPS_ARE =
 /** Pure: the block a fresh wake carries, after the rights: live DB read pointer and recent-conversation file. */
 export function freshPointer(state: string): string {
 	const loops = loopsCommand(state);
+	const cmd = selfCommand("loops");
 	return [
 		"[chamberlain] fresh context: this wake starts a new session, so nothing of the earlier conversation is in your context.",
 		"Read both FIRST, before anything else in this wake:",
 		`- open loops (live DB): run \`${loops} list\``,
 		`- recent conversation: ${recentConversationPath(state)} (at most ${RECENT_CONVERSATION_CAP} bytes)`,
-		`Update open loops as you act (\`${loops} set <key> "<summary>" [--rounds <n>] [--owner <who>]\`, \`${loops} close <key> ["<how>"]\`) for ${LOOPS_ARE}. After each exchange with the operator, update the recent-conversation file (about 20 lines). Never put a token, password, key or credential URL in either.`,
+		`Update open loops as you act (use \`export CHAMBERLAIN_STATE=${shellArg(state)}\` and chain \`${cmd} set <key> "<summary>" [--rounds <n>] [--owner <who>]\` / \`${cmd} close <key> ["<how>"]\` with \`&&\`) for ${LOOPS_ARE}. After each exchange with the operator, update the recent-conversation file (about 20 lines). Never put a token, password, key or credential URL in either.`,
 	].join("\n");
 }
 
 /** Pure: what a wake carries while continuity is not ready: continues the session and names exact cutover/file steps. */
 export function continuityNote(state: string, problems: string[]): string {
-	const loops = loopsCommand(state);
+	const cmd = selfCommand("loops");
+	const exp = `export CHAMBERLAIN_STATE=${shellArg(state)}`;
 	return [
 		"[chamberlain] fresh-context wakes are on, but this wake continues your current session: continuity is not ready.",
 		...problems.map((p) => `- ${p}`),
-		`Before this wake ends, record ${LOOPS_ARE} with \`${loops} set <key> "<summary>" [--rounds <n>] [--owner <who>]\` (migrating any entries from ${openLoopsPath(state)} if present, leaving that file intact as a rollback copy), then run \`${loops} cutover\`. Write the operator's last few messages with your replies to ${recentConversationPath(state)} (about 20 lines, at most ${RECENT_CONVERSATION_CAP} bytes). Never put a token, password, key or credential URL in either. Wakes start fresh once both are ready.`,
+		`Before this wake ends, run \`${exp}\` and record ${LOOPS_ARE} with \`${cmd} set <key> "<summary>" [--rounds <n>] [--owner <who>]\` (migrating any entries from ${openLoopsPath(state)} if present, leaving that file intact as a rollback copy), then run \`${cmd} cutover\`. Write the operator's last few messages with your replies to ${recentConversationPath(state)} (about 20 lines, at most ${RECENT_CONVERSATION_CAP} bytes). Never put a token, password, key or credential URL in either. Wakes start fresh once both are ready.`,
 	].join("\n");
 }
