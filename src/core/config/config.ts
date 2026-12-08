@@ -44,6 +44,7 @@ export const COMMANDS = {
 	note: "src/note.ts",
 	decisions: "src/decisions.ts",
 	afk: "src/core/ops/afk.ts",
+	loops: "src/core/ops/loops-cli.ts",
 	decided: "src/core/ops/decided.ts",
 	ruling: "src/core/ops/ruling.ts",
 	butler: "src/core/ops/butler.ts",

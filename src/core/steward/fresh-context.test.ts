@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { memStore } from "../../testing/store.ts";
+import { REPO, setCompiled } from "../config/config.ts";
+import { recordLoopsCutover } from "../ops/loops.ts";
 import {
 	continuityNote,
 	continuityProblems,
@@ -11,7 +14,7 @@ import {
 	type FreshConfig,
 	freshDecision,
 	freshPointer,
-	OPEN_LOOPS_CAP,
+	loopsCommand,
 	openLoopsPath,
 	parseFreshPolicy,
 	recentConversationPath,
@@ -19,6 +22,7 @@ import {
 
 const dirs: string[] = [];
 afterEach(() => {
+	setCompiled();
 	for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 const cfg = (policy: FreshConfig["policy"]): FreshConfig => ({
@@ -58,22 +62,46 @@ describe("the decision", () => {
 	});
 });
 
-describe("the two files and the pointer", () => {
-	test("the pointer names both files, in the state directory, and says to read them first", () => {
+describe("live loops pointer and recent-conversation file", () => {
+	test("loopsCommand binds CHAMBERLAIN_STATE and resolves via selfCommand in both source and compiled builds", () => {
+		expect(loopsCommand("/state")).toBe(`CHAMBERLAIN_STATE=/state bun ${REPO}/src/core/ops/loops-cli.ts`);
+		setCompiled(true);
+		expect(loopsCommand("/state")).toBe("CHAMBERLAIN_STATE=/state chamberlain loops");
+		expect(loopsCommand("/dir with space/s")).toBe("CHAMBERLAIN_STATE='/dir with space/s' chamberlain loops");
+	});
+
+	test("the pointer names the live DB command and recent-conversation file, and says to read both first", () => {
 		const p = freshPointer("/state");
-		expect(p).toContain(openLoopsPath("/state"));
+		expect(p).toContain(`${loopsCommand("/state")} list`);
 		expect(p).toContain(recentConversationPath("/state"));
 		expect(openLoopsPath("/state")).toBe("/state/steward-open-loops.md");
 		expect(recentConversationPath("/state")).toBe("/state/steward-recent-conversation.md");
 		expect(p).toContain("FIRST");
 		expect(p).toContain("about 20 lines");
 	});
-	test("both blocks name what only the conversation held: fix-round counts, rollup membership, promised follow-ups, holds", () => {
-		for (const text of [freshPointer("/state"), continuityNote("/state", ["x"])])
-			for (const word of ["fix-round count", "next rollup", "follow-up", "holds with their owners"])
+
+	test("both blocks name what only the conversation holds: fix-round counts, rollup membership, promised follow-ups, and ask + afk hold", () => {
+		for (const text of [
+			freshPointer("/state"),
+			continuityNote("/state", ["open loops: database cutover not recorded yet"]),
+		])
+			for (const word of ["fix-round count", "next rollup", "follow-up", "`ask` + `afk hold`"])
 				expect(text).toContain(word);
 	});
-	test("ensureFreshFiles creates what is missing at mode 0600 and never touches a file that exists", () => {
+
+	test("continuityNote reports cutover as operator-approved and omits legacy migration when only recent-conversation has a problem", () => {
+		const cutoverOnly = continuityNote("/state", ["open loops: legacy steward-open-loops.md has not been cut over"]);
+		expect(cutoverOnly).toContain("do not run `cutover` without the operator's approval");
+		expect(cutoverOnly).toContain("cutover --empty");
+		expect(cutoverOnly).not.toContain("Write the operator's last few messages");
+
+		const recentOnly = continuityNote("/state", ["steward-recent-conversation.md: over its 4096 byte cap"]);
+		expect(recentOnly).toContain("steward-recent-conversation.md");
+		expect(recentOnly).not.toContain("steward-open-loops.md");
+		expect(recentOnly).not.toContain("cutover");
+	});
+
+	test("ensureFreshFiles creates only steward-recent-conversation.md at mode 0600 and never touches legacy steward-open-loops.md", () => {
 		const d = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);
 		dirs.push(d);
 		writeFileSync(openLoopsPath(d), "- keep me\n");
@@ -81,70 +109,76 @@ describe("the two files and the pointer", () => {
 		expect(readFileSync(openLoopsPath(d), "utf8")).toBe("- keep me\n");
 		expect(statSync(recentConversationPath(d)).mode & 0o777).toBe(0o600);
 		expect(ensureFreshFiles(d)).toEqual([]);
+
+		const d2 = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);
+		dirs.push(d2);
+		expect(ensureFreshFiles(d2)).toEqual(["steward-recent-conversation.md"]);
+		expect(existsSync(openLoopsPath(d2))).toBe(false);
 	});
 
-	test("continuity: missing and starter files are not ready; written, small, clean files are", () => {
+	test("continuity: blocks until cutover is recorded and recent-conversation is written; legacy file stays intact as rollback copy", () => {
 		const d = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);
 		dirs.push(d);
-		expect(continuityProblems(d)).toHaveLength(2);
+		const store = memStore();
+		expect(continuityProblems(d, store)).toHaveLength(2);
 		ensureFreshFiles(d);
-		expect(continuityProblems(d).every((p) => p.endsWith("not written yet"))).toBe(true);
+		expect(continuityProblems(d, store)).toEqual([
+			expect.stringContaining("database cutover not recorded yet"),
+			"steward-recent-conversation.md: not written yet",
+		]);
 		writeFileSync(openLoopsPath(d), "- PR #152 review (Steward)\n");
 		writeFileSync(recentConversationPath(d), "Operator: hold. Steward: held.\n");
-		expect(continuityProblems(d)).toEqual([]);
+		expect(continuityProblems(d, store)).toEqual([expect.stringContaining("legacy steward-open-loops.md")]);
+
+		recordLoopsCutover(store);
+		expect(continuityProblems(d, store)).toEqual([]);
+		expect(readFileSync(openLoopsPath(d), "utf8")).toBe("- PR #152 review (Steward)\n");
 	});
-	test("continuity: over a cap, or holding a credential shape of any kind the scrubber knows, is a problem that names the file and never the text", () => {
+
+	test("continuity: oversized or credential-bearing recent-conversation file is blocked without leaking content", () => {
 		const d = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);
 		dirs.push(d);
-		writeFileSync(recentConversationPath(d), "fine\n");
+		const store = memStore();
+		recordLoopsCutover(store);
 		for (const text of [
-			"x".repeat(OPEN_LOOPS_CAP + 1),
+			"x".repeat(4 * 1024 + 1),
 			`token ghp_${"a1b2c3d4e5".repeat(4)}`,
 			"Authorization: Bearer abcdefghijklmnop",
 			`key sk-${"Z9y8x7w6".repeat(3)}`,
 			`-----BEGIN ${"OPENSSH"} PRIVATE KEY-----`,
 			`slack xox${"b"}-${"1234567890"}-${"abcdefghij"}`,
 			`aws AK${"IA"}${"ABCDEFGHIJKLMNOP"}`,
+			"page key AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE",
 		]) {
-			writeFileSync(openLoopsPath(d), text);
-			const problems = continuityProblems(d);
+			writeFileSync(recentConversationPath(d), text);
+			const problems = continuityProblems(d, store);
 			expect(problems).toHaveLength(1);
-			expect(problems[0]).toMatch(/^steward-open-loops\.md: (over its|holds credential)/);
+			expect(problems[0]).toMatch(/^steward-recent-conversation\.md: (over its|holds credential)/);
 			expect(problems[0]).not.toContain("ghp_");
 		}
 	});
 
-	test("continuity: an empty or whitespace-only file is not ready", () => {
+	test("continuity: empty recent-conversation or URL with userinfo credentials is blocked; ordinary URLs pass", () => {
 		const d = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);
 		dirs.push(d);
+		const store = memStore();
+		recordLoopsCutover(store);
 		for (const text of ["", "   \n\t\n"]) {
-			writeFileSync(openLoopsPath(d), text);
-			writeFileSync(recentConversationPath(d), "Operator: hold. Steward: held.\n");
-			expect(continuityProblems(d)).toEqual(["steward-open-loops.md: empty"]);
-			writeFileSync(openLoopsPath(d), "- a real loop\n");
 			writeFileSync(recentConversationPath(d), text);
-			expect(continuityProblems(d)).toEqual(["steward-recent-conversation.md: empty"]);
+			expect(continuityProblems(d, store)).toEqual(["steward-recent-conversation.md: empty"]);
 		}
-	});
-	test("continuity: a URL with credentials in its userinfo is credential-shaped; an ordinary link is not", () => {
-		const d = mkdtempSync(`${tmpdir()}/chamberlain-fresh-`);
-		dirs.push(d);
-		writeFileSync(recentConversationPath(d), "fine\n");
-		const longScheme = `${"abcdefghijklmnopqrstuvwx"}://${"user"}:${"pa55word"}@example.com/x`;
-		const userinfo = [
-			longScheme,
+		for (const url of [
 			`https://${"user"}:${"pa55word"}@example.com/repo`,
 			`ssh://${"tok3n"}@example.com`,
 			`postgres://${"app"}:${"hunter2"}@db:5432/x`,
-		];
-		for (const url of userinfo) {
-			writeFileSync(openLoopsPath(d), `- see ${url} for the repo\n`);
-			expect(continuityProblems(d)).toEqual(["steward-open-loops.md: holds credential-shaped text"]);
+		]) {
+			writeFileSync(recentConversationPath(d), `see ${url}\n`);
+			expect(continuityProblems(d, store)).toEqual(["steward-recent-conversation.md: holds credential-shaped text"]);
 		}
 		writeFileSync(
-			openLoopsPath(d),
-			"- review https://github.com/nbost130/chamberlain/pull/152 and mail me@example.com\n",
+			recentConversationPath(d),
+			"Operator reviewed https://github.com/nbost130/chamberlain/pull/152 and mailed me@example.com\n",
 		);
-		expect(continuityProblems(d)).toEqual([]);
+		expect(continuityProblems(d, store)).toEqual([]);
 	});
 });

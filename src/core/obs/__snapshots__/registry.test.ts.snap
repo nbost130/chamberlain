@@ -89,6 +89,7 @@ held-closed-for-item.closed: int
 held-close-failed.item: item <- item
 held-close-failed.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
 held-reconciled.closed: int
+held-reconciled.loopsClosed: int
 held-reconciled.errors: int
 held-reconciled.ran: bool
 held-reconcile-error.pass: enum(items|refs|cards)

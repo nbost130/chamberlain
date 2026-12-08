@@ -57,7 +57,7 @@ export async function freshStart(
 		});
 		return undefined;
 	}
-	const notReady = continuityProblems(cfg.state);
+	const notReady = continuityProblems(cfg.state, r.store);
 	if (notReady.length) return { reason: d.reason, ...(tokens !== undefined ? { tokens } : {}), notReady };
 	invalidateRights(r.store);
 	return { reason: d.reason, ...(tokens !== undefined ? { tokens } : {}) };
@@ -117,7 +117,7 @@ export function fitFresh(
 			reason: fresh
 				? a.want.reason
 				: notReady
-					? `continuity files not ready: ${notReady.join("; ")}`
+					? `continuity not ready: ${notReady.join("; ")}`
 					: "the rights or the pointer do not fit in this wake",
 			...(a.want.tokens !== undefined ? { contextTokens: a.want.tokens } : {}),
 			thresholdTokens: cfg.thresholdTokens,

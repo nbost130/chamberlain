@@ -19,6 +19,7 @@ const LOAD: Record<CommandName, () => Promise<Tool>> = {
 	note: () => import("./note.ts"),
 	decisions: () => import("./decisions.ts"),
 	afk: () => import("./core/ops/afk.ts"),
+	loops: () => import("./core/ops/loops-cli.ts"),
 	decided: () => import("./core/ops/decided.ts"),
 	ruling: () => import("./core/ops/ruling.ts"),
 	butler: () => import("./core/ops/butler.ts"),
@@ -56,6 +57,8 @@ const ABOUT: Record<CommandName, string> = {
 	decisions: "decisions repost: post the pinned Decisions view again in its thread (the view key only; no question)",
 	models: "models import | selection <role> | confirm | release: model selection and builder placement",
 	afk: "away mode and the held ledger: enter|status|hold|held|note|close|close-card|brief|exit",
+	loops:
+		"Steward open-loops ledger: list [--json]|set <key> <summary> [--rounds <n>] [--owner <who>]|close <key> [how]|cutover",
 	decided: "log a self-answer, or list the last ones",
 	ruling: "propose a ruling, record one stated in chat, or list them",
 	butler: "start, stop or list butler threads",
