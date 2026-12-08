@@ -28,6 +28,7 @@ import {
 	itemIdOf,
 	REF_SHAPES,
 } from "../ops/afk-held.ts";
+import { closeDonePrLoops, type LoopPrSnap, openLoopPrs } from "../ops/loops.ts";
 import type { Store } from "../store/store.ts";
 import { type GhRead, type GitHubKind, lookup, type Seen, type Sighting } from "./hold-lookup.ts";
 import { type MachineSnapshot, type ThreadView, threadViewAcross } from "./hold-threads.ts";
@@ -38,6 +39,7 @@ export const MAX_REQUESTS = 30;
 /** After a rate-limit answer, no GitHub call is made for this long. */
 export const BACKOFF_MS = 30 * 60_000;
 const BY = "closed by the daemon's hold reconciler";
+const LOOP_BY = "closed by the daemon's ref reconciler";
 const STATE_KEY = "hold-reconcile";
 
 /* ---------- pass 1: queue items ---------- */
@@ -91,6 +93,7 @@ export type ReconcileDeps = {
 export type RefPassResult = {
 	ran: boolean;
 	closed: number /** Refs looked up. */;
+	loopsClosed?: number;
 	lookups: number /** GitHub API requests made: the budget is counted in these. */;
 	requests: number;
 	errors: number;
@@ -146,10 +149,11 @@ type Pass = {
 	backoffUntil: number | undefined;
 };
 
-/** The distinct refs of every open hold, by key. */
-function openRefs(store: Store): Map<string, RefEntry> {
+/** The distinct refs of every open hold and PR-bearing loop, by key. */
+function openRefs(store: Store, loops: Map<string, LoopPrSnap>): Map<string, RefEntry> {
 	const refs = new Map<string, RefEntry>();
 	for (const h of heldOpen(store)) for (const r of refsOf(h)) refs.set(r.key, r);
+	for (const { pr } of loops.values()) refs.set(`pr:${pr}`, { kind: "pr", value: pr });
 	return refs;
 }
 
@@ -226,7 +230,7 @@ function closeDoneHolds(store: Store, results: Map<string, Seen>, now: number): 
 	);
 }
 
-/** Remembers the pass for the next one, keeping only what the open holds still name. */
+/** Remembers the pass for the next one, keeping only what the open holds and loops still name. */
 function saveState(store: Store, pass: Pass, refs: Map<string, RefEntry>) {
 	const keep = new Set(refs.keys());
 	store.state.set(STATE_KEY, {
@@ -247,7 +251,8 @@ export async function reconcileRefHolds(d: ReconcileDeps): Promise<RefPassResult
 	const st = store.state.get<State>(STATE_KEY) ?? {};
 	if (st.lastPassAt !== undefined && now - st.lastPassAt < REF_PASS_MS)
 		return { ran: false, closed: 0, lookups: 0, requests: 0, errors: 0 };
-	const refs = openRefs(store);
+	const loopSnaps = openLoopPrs(store);
+	const refs = openRefs(store, loopSnaps);
 	const pass: Pass = {
 		now,
 		results: new Map(),
@@ -262,7 +267,24 @@ export async function reconcileRefHolds(d: ReconcileDeps): Promise<RefPassResult
 	await resolveThreads(pass, refs, d.snapshots);
 	await lookupRemote(pass, d.gh, refs);
 	const closed = closeDoneHolds(store, pass.results, now);
+	const loopsClosed = closeDonePrLoops(
+		store,
+		loopSnaps,
+		(pr) => {
+			const done = pass.results.get(`pr:${pr}`);
+			return done?.state === "done" ? `${done.saw}; ${LOOP_BY}.` : undefined;
+		},
+		new Date(now),
+	);
 	saveState(store, pass, refs);
 	const { lookups, requests, errors, backoff } = pass;
-	return { ran: true, closed, lookups, requests, errors, ...(backoff ? { backoff: true } : {}) };
+	return {
+		ran: true,
+		closed,
+		...(loopsClosed ? { loopsClosed } : {}),
+		lookups,
+		requests,
+		errors,
+		...(backoff ? { backoff: true } : {}),
+	};
 }

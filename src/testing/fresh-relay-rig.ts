@@ -15,7 +15,8 @@ import { checkFreshStart, recordFreshStart } from "../core/delivery/fresh-start.
 import { type PrepareReason, preparationFailed } from "../core/delivery/preflight.ts";
 import type { Relay } from "../core/delivery/relay.ts";
 import { repeatEvery } from "../core/items/notification.ts";
-import { type FreshPolicy, openLoopsPath, recentConversationPath } from "../core/steward/fresh-context.ts";
+import { recordLoopsCutover } from "../core/ops/loops.ts";
+import { type FreshPolicy, recentConversationPath } from "../core/steward/fresh-context.ts";
 import { rightsEpoch } from "../core/steward/rights-sent.ts";
 import type { Store } from "../core/store/store.ts";
 import { guard, Killed, type T3Plan, type Truth, type WebPlan } from "./fresh-rig-parts.ts";
@@ -25,9 +26,9 @@ import { memStore } from "./store.ts";
 export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 	let t = 10_000;
 	const root = mkdtempSync(`${tmpdir()}/chamberlain-fresh-rig-`);
-	writeFileSync(openLoopsPath(root), "- Review the test queue.");
 	writeFileSync(recentConversationPath(root), "The Steward is handling the test queue.");
 	const store = memStore();
+	recordLoopsCutover(store);
 	store.tx(() => store.steward.insertGen({ gen: 1, thread: "steward-1", wakeRef: "steward-gen-wake", createdAt: 1 }));
 	const truth: Truth = { receipts: new Map(), messages: [], requests: [], web: [] };
 	const plan = { t3: [] as T3Plan[], web: [] as WebPlan[] };

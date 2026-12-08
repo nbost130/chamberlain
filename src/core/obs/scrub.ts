@@ -42,3 +42,17 @@ export function scrub<T extends Record<string, unknown>>(
 	}
 	return { clean, hits };
 }
+
+/** Credential shapes from RULES plus private keys, Slack/AWS tokens and URLs with userinfo credentials. */
+const SECRET_VALUE_RULES = [
+	...RULES.filter((r) => r.value && ["bearer", "jwt", "sk-key", "github-token"].includes(r.name)).map(
+		(r) => r.value as RegExp,
+	),
+	/-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+	/\bxox[abprs]-[A-Za-z0-9-]{10,}/,
+	/\bAKIA[0-9A-Z]{16}\b/,
+	/\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#@]+@/i,
+];
+
+/** True when `text` contains any credential-shaped pattern the scrubber or continuity guard rejects. */
+export const looksSecret = (text: string): boolean => SECRET_VALUE_RULES.some((re) => re.test(text));

@@ -249,6 +249,7 @@ function ledgersSection({ cmd, who }: Ctx): string {
 The ledgers stay in the database, so this hand-off stays small. Read them when a wake or ${who} needs them, never all at once.
 
 - Held for ${who}: \`${cmd("afk")} held\` lists everything not closed, from any absence, with its notes. The daemon already closes holds whose item was answered or whose PR, issue, branch or thread is done, so what is left is mostly real. Entries are still claims, and they often decide from a phone, so read a thread's tail before telling them one still waits. When one is settled, close it: \`${cmd("afk")} close <id> "<how>"\`; "no open held item" means the daemon closed it first, which is fine. Add what changed with \`afk note <id> "<text>"\`, never a second hold. An item you do not close, and the daemon cannot, stays on their list.
+- Open loops: \`${cmd("loops")} list\` (record PR fix-round counts, rollup PRs and promised follow-ups as you act with \`${cmd("loops")} set pr:<owner/repo#n> "<summary>" --rounds <n>\`, \`${cmd("loops")} set rollup:<owner/repo#n> "<waits on>"\`, \`${cmd("loops")} set followup:<slug> "<what>"\`, and \`${cmd("loops")} close <key> ["<how>"]\`; merged or closed PRs auto-close their \`pr:\` and \`rollup:\` loops, while \`followup:\` loops close by hand).
 - Decisions: \`${cmd("decided")} list 15\`.
 - Daemon health: \`${cmd("afk")} status\` prints the latest heartbeat.
 

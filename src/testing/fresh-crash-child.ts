@@ -6,6 +6,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { WakeResult } from "../core/delivery/deliver.ts";
 import { repeatEvery } from "../core/items/notification.ts";
+import { hasLoopsCutover, recordLoopsCutover } from "../core/ops/loops.ts";
 import { rightsEpoch } from "../core/steward/rights-sent.ts";
 import { openStore } from "../core/store/sqlite-store.ts";
 import { testRelay } from "./relay.ts";
@@ -15,8 +16,9 @@ const dir = env.DIR as string;
 const store = openStore(`${dir}/chamberlain.db`);
 if (store.steward.maxGen() === 0)
 	store.tx(() => store.steward.insertGen({ gen: 1, thread: "steward-1", wakeRef: "steward-gen-wake", createdAt: 1 }));
-for (const f of ["steward-open-loops.md", "steward-recent-conversation.md"])
-	if (!existsSync(`${dir}/${f}`)) writeFileSync(`${dir}/${f}`, `- ${f}: written by the Steward`);
+if (!hasLoopsCutover(store)) recordLoopsCutover(store);
+if (!existsSync(`${dir}/steward-recent-conversation.md`))
+	writeFileSync(`${dir}/steward-recent-conversation.md`, "- steward-recent-conversation.md: written by the Steward");
 
 type T3 = { receipts: Record<string, { thread: string }>; messages: { seed: string; text: string }[] };
 const t3Path = `${dir}/t3.json`;

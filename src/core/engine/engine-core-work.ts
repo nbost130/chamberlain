@@ -128,7 +128,7 @@ export abstract class CoreWork extends CoreSteward {
 				...(this.d.gh ? { gh: this.d.gh } : {}),
 				snapshots: this.freshSnapshots,
 			});
-			if (r.ran && (r.closed || r.errors)) this.log("held-reconciled", { ...r });
+			if (r.ran && (r.closed || r.loopsClosed || r.errors)) this.log("held-reconciled", { ...r });
 		} catch (e) {
 			this.log("held-reconcile-error", { pass: "refs", error: String(e).slice(0, 200) });
 		} finally {
