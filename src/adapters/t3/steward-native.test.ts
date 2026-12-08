@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { COMPLETED, provider, t3Db, turn } from "../../testing/t3-context-fixture.ts";
 import { t3Probe } from "./steward.ts";
@@ -155,6 +155,7 @@ test("a native database last written before the newest turn cannot supply its si
 	fixture.add(1, metadata({ cached: field(5, 50_000) }));
 	fixture.native.close();
 	utimesSync(fixture.nativePath, 1000, 1000);
+	if (existsSync(`${fixture.nativePath}-wal`)) utimesSync(`${fixture.nativePath}-wal`, 1000, 1000);
 	expect(fixture.probe().context).toMatchObject({ unknown: expect.any(String) });
 });
 
