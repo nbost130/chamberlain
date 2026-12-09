@@ -3,7 +3,7 @@
  * dedup_key = prepare-pr:<runId>; settled-mismatch = prepare-pr:settled-mismatch:<runId>.
  */
 import type { Finding } from "../items/source.ts";
-import type { AxiParkedRun } from "./axi-parse.ts";
+import { type AxiParkedRun, isParkedGateStatus } from "./axi-parse.ts";
 import { isOneWayDoorStep, ONE_WAY_DOOR_URGENT_MS, OTHER_GATE_WAKE_MS } from "./thresholds.ts";
 
 export type PreparePrLink = {
@@ -26,21 +26,21 @@ function resolveParkedMs(run: AxiParkedRun, nowMs: number, parkedSinceMs?: numbe
 }
 
 /**
- * Pure: awaiting_approval runs need a trustworthy gate step and age (AXI parked duration or DB awaiting_agent_since).
- * Covers top-level status and gate status. Throws so the check is evaluation_error instead of silently clearing findings.
+ * Pure: parked runs need a trustworthy gate step and age (AXI parked duration or DB awaiting_agent_since).
+ * Throws so the check is evaluation_error instead of silently clearing findings.
  */
 function requireParkedAge(run: AxiParkedRun, nowMs: number, parkedSinceMs?: number | null): void {
-	const awaiting = run.gateStatus === "awaiting_approval" || run.status === "awaiting_approval";
-	if (!awaiting) return;
-	if (!run.gateStep || run.gateStatus !== "awaiting_approval")
-		throw Error(`prepare-pr: run ${run.runId} awaiting_approval without a complete gate step/status`);
+	const parkedStatus = isParkedGateStatus(run.gateStatus) ? run.gateStatus : null;
+	if (!parkedStatus && run.status !== "awaiting_approval") return;
+	if (!run.gateStep?.trim() || !parkedStatus)
+		throw Error(`prepare-pr: run ${run.runId} ${parkedStatus ?? run.status} without a complete gate step/status`);
 	if (resolveParkedMs(run, nowMs, parkedSinceMs) == null)
-		throw Error(`prepare-pr: run ${run.runId} awaiting_approval without a parked age`);
+		throw Error(`prepare-pr: run ${run.runId} ${parkedStatus} without a parked age`);
 }
 
 /** Pure: which wake class this parked run is, given thresholds and now. */
 export function parkedKind(run: AxiParkedRun, nowMs: number, parkedSinceMs?: number | null): ParkedFindingKind {
-	if (run.gateStatus !== "awaiting_approval" || !run.gateStep) return null;
+	if (!isParkedGateStatus(run.gateStatus) || !run.gateStep?.trim()) return null;
 	const parkedMs = resolveParkedMs(run, nowMs, parkedSinceMs);
 	if (parkedMs == null) return null;
 	if (isOneWayDoorStep(run.gateStep)) return parkedMs > ONE_WAY_DOOR_URGENT_MS ? "one-way-urgent" : null;
@@ -53,7 +53,7 @@ function parkedSeconds(run: AxiParkedRun, nowMs: number, parkedSinceMs?: number 
 
 function parkedFindingText(repo: string, run: AxiParkedRun, seconds: number, urgent: boolean): string {
 	const step = run.gateStep ?? "unknown";
-	const body = `${repo} branch ${run.branch} runId ${run.runId} head ${run.head} parked at ${step} awaiting_approval for ${seconds}s`;
+	const body = `${repo} branch ${run.branch} runId ${run.runId} head ${run.head} parked at ${step} ${run.gateStatus} for ${seconds}s`;
 	return urgent ? `[URGENT] ${body}` : body;
 }
 
@@ -64,7 +64,7 @@ function settledMismatchText(repo: string, run: AxiParkedRun, threadId: string, 
 }
 
 function runStillOpen(run: AxiParkedRun): boolean {
-	return run.gateStatus === "awaiting_approval" || run.status === "running" || run.status === "awaiting_approval";
+	return isParkedGateStatus(run.gateStatus) || run.status === "running" || run.status === "awaiting_approval";
 }
 
 function wantsParked(filter: PreparePrKindFilter, kind: Exclude<ParkedFindingKind, null>): boolean {

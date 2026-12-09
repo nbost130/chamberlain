@@ -47,6 +47,14 @@ runs[10]{id,branch,status,head,pr}:
   "01M7GJPVS1KACPHAVS3KAHHV3G",fix/x,completed,f4650ae2,""
 `;
 
+const EXAMPLE_STATUS = `other_branch_run:
+  id: "01TESTPARKED"
+  branch: feat/example
+  status: running
+  awaiting_agent: parked 7h14m
+  head: deadbeef
+`;
+
 describe("parseParkedDuration", () => {
 	test("parses minutes and seconds", () => {
 		expect(parseParkedDuration("parked 23m27s")).toBe((23 * 60 + 27) * 1000);
@@ -78,6 +86,40 @@ describe("parseAxiStatus", () => {
 		const r = parseAxiStatus(STATUS_LINT);
 		expect(r.gateStep).toBe("lint");
 		expect(r.parkedMs).toBe((2 * 86_400 + 10 * 3_600) * 1000);
+	});
+	test("reads a test gate parked at fix_review from the gate block", () => {
+		expect(parseAxiStatus(`${EXAMPLE_STATUS}gate:\n  step: test\n  status: fix_review\n`)).toMatchObject({
+			status: "running",
+			gateStep: "test",
+			gateStatus: "fix_review",
+			parkedMs: (7 * 60 + 14) * 60_000,
+		});
+	});
+	test("reads ci parked at fix_review from the steps table without a gate block", () => {
+		expect(
+			parseAxiStatus(`${EXAMPLE_STATUS}  steps[2]{step,status,findings,duration_ms}:
+    test,completed,0,0
+    ci,fix_review,1,3600000
+`),
+		).toMatchObject({ gateStep: "ci", gateStatus: "fix_review", parkedMs: (7 * 60 + 14) * 60_000 });
+	});
+	test("reads a review-cap step from the steps table when run status is awaiting_approval", () => {
+		const out = EXAMPLE_STATUS.replace("status: running", "status: awaiting_approval").replace(
+			"  awaiting_agent: parked 7h14m\n",
+			"",
+		);
+		expect(
+			parseAxiStatus(`${out}  steps[1]{step,status,findings,duration_ms}:\n    review,fix_review,1,3600000\n`),
+		).toMatchObject({ status: "awaiting_approval", gateStep: "review", gateStatus: "fix_review", parkedMs: null });
+	});
+	test.each([
+		"gate:\n  step: test\n  status: unknown\n",
+		"gate:\n  status: fix_review\n",
+		"gate:\n  step:\n  status: fix_review\n",
+		'gate:\n  step: "  "\n  status: fix_review\n',
+		"  review,fix_review,1,3600000\n",
+	])("fails closed when parked without a valid gate (%s)", (gate) => {
+		expect(() => parseAxiStatus(`${EXAMPLE_STATUS}${gate}`)).toThrow(/complete gate/);
 	});
 	test("fail closed on empty or missing id", () => {
 		expect(() => parseAxiStatus("")).toThrow("empty");

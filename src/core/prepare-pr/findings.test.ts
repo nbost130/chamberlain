@@ -26,12 +26,52 @@ describe("parkedKind", () => {
 			"other-gate",
 		);
 	});
+	test("fix_review is only urgent at a one-way-door step", () => {
+		expect(parkedKind(run({ gateStatus: "fix_review" }), 0)).toBe("one-way-urgent");
+	});
 	test("not awaiting_approval yields nothing", () => {
 		expect(parkedKind(run({ gateStatus: "completed" }), Date.now())).toBeNull();
 	});
 });
 
 describe("preparePrFindings", () => {
+	test.each(["review", "test", "ci"])("routes %s parked at fix_review only to other-gate after 15m", (gateStep) => {
+		const parked = run({ gateStep, gateStatus: "fix_review", parkedMs: OTHER_GATE_WAKE_MS + 1 });
+		const options = { repo: "my-repo", runs: [parked], nowMs: 0 };
+		expect(parkedKind({ ...parked, parkedMs: OTHER_GATE_WAKE_MS }, 0)).toBeNull();
+		expect(parkedKind(parked, 0)).toBe("other-gate");
+		expect(preparePrFindings({ ...options, kinds: "one-way" })).toEqual([]);
+		expect(preparePrFindings({ ...options, kinds: "other" })).toEqual([
+			{
+				dedupKey: "prepare-pr:01TEST",
+				text: `my-repo branch feat/x runId 01TEST head abc12345 parked at ${gateStep} fix_review for 900s`,
+				repeatIntervalMs: OTHER_GATE_WAKE_MS,
+				subject: { kind: "run", id: "01TEST" },
+			},
+		]);
+	});
+	test("fix_review keeps a settled thread's linked run open", () => {
+		const findings = preparePrFindings({
+			repo: "my-repo",
+			runs: [run({ status: "pending", gateStep: "review", gateStatus: "fix_review" })],
+			nowMs: 0,
+			links: [{ threadId: "thr-1", runId: "01TEST", repo: "my-repo", startedAt: 1, clearedAt: null }],
+			settledThreadIds: new Set(["thr-1"]),
+			kinds: "other",
+		});
+		expect(findings.map((f) => f.dedupKey)).toEqual(["prepare-pr:settled-mismatch:01TEST"]);
+		expect(findings[0]?.text).toContain("still fix_review at review");
+	});
+	test("fix_review without parked age fails closed unless the DB supplies it", () => {
+		const options = {
+			repo: "my-repo",
+			runs: [run({ gateStep: "ci", gateStatus: "fix_review", parkedMs: null })],
+			nowMs: OTHER_GATE_WAKE_MS + 1,
+		};
+		expect(() => preparePrFindings(options)).toThrow(/fix_review without a parked age/);
+		const findings = preparePrFindings({ ...options, parkedSinceByRun: new Map([["01TEST", 0]]) });
+		expect(findings.map((f) => f.dedupKey)).toEqual(["prepare-pr:01TEST"]);
+	});
 	test("emits urgent finding with prepare-pr:runId dedup and parseCheckOutput shape", () => {
 		const f = preparePrFindings({ repo: "MemberHero", runs: [run()], nowMs: Date.now() });
 		expect(f).toHaveLength(1);
