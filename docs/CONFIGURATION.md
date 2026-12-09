@@ -292,8 +292,8 @@ seconds parked. Wake policy (Nathan 2026-11-16):
 
 | Condition | Source | Finding |
 | --- | --- | --- |
-| `awaiting_approval` on `gate.review.one-way-door` (or any step name containing `one-way-door`) for **> 1m** | `check:prepare-pr` | `[URGENT]` text, `repeatIntervalMs` 1m |
-| `awaiting_approval` on other gates for **> 15m** | `check:prepare-pr-other` | plain text, `repeatIntervalMs` 15m |
+| `awaiting_approval` or `fix_review` on any step name containing `one-way-door` for **> 1m** | `check:prepare-pr` | `[URGENT]` text, `repeatIntervalMs` 1m |
+| `awaiting_approval` or `fix_review` on other steps for **> 15m** | `check:prepare-pr-other` | plain text, `repeatIntervalMs` 15m |
 
 **Discovery:** running run ids from `state.sqlite` for every checkout sharing the configured path's `upstream_url`
 (temp agent checkouts included), plus top-level `bun run no-mistakes axi`, plus open `prepare_pr_links` run ids. Detail from

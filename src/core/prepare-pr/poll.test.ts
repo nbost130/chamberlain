@@ -33,6 +33,37 @@ other_branch_active_run:
   status: running
 `;
 
+test("pollPreparePr routes a gate-less fix_review park to other only", async () => {
+	const status = `other_branch_run:
+  id: "01TESTCI"
+  branch: feat/example
+  status: running
+  awaiting_agent: parked 20m
+  head: deadbeef
+  steps[1]{step,status,findings,duration_ms}:
+    ci,fix_review,1,1200000
+`;
+	const options = {
+		repos: [{ name: "my-repo", path: "/tmp/example" }],
+		fixtures: new Map([
+			[
+				"my-repo",
+				new Map([
+					["__overview__", "daemon: running\n"],
+					["01TESTCI", status],
+				]),
+			],
+		]),
+		exec: async () => {
+			throw Error("live exec must not run in fixture test");
+		},
+	};
+	expect(await pollPreparePr({ ...options, kinds: "one-way" })).toEqual([]);
+	const findings = await pollPreparePr({ ...options, kinds: "other" });
+	expect(findings.map((finding) => finding.dedupKey)).toEqual(["prepare-pr:01TESTCI"]);
+	expect(findings[0]?.text).toContain("parked at ci fix_review for 1200s");
+});
+
 describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 	test("fixture axi status → findings JSON accepted by parseCheckOutput", async () => {
 		const fixtures = new Map([

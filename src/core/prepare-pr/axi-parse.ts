@@ -8,10 +8,10 @@ export type AxiParkedRun = {
 	branch: string;
 	status: string;
 	head: string;
-	/** Exact gate step when status is awaiting_approval (e.g. gate.review.one-way-door, lint). */
+	/** Exact parked gate step (e.g. gate.review.one-way-door, lint, test). */
 	gateStep: string | null;
 	gateStatus: string | null;
-	/** Milliseconds the agent has been parked awaiting approval, when AXI reports a valid duration. */
+	/** Milliseconds the agent has been parked, when AXI reports a valid duration. */
 	parkedMs: number | null;
 };
 
@@ -44,7 +44,7 @@ export function parseParkedDuration(s: string): number | null {
 
 /** Pure: first quoted or bare value after `key:` on its own line (TOON scalar). */
 function scalarAfter(text: string, key: string): string | null {
-	const re = new RegExp(`^\\s*${key}:\\s*(.*)$`, "im");
+	const re = new RegExp(`^[\\t ]*${key}:[\\t ]*(.*)$`, "im");
 	const m = text.match(re);
 	const raw = m?.[1]?.trim();
 	if (!raw || raw === "none") return null;
@@ -55,7 +55,7 @@ function scalarAfter(text: string, key: string): string | null {
 	return bare?.replace(/,$/, "").trim() || null;
 }
 
-/** Pure: nested block indented under a parent key (e.g. gate: / other_branch_active_run:). */
+/** Pure: nested block indented under a parent key (a regex pattern to also match table headers). */
 function blockUnder(text: string, key: string): string | null {
 	const lines = text.split(/\r?\n/);
 	const start = lines.findIndex(
@@ -118,34 +118,30 @@ function requireScalar(block: string, key: string, runId: string): string {
 	return v;
 }
 
-function gateFields(trimmed: string): { step: string | null; status: string | null } {
-	const gate = blockUnder(trimmed, "gate");
-	const step = gate ? scalarAfter(gate, "step") : null;
-	const status = gate ? scalarAfter(gate, "status") : null;
-	if (step && status) return { step, status };
-	const fromSteps = firstAwaitingStep(trimmed);
-	if (!fromSteps) return { step, status };
-	return { step: step ?? fromSteps.step, status: status ?? fromSteps.status };
+export function isParkedGateStatus(status: string | null): status is "awaiting_approval" | "fix_review" {
+	return status === "awaiting_approval" || status === "fix_review";
 }
 
-function parkedMsFromAwaiting(runId: string, runBlock: string): { raw: string | null; parkedMs: number | null } {
+function gateFields(out: string, runId: string, looksParked: boolean): { step: string | null; status: string | null } {
+	const gate = blockUnder(out, "gate");
+	const fromSteps = firstParkedStep(out);
+	const fields = gate
+		? { step: scalarAfter(gate, "step"), status: scalarAfter(gate, "status") }
+		: (fromSteps ?? { step: null, status: null });
+	if (
+		(looksParked || fromSteps || isParkedGateStatus(fields.status)) &&
+		(!fields.step?.trim() || !isParkedGateStatus(fields.status))
+	)
+		throw Error(`axi status: run ${runId} shows awaiting approval without a complete gate step/status`);
+	return fields;
+}
+
+function parkedMsFromAwaiting(runId: string, runBlock: string): number | null {
 	const raw = scalarAfter(runBlock, "awaiting_agent");
-	if (raw === null) return { raw: null, parkedMs: null };
+	if (raw === null) return null;
 	const parkedMs = parseParkedDuration(raw);
 	if (parkedMs === null) throw Error(`axi status: run ${runId} awaiting_agent is not a parked duration ("${raw}")`);
-	return { raw, parkedMs };
-}
-
-function requireAwaitingGate(
-	runId: string,
-	gate: { step: string | null; status: string | null },
-	stepAwaiting: { step: string; status: string } | null,
-): { step: string; status: string } {
-	const step = gate.step ?? stepAwaiting?.step ?? null;
-	const status = gate.status ?? stepAwaiting?.status ?? null;
-	if (!step || status !== "awaiting_approval")
-		throw Error(`axi status: run ${runId} shows awaiting approval without a complete gate step/status`);
-	return { step, status };
+	return parkedMs;
 }
 
 /**
@@ -166,35 +162,29 @@ export function parseAxiStatus(out: string, expectedRunId?: string): AxiParkedRu
 	const head = scalarAfter(runBlock, "head") ?? scalarAfter(runBlock, "head_sha")?.slice(0, 8) ?? null;
 	if (!head) throw Error(`axi status: run ${runId} missing head`);
 
-	const awaiting = parkedMsFromAwaiting(runId, runBlock);
-	const gate = gateFields(trimmed);
-	const stepAwaiting = firstAwaitingStep(trimmed);
-	// Top-level status awaiting_approval is itself an awaiting claim: require a complete gate (fail closed).
-	const looksAwaiting =
-		status === "awaiting_approval" ||
-		gate.status === "awaiting_approval" ||
-		stepAwaiting !== null ||
-		awaiting.raw !== null;
-	const resolved = looksAwaiting ? requireAwaitingGate(runId, gate, stepAwaiting) : null;
+	const parkedMs = parkedMsFromAwaiting(runId, runBlock);
+	const gate = gateFields(trimmed, runId, status === "awaiting_approval" || parkedMs !== null);
 
 	return {
 		runId,
 		branch,
 		status,
 		head: head.slice(0, 8),
-		gateStep: resolved?.step ?? gate.step,
-		gateStatus: resolved?.status ?? gate.status,
-		parkedMs: awaiting.parkedMs,
+		gateStep: gate.step,
+		gateStatus: gate.status,
+		parkedMs,
 	};
 }
 
-/** Pure: first `step,awaiting_approval,...` row under a steps[N]{...}: table. */
-function firstAwaitingStep(text: string): { step: string; status: string } | null {
-	for (const line of text.split(/\r?\n/)) {
-		const m = line.trim().match(/^([A-Za-z0-9._-]+),(awaiting_approval),/);
+/** Pure: first parked step row under a steps[N]{...}: table. */
+function firstParkedStep(text: string): { step: string; status: string } | null {
+	const steps = blockUnder(text, "steps\\[\\d+\\]\\{[^}]*\\}");
+	if (!steps) return null;
+	for (const line of steps.split(/\r?\n/)) {
+		const m = line.trim().match(/^([A-Za-z0-9._-]+),([^,]+),/);
 		const step = m?.[1];
-		const status = m?.[2];
-		if (step && status) return { step, status };
+		const status = m?.[2] ?? null;
+		if (step && isParkedGateStatus(status)) return { step, status };
 	}
 	return null;
 }
