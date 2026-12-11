@@ -21,6 +21,10 @@ const COMPACTED = `SELECT DISTINCT provider_turn_id AS turn FROM orchestration_v
 	WHERE thread_id = ? AND type = 'compaction' AND status = 'completed'
 	AND +provider_turn_id IN (SELECT value FROM json_each(?))`;
 
+/** Count completed turns for the active session on its own index so older sessions past TURN_LIMIT do not look like missing active-session history. */
+const SESSION_TURNS = `SELECT count(*) AS total FROM orchestration_v2_projection_provider_turns
+	WHERE provider_thread_id = ? AND +thread_id = ? AND completed_at IS NOT NULL`;
+
 type Item = {
 	type: string;
 	tool: string | null;
@@ -65,7 +69,7 @@ function observations(items: Item[], turn: MeterTurn, deliveryId?: string) {
 function qualityOf(
 	turns: ReturnType<typeof inspectTurn>[],
 	active: string,
-	truncated: boolean,
+	sessionTurns: number,
 ): StewardQuality | undefined {
 	const own = turns.filter((t) => t.turn.session === active);
 	if (!own.length) return undefined;
@@ -76,7 +80,7 @@ function qualityOf(
 	const reads = recent.flatMap((t) => t.reads).sort((a, b) => a.at - b.at);
 	const previous = new Map<string, number>();
 	let threadRereads = 0;
-	let incomplete = (!boundary && truncated) || recent.some((t) => t.truncated);
+	let incomplete = (!boundary && own.length < sessionTurns) || recent.some((t) => t.truncated);
 	for (const { key, at } of reads) {
 		if (!Number.isFinite(at)) {
 			incomplete = true;
@@ -134,7 +138,10 @@ function readMeter(db: Database, thread: string, since: number, quality: boolean
 			"SELECT active_provider_thread_id AS session FROM orchestration_v2_projection_threads WHERE thread_id = ?",
 		)
 		.get(thread);
-	return { rows, partial, quality: active ? qualityOf(records, active.session, turns.length > TURN_LIMIT) : undefined };
+	const sessionTurns = active
+		? (db.query<{ total: number }, [string, string]>(SESSION_TURNS).get(active.session, thread)?.total ?? 0)
+		: 0;
+	return { rows, partial, quality: active ? qualityOf(records, active.session, sessionTurns) : undefined };
 }
 
 /** Bound all reads to one thread and one SQLite snapshot. No input text or tool arguments leave the adapter. */
