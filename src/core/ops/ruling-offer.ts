@@ -20,7 +20,7 @@ import type { Bank } from "../classifier/bank.ts";
 import { buildProvider } from "../classifier/classify.ts";
 import { countUsage, readDailyUsage, type UsageRun, utcDayStart } from "../classifier/classify-budget.ts";
 import { short } from "../classifier/classify-shared.ts";
-import { type ClassifierConfig, SENDS_TEXT } from "../classifier/config.ts";
+import { type ClassifierConfig, lastMessageOnly, SENDS_TEXT } from "../classifier/config.ts";
 import type { Provider } from "../classifier/providers.ts";
 import { buildState, type HookRunner, runRedactHook, type SentState } from "../classifier/state.ts";
 import type { AutoOfferMode } from "../config/rulings-config.ts";
@@ -33,7 +33,7 @@ import type { RulingScope } from "./rulings-scope.ts";
 import { sameText } from "./rulings-supersede.ts";
 
 /** Where the principal's words came from. */
-export type HeardFrom = "answer-note" | "direction" | "relayed";
+type HeardFrom = "answer-note" | "direction" | "relayed";
 /** Words heard and not yet asked about, with what they were said on (for the offer's details and its scope guess). */
 export type Heard = {
 	t: number;
@@ -46,7 +46,7 @@ export type Heard = {
 	threadId?: string;
 };
 /** One verdict, as shadow and live both record it: never the words, only where they came from and what was decided. */
-export type OfferVerdict = {
+type OfferVerdict = {
 	t: number;
 	from: HeardFrom;
 	item?: string;
@@ -67,8 +67,8 @@ const MAX_VERDICTS = 100;
 const MAX_WORDS = 2000;
 
 /** The one question, in the classifier's bank shape. `fires` is unused here: the probability alone decides. */
-export const LASTING_RULE_ID = "lasting_rule";
-export const OFFER_BANK: Bank = [
+const LASTING_RULE_ID = "lasting_rule";
+const OFFER_BANK: Bank = [
 	{
 		id: LASTING_RULE_ID,
 		ask: "`last_message` is something a person wrote to their assistant. Does it state a lasting rule for future work, rather than a one-off answer about the case at hand?",
@@ -115,15 +115,14 @@ export type OfferResult = { asked: number; verdicts: OfferVerdict[] };
 /** The state one heard entry sends: its words as `last_message` and nothing else, redacted as the classifier redacts when text leaves. */
 async function stateOf(d: OfferDeps, h: Heard, sends: boolean): Promise<SentState> {
 	const c = d.classifier;
-	const send = { ...c.send, title: false, previousChars: 0 };
 	const t = { title: "", lastMessage: h.words, previous: { from: "none" as const, text: "" } };
-	let state = buildState(t, send, sends && c.redact.builtin).state;
+	let state = buildState(t, lastMessageOnly(c), sends && c.redact.builtin).state;
 	if (sends && c.redact.command) state = await runRedactHook(c.redact.command, state, d.hook);
 	return state;
 }
 
 /** Pure: a guess at the scope, for the page's picker to start from: everywhere when the words say so, else their repository, else the Steward. */
-export function guessScope(h: Pick<Heard, "words" | "repo">): RulingScope {
+function guessScope(h: Pick<Heard, "words" | "repo">): RulingScope {
 	if (/\b(every|all|any) (repo|repositor|project|thread|builder)/i.test(h.words) || /\beverywhere\b/i.test(h.words))
 		return "everywhere";
 	return h.repo ? `repo:${h.repo}` : "steward";
@@ -179,12 +178,7 @@ function offerProblem(store: Store, q: Question, now: number): string | undefine
 }
 
 /** Files the offer for `h` unless the hygiene says not to. The question's id, or why it was skipped. */
-export function fileOffer(
-	store: Store,
-	h: Heard,
-	now: number,
-	newId?: () => string,
-): { filed: string } | { why: string } {
+function fileOffer(store: Store, h: Heard, now: number, newId?: () => string): { filed: string } | { why: string } {
 	const q = offerQuestion(h, now, newId?.());
 	const why = offerProblem(store, q, now);
 	if (why) return { why };

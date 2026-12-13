@@ -29,7 +29,7 @@ export type ClosedDeps = {
 export type ClosedResult = { ran: boolean; retired: string[]; live: string[]; failed: { ref: string; why: string }[] };
 
 /** What GitHub says of one `<owner>/<repo>#<n>`: an issue first; a reference that is a pull request is read as one. Rejects on a failed read. */
-export async function closedState(ref: string, gh: GhRead, now: number): Promise<Seen> {
+async function closedState(ref: string, gh: GhRead, now: number): Promise<Seen> {
 	const seeing = { seenLive: {}, now };
 	const issue = await lookup("issue", ref, gh, seeing);
 	if (issue.state !== "unknown") return issue;

@@ -12,7 +12,7 @@ import { type Obj, object } from "./config-fields.ts";
 
 export type AutoOfferMode = "off" | "shadow" | "live";
 export type RulingsConfig = { autoOffer: { mode: AutoOfferMode } };
-export const RULINGS_DEFAULTS: RulingsConfig = { autoOffer: { mode: "off" } };
+const RULINGS_DEFAULTS: RulingsConfig = { autoOffer: { mode: "off" } };
 
 const W = "rulings";
 
