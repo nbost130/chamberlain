@@ -18,9 +18,44 @@ const APPROVAL_TAG = /^\s*(approval|release|deploy|review)\s*$/i;
 const PR_URL = /https?:\/\/[^\s)>\]]+\/(?:pull|pulls|merge_requests)\/\d+/i;
 const PR_TITLE = /\b(?:PR|pull request|MR|merge request)\s*#\d+/i;
 
+// A PR or a ref: "PR 12", "#12", "owner/repo#12", "v0.7", main or master, a branch under a usual prefix, or a commit SHA.
+const REF = [
+	String.raw`(?:PR|pull request|MR|merge request)\s*#?\d+`,
+	String.raw`(?:[\w.-]+/[\w.-]+)?#\d+`,
+	String.raw`v\d+(?:\.\d+)*`,
+	"main|master",
+	String.raw`(?:feat|feature|fix|chore|refactor|docs|release|hotfix|steward)/[\w./-]+`,
+	String.raw`(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}`,
+].join("|");
+// The verb then what it acts on, with only filler between: "approve the release of v0.7", never "release notes for v0.7".
+const FILLER =
+	"and|it|this|the|our|a|of|branch|tag|version|commit|release|deploy|deployment|merge|merging|releasing|deploying|into|to";
+const ASKS_TO = new RegExp(
+	String.raw`\b(?:merge|approve|release|deploy)\s+(?:(?:${FILLER})\s+)*(?:${REF})(?![\w/])`,
+	"i",
+);
+// The other way round: "should #12 be merged", "is PR 12 ready to merge".
+const ASKS_OF = new RegExp(
+	String.raw`(?<![\w/])(?:${REF})\s+(?:(?:be|get)\s+(?:merged|approved|released|deployed)|(?:is\s+)?ready\s+(?:to|for)\s+(?:merge|release|deploy|approval))\b`,
+	"i",
+);
+
 /**
- * Pure: whether a question is an approval and so needs a risk declaration: its tag is Approval, Release, Deploy or Review, or it points at
- * a pull request (a PR address in its title, context, details or a link, or "PR #n" in its title).
+ * Pure: whether the title, or a question in the context (a sentence ending "?"), asks outright to merge, approve, release or deploy a PR
+ * or ref. Statements in the context are background and never count.
+ */
+function asksOutright(q: { title?: string | undefined; context?: string | undefined }): boolean {
+	const plain = (s: string) => s.replace(/[`*"']/g, "");
+	const questions = (q.context ?? "")
+		.split(/\n|(?<=[.?!])\s+/)
+		.map(plain)
+		.filter((s) => /\?[\s)\]]*$/.test(s));
+	return [plain(q.title ?? ""), ...questions].some((s) => ASKS_TO.test(s) || ASKS_OF.test(s));
+}
+
+/**
+ * Pure: whether a question is an approval and so needs a risk declaration: its tag is Approval, Release, Deploy or Review, it points at
+ * a pull request (a PR address in its title, context, details or a link, or "PR #n" in its title), or it asks outright (`asksOutright`).
  */
 export function isApprovalAsk(q: {
 	tag?: string | undefined;
@@ -29,16 +64,21 @@ export function isApprovalAsk(q: {
 	details?: string | undefined;
 	evidence?: { url?: string | undefined }[] | undefined;
 }): boolean {
-	if (APPROVAL_TAG.test(q.tag ?? "")) return true;
+	return APPROVAL_TAG.test(q.tag ?? "") || pointsAtPr(q) || asksOutright(q);
+}
+
+function pointsAtPr(q: Parameters<typeof isApprovalAsk>[0]): boolean {
 	if (PR_TITLE.test(q.title ?? "")) return true;
 	return [q.title, q.context, q.details, ...(q.evidence ?? []).map((e) => e.url)].some(
 		(s) => typeof s === "string" && PR_URL.test(s),
 	);
 }
 
-/** Why a question counts as an approval, for the refusal: its tag, or the pull request it points at. */
-const approvalWhy = (tag: string | undefined) =>
-	APPROVAL_TAG.test(tag ?? "") ? `its tag is ${tag?.trim()}` : "it points at a pull request";
+/** Why a question counts as an approval, for the refusal: its tag, the pull request it points at, or what it asks. */
+function approvalWhy(q: Parameters<typeof isApprovalAsk>[0]): string {
+	if (APPROVAL_TAG.test(q.tag ?? "")) return `its tag is ${q.tag?.trim()}`;
+	return pointsAtPr(q) ? "it points at a pull request" : "it asks to merge, approve, release or deploy";
+}
 
 /** The model's refusal, as the ask words it. */
 function asAsk<T>(check: () => T): T {
@@ -77,7 +117,7 @@ export function parseAskRisk(
 	if (given) return asAsk(() => parseRisk(raw));
 	if (isApprovalAsk(q))
 		throw Error(
-			`ask: this is an approval (${approvalWhy(q.tag)}), so it needs a "risk" declaration: ${RISK_SHAPE}. There is no overall score.`,
+			`ask: this is an approval (${approvalWhy(q)}), so it needs a "risk" declaration: ${RISK_SHAPE}. There is no overall score.`,
 		);
 	return undefined;
 }

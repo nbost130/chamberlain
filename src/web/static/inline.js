@@ -801,12 +801,15 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 			for (const it of items) {
 				const old = cards.get(it.id);
 				const back = old?.dataset.answered === "snoozed";
-				if (old && !back && (old.dataset.answered || !it.mirrored || old.dataset.sig === it.mirrored.sig)) continue;
+				// A question card is redrawn only when its declaration was replaced (asked again by its id); a mirrored one when its card changed.
+				const sig = it.mirrored ? it.mirrored.sig : JSON.stringify([it.riskView, it.recommendation]);
+				if (old && !back && (old.dataset.answered || old.dataset.sig === sig)) continue;
 				const c = card(it);
-				if (it.mirrored) c.dataset.sig = it.mirrored.sig;
+				c.dataset.sig = sig;
 				cards.set(it.id, c);
-				if (old) old.replaceWith(c);
+				if (old && (back || it.mirrored)) old.replaceWith(c);
 				else {
+					old?.remove();
 					// A new card goes where the server ranked it (a flagged one first in its kind), before the next card already showing.
 					const pane = panes[it.kind === "idea" ? "Ideas" : "Waiting"];
 					const next = items.slice(items.indexOf(it) + 1).map((x) => cards.get(x.id)).find((n) => n?.parentNode === pane);

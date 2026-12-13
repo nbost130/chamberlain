@@ -184,6 +184,37 @@ export function askQuestion(store: Store, q: Question, now = Date.now()) {
 	});
 }
 
+/** What the principal reads and answers: asking a question again by its id may change none of it. */
+const AS_FILED = ["kind", "tag", "title", "context", "details", "options"] as const;
+
+/**
+ * Asking an open question again by its id replaces its risk declaration and recommendation (one left off is removed, but a declaration is
+ * never dropped) and rewrites nothing else, so changed words or options are refused. Urgency is never lowered. `raised`: the replacement
+ * made urgent a question that was not (and is not snoozed), so it is to be posted now.
+ */
+export function reviseDeclaration(store: Store, q: Question): { item: Question; raised: boolean } | { error: string } {
+	return store.tx(() => {
+		const cur = getQuestion(store, q.id);
+		if (cur?.status !== "open")
+			return { error: `ask: no open question ${q.id} to revise; leave "id" out to file a new one` };
+		const changed = AS_FILED.filter((k) => !Bun.deepEquals(cur[k], q[k]));
+		if (changed.length)
+			return {
+				error: `ask: asking ${q.id} again changes only "risk" and "recommendation", but its ${changed.join(", ")} differ; leave "id" out to file a new question`,
+			};
+		if (cur.risk && !q.risk)
+			return { error: `ask: ${q.id} has a risk declaration, which is replaced, not dropped; send "risk"` };
+		const wasUrgent = cur.urgent !== false;
+		store.items.patch(QUEUE, q.id, {
+			risk: q.risk,
+			recommendation: q.recommendation,
+			...(wasUrgent ? { urgent: undefined } : {}),
+		});
+		const next = getQuestion(store, q.id) as QuestionState;
+		return { item: plainQuestion(next), raised: !wasUrgent && isUrgent(next) && !next.snooze?.active };
+	});
+}
+
 /** Pure: the question as it was filed, without the state read from its claim, relay and snooze. What an adapter posts. */
 export function plainQuestion(q: QuestionState): Question {
 	const { status: _s, answer: _a, dismissal: _d, snooze: _z, delivered: _v, notNowAt: _n, relay: _r, ...filed } = q;

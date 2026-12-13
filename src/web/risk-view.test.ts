@@ -142,6 +142,24 @@ describe("a flagged item that arrives on a refresh", () => {
 	});
 });
 
+describe("a declaration revised while its card is showing", () => {
+	test("is redrawn on refresh with the new one, and nothing of the old", async () => {
+		const next = declaration({ deps: "high" });
+		let items: unknown[] = [shown];
+		const dq = run(() => ({ items }), { src: "http://queue.test/inline.js?view=decisions&k=k" });
+		await settle();
+		items = [{ ...shown, risk: next, riskView: riskView(next) }];
+		for (const fn of dq.all((e) => e.tag === "button" && e.textContent === "Refresh")[0]!.listeners.click ?? [])
+			await fn();
+		await settle();
+		const lists = dq.all((e) => e.className === "dq-risk-list");
+		expect(lists).toHaveLength(1);
+		expect(lists[0]!.textContent).toContain("deps is high for this change");
+		expect(lists[0]!.textContent).not.toContain("undo is high for this change");
+		expect(dq.all((e) => e.className === "dq-card")).toHaveLength(1);
+	});
+});
+
 describe("the recommendation beside the radar (#177)", () => {
 	const rec = {
 		...shown,
