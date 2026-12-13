@@ -12,6 +12,7 @@ import {
 	type Question,
 	type QuestionState,
 } from "./questions.ts";
+import { riskFlag } from "./risk.ts";
 import { redactSecretFields } from "./secret-fields.ts";
 
 const KIND_RANK: Record<Kind, number> = { "only-you": 0, product: 1, ruling: 2, idea: 3 };
@@ -20,7 +21,8 @@ const blockWeight = (blocks?: string) => (blocks ? Number(blocks.match(/\d+/)?.[
 
 /**
  * Pure: the active queue, ranked. A snoozed item is not in it (see `snoozed`). Non-urgent questions sit below every urgent one;
- * within each of the two, "not now" sinks to the end, then only-you first, then what blocks the most, then the oldest.
+ * within each of the two, "not now" sinks to the end, then only-you first, then, within a kind, an item whose risk declaration is
+ * flagged (./risk.ts) above every unflagged one, then what blocks the most, then the oldest. The flag only ever moves an item up.
  */
 export function ranked(items: Iterable<QuestionState>): QuestionState[] {
 	return [...items]
@@ -30,6 +32,7 @@ export function ranked(items: Iterable<QuestionState>): QuestionState[] {
 				Number(!isUrgent(a)) - Number(!isUrgent(b)) ||
 				Number(Boolean(a.notNowAt)) - Number(Boolean(b.notNowAt)) ||
 				KIND_RANK[a.kind] - KIND_RANK[b.kind] ||
+				Number(!riskFlag(a.risk).flagged) - Number(!riskFlag(b.risk).flagged) ||
 				blockWeight(b.blocks) - blockWeight(a.blocks) ||
 				a.createdAt.localeCompare(b.createdAt),
 		);

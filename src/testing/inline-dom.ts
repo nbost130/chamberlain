@@ -134,6 +134,7 @@ export function run(
 		body,
 		visibilityState: "visible",
 		createElement: (t: string) => new El(t),
+		createElementNS: (_ns: string, t: string) => new El(t),
 		getElementById: (id: string) => (id === "dq" && !o.noRoot ? dq : null),
 	};
 	const fetch = async (url: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {

@@ -10,8 +10,17 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { riskView } from "../core/items/risk.ts";
 import { type El, run, settle } from "../testing/inline-dom.ts";
-import { addresses, fullCards, fullQuestion, strings, visibleText, webPage } from "../testing/web-parity-fixtures.ts";
+import {
+	addresses,
+	fullCards,
+	fullQuestion,
+	parityRisk,
+	strings,
+	visibleText,
+	webPage,
+} from "../testing/web-parity-fixtures.ts";
 
 const KEY = "view-key-parity-0123456789abcdefghijklmnop";
 const BASE = "http://queue.test";
@@ -79,6 +88,24 @@ describe("everything the page shows of a question, the inline card shows", () =>
 			"https://example.com/bare-link-mark",
 		])
 			expect([phrase, web.includes(phrase), inlineText(dq).includes(phrase)]).toEqual([phrase, true, true]);
+	});
+	test("a flagged risk declaration (#177): the Risk chip naming its reasons, every dimension's line, and never 'not urgent'", async () => {
+		const risk = parityRisk({ undo: "high", sensitivity: "high", blast: "medium" });
+		const q = fullQuestion({ risk, riskView: riskView(risk) });
+		const { web } = await expectParity({ items: [q] }, "/item/Q-par1", q, [
+			"Risk: Undo, Sensitivity (2 high)",
+			"Why-undo-mark",
+			"Why-deps-mark",
+			"Concern-a-mark",
+		]);
+		const dq = run(() => ({ items: [q] }), { src: VIEWS[0][1] });
+		await settle();
+		for (const [phrase, shown] of [
+			["risk: undo, sensitivity (2 high)", true],
+			["data rewritten, released, or sent outside", true],
+			["not urgent", false],
+		] as const)
+			expect([phrase, web.includes(phrase), inlineText(dq).includes(phrase)]).toEqual([phrase, shown, shown]);
 	});
 	test("with no thread link: where the thread is (server and thread ID), as the page's crumbs say", async () => {
 		const q = fullQuestion({ open: undefined });

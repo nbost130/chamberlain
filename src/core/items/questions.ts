@@ -8,6 +8,8 @@
 import { randomBytes } from "node:crypto";
 import { ledgerEvents } from "../obs/ledger.ts";
 import type { ClaimRecord, EvidenceRow, Item, RelayRecord, Store } from "../store/store.ts";
+import { type Recommendation, type RiskDeclaration, riskFlag } from "./risk.ts";
+import type { Tradeoffs } from "./tradeoffs.ts";
 
 export type Kind = "only-you" | "product" | "ruling" | "idea";
 export const KINDS: Kind[] = ["only-you", "product", "ruling", "idea"];
@@ -15,7 +17,14 @@ export const KINDS: Kind[] = ["only-you", "product", "ruling", "idea"];
  * `route: "thread"` sends this option straight to the item's thread, as its `relay` text, when the principal picks it with no
  * note; anything else goes to the Steward as an answer wake. Default "steward".
  */
-export type Option = { label: string; detail?: string; route?: "thread" | "steward"; relay?: string };
+export type Option = {
+	label: string;
+	detail?: string;
+	route?: "thread" | "steward";
+	relay?: string;
+	/** How well this option serves each concern the choice turns on (./tradeoffs.ts); every option has the same concerns, or none has any. */
+	tradeoffs?: Tradeoffs;
+};
 export type Evidence = { type: "image" | "video" | "link"; path?: string; url?: string; caption?: string };
 export type Question = {
 	id: string;
@@ -38,6 +47,13 @@ export type Question = {
 	blocks?: string;
 	/** A short chip on the list: Deploy, Secret, Review, Release. */
 	tag?: string;
+	/**
+	 * The seven-dimension risk declaration an approval carries (./risk.ts). Never summed into one score; a declaration that crosses the
+	 * flag rule makes the item always urgent and sorts it first in its kind. A revision of the item replaces it with the payload.
+	 */
+	risk?: RiskDeclaration;
+	/** What the asker recommends: approve, reject or modify (with what to change), and why. Required when `risk` is flagged. */
+	recommendation?: Recommendation;
 	/** A secret is answered in its own thread, never on the page. */
 	secret?: boolean;
 	/**
@@ -114,16 +130,18 @@ export const cardTag = (id: string) => `[${id}]`;
 export const tagIn = (text: string): string | undefined => text.match(/\[(Q-[a-z0-9]{4,16})\]/)?.[1];
 
 /**
- * Pure: an item that can never wait. A secret (`secret: true` or the tag "Secret"), an approval (the tag "Approval") and a
- * daemon's card pointer (`cardRequest`: an approval, secret or link card) are ALWAYS urgent: `urgent: false` on one is
- * ignored wherever it comes from (ask.ts says so on stderr), so none is ever posted late or listed under NOT URGENT.
+ * Pure: an item that can never wait. A secret (`secret: true` or the tag "Secret"), an approval (the tag "Approval"), a
+ * daemon's card pointer (`cardRequest`: an approval, secret or link card) and an item whose risk declaration crosses the flag
+ * rule (./risk.ts `riskFlag`) are ALWAYS urgent: `urgent: false` on one is ignored wherever it comes from (ask.ts says so on
+ * stderr), so none is ever posted late or listed under NOT URGENT. The risk flag only ever adds urgency here; nothing lowers it.
  */
-export const alwaysUrgent = (q: Pick<Question, "secret" | "tag" | "cardRequest">): boolean =>
+export const alwaysUrgent = (q: Pick<Question, "secret" | "tag" | "cardRequest" | "risk">): boolean =>
 	q.secret === true ||
 	(typeof q.cardRequest === "string" && q.cardRequest !== "") ||
-	/^\s*(approval|secret)\s*$/i.test(q.tag ?? "");
-/** Pure: ideas default to silent; approvals, secrets and backend card pointers always take precedence. */
-export const isUrgent = (q: Pick<Question, "kind" | "urgent" | "secret" | "tag" | "cardRequest">): boolean =>
+	/^\s*(approval|secret)\s*$/i.test(q.tag ?? "") ||
+	riskFlag(q.risk).flagged;
+/** Pure: ideas default to silent; approvals, secrets, flagged risks and backend card pointers always take precedence. */
+export const isUrgent = (q: Pick<Question, "kind" | "urgent" | "secret" | "tag" | "cardRequest" | "risk">): boolean =>
 	alwaysUrgent(q) || (q.kind !== "idea" && q.urgent !== false);
 /** Every read and write exposes effective urgency, including ideas filed before they defaulted to silent. */
 function withUrgency(q: Question): Question {

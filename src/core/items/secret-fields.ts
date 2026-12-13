@@ -20,6 +20,8 @@ type SecretFields = {
 	evidence?: Evidence[];
 	options: Option[];
 	blocks?: string;
+	risk?: unknown;
+	recommendation?: unknown;
 };
 
 /** A mirrored waiting card as the page shows it: a secret's `question` holds the source card's label/reason. */
@@ -34,12 +36,12 @@ type SecretCard = {
 export const isSecretItem = (q: Pick<Question, "secret">): boolean => q.secret === true;
 
 /**
- * Pure: replace a secret item's title, context, details, evidence, options and blocks with fixed stand-ins. Non-secrets are
+ * Pure: replace a secret item's title, context, details, evidence, options and blocks with fixed stand-ins (and drop any risk declaration). Non-secrets are
  * returned unchanged. Call at every surface that would otherwise show those fields where a non-secret's would appear.
  */
 export function redactSecretFields<T extends SecretFields>(q: T): T {
 	if (!isSecretItem(q)) return q;
-	const { evidence: _evidence, blocks: _blocks, details: _details, ...rest } = q;
+	const { evidence: _evidence, blocks: _blocks, details: _details, risk: _risk, recommendation: _rec, ...rest } = q;
 	return { ...rest, title: SECRET_TITLE, context: SECRET_CONTEXT, options: [] } as unknown as T;
 }
 

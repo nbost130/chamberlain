@@ -123,6 +123,19 @@ ISC-11 includes a turn starting during catalog discovery and a Claude model with
 | CARD-5 | bun-test | `bun test src/ask.readability.test.ts` |
 | CARD-6 | repository check | `bun run checks` and source review of the ask and Steward instructions |
 
+## Decision quality (#177)
+
+| Criterion | Falsifier and probe |
+| --- | --- |
+| RISK-1 | `riskFlag` flags anything but undo high, sensitivity high, evidence high or two or more highs, misses one of those, or changes its input. `bun test src/core/items/risk.test.ts` |
+| RISK-2 | ask files an approval (tag Approval, Release, Deploy or Review, or a pointer at a PR) with no, a partial, an off-scale or a scored declaration, files one on an idea or a secret, or a refusal does not name the fix. `bun test src/ask.decision-quality.test.ts src/core/items/risk.test.ts` |
+| RISK-6 | A flagged ask is filed without a recommendation, a `modify` recommendation without what to change, a malformed or secret one is filed, an unflagged ask is refused for lacking one, or either view leaves it out. `bun test src/ask.decision-quality.test.ts src/web/risk-view.test.ts src/web/inline-parity.test.ts` |
+| RISK-3 | A flagged item is not urgent, not chipped or not first in its kind; or any declaration makes an item less urgent, later in the ranking, routed elsewhere, off the Waiting list, or read by any module beyond ask, urgency, ranking, the page's view and the brief. `bun test src/core/items/risk-escalation.test.ts` |
+| RISK-4 | An overall risk score exists in code, the stored row or the view. `bun test src/core/items/risk-escalation.test.ts src/web/risk-view.test.ts` |
+| RISK-5 | Either view leaves out the radar, a dot, a dimension's line, the chip or the tradeoff table, a dot's tap or focus does not read it, or a secret's declaration leaves storage. `bun test src/web/risk-view.test.ts src/web/inline-parity.test.ts` |
+| TRADE-1 | ask files tradeoffs missing on one option, with different or fewer than 2 or more than 5 concerns, off-scale, with identical rows, or two options with one label. `bun test src/ask.decision-quality.test.ts` |
+| TRADE-2 | The Steward brief, `examples/decision-rights.md` or the ask docs omit the risk rule, the owner-only escalation or the option-quality rule. `bun test src/core/steward/brief.decision-quality.test.ts` and review of `docs/CONFIGURATION.md` |
+
 ## Wake preparation (#127)
 
 | Criterion | Falsifier and probe |

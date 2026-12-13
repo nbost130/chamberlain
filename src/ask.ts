@@ -6,8 +6,19 @@
  *   bun src/ask.ts '<json>'        or   bun src/ask.ts - < item.json
  *
  * JSON: {kind: "only-you"|"product"|"ruling"|"idea", title, context, details?, options: [{label, detail, route?: "thread"|"steward",
- *        relay?}], recommended?: index, proposedRuling?, proposedExpires?, evidence?: [{type: "image"|"video"|"link", path|url, caption}],
- *        thread, server, threadId?, repo?, route?: "thread"|"steward", blocks?, tag?, secret?, urgent?, notSettled?}
+ *        relay?, tradeoffs?: {"<concern>": "high"|"medium"|"low"}}], recommended?: index, proposedRuling?, proposedExpires?,
+ *        evidence?: [{type: "image"|"video"|"link", path|url, caption}], thread, server, threadId?, repo?, route?: "thread"|"steward",
+ *        blocks?, tag?, secret?, urgent?, notSettled?, risk?: {blast, behavior, undo, evidence, sensitivity, novelty, deps},
+ *        recommendation?: {action: "approve"|"reject"|"modify", why, modify?}}
+ * An approval (tag Approval, Release, Deploy or Review, or an ask that points at a pull request) must carry `risk`: all seven
+ * dimensions, each {level: "low"|"medium"|"high", why: one line of at most 100 characters} (the level words: RISK_WORDS in
+ * src/core/items/risk.ts, docs/CONFIGURATION.md "Risk radar"). There is no overall score. An idea or a secret may not carry one. When
+ * undo, sensitivity or evidence is high, or two or more are high, the item is flagged: always urgent, chipped, and first in its kind,
+ * and it must carry `recommendation` (why: 1-200 characters; `modify`, what to change, is required when the action is modify).
+ * Every option must be one the principal would seriously consider: it gets something the others do not and gives something up; its
+ * label or its tradeoff row says both. Ask only for their part (what they want, a consent, a sign-in): what the crew already decided
+ * is a fact in context, never a button. `tradeoffs`, when any option has them, must be on every option with the same 2-5 concerns;
+ * identical rows, and two options with one label, are refused.
  * `urgent: false` marks a question that can wait: it is recorded and listed on the queue page below the urgent ones, but
  * nothing is posted where the operator reads, so no notification goes out. Leave it off and the question is urgent.
  * An approval (tag "Approval") or a secret (`secret: true` or tag "Secret") is ALWAYS urgent: `urgent: false` on one is
