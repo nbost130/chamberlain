@@ -3,6 +3,7 @@
  * reply, its visible text and addresses, and question and card fixtures in which every field the page could show carries its own marker.
  */
 import { readFileSync } from "node:fs";
+import { RISK_DIMENSIONS, type RiskDeclaration, riskView } from "../risk/index.ts";
 
 /** The full page rendered at `pathname` over one /api/queue reply: its HTML. */
 export async function webPage(queue: Record<string, unknown>, pathname: string): Promise<string> {
@@ -56,6 +57,11 @@ export const addresses = (html: string) =>
 	);
 
 const MIN = 60_000;
+/** A risk declaration, each dimension's line why carrying its own marker: one level per dimension as `levels` gives it, else low. */
+export const parityRisk = (levels: Record<string, string> = { blast: "medium", undo: "medium" }) =>
+	Object.fromEntries(
+		RISK_DIMENSIONS.map((d) => [d, { level: levels[d] ?? "low", why: `Why-${d}-mark` }]),
+	) as RiskDeclaration;
 /** A question in which every field carries a marker, so whatever the page shows of it can be looked for in the inline card. */
 export const fullQuestion = (over: Record<string, unknown> = {}) => ({
 	details: "Audit-ref-mark",
@@ -64,9 +70,18 @@ export const fullQuestion = (over: Record<string, unknown> = {}) => ({
 	title: "Title-mark",
 	context: "Ctx-intro-mark\n- Ctx-bullet-mark\nCtx-tail-mark",
 	options: [
-		{ label: "Opt0-mark", detail: "Det0-mark", route: "thread", relay: "Relay-mark" },
-		{ label: "Opt1-mark", detail: "Det1-mark" },
+		{
+			label: "Opt0-mark",
+			detail: "Det0-mark",
+			route: "thread",
+			relay: "Relay-mark",
+			tradeoffs: { "Concern-a-mark": "high", "Concern-b-mark": "low" },
+		},
+		{ label: "Opt1-mark", detail: "Det1-mark", tradeoffs: { "Concern-a-mark": "low", "Concern-b-mark": "high" } },
 	],
+	risk: parityRisk(),
+	recommendation: { action: "modify", why: "Rec-why-mark", modify: "Rec-modify-mark" },
+	riskView: riskView(parityRisk()),
 	recommended: 0,
 	proposedRuling: "Ruling-mark",
 	proposedExpires: "2027-01-01",

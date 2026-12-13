@@ -100,7 +100,8 @@ function scheduleReturn() {
 	if (next !== undefined) returnTimer = setTimeout(load, Math.min(Math.max(next - Date.now() + 1000, 1000), 2147483000));
 }
 // An approval, a secret and a card pointer are always urgent, whatever their `urgent` field says (questions.ts alwaysUrgent).
-const urgentOf = (i) => i.urgent !== false || i.secret === true || Boolean(i.cardRequest) || /^\s*(approval|secret)\s*$/i.test(i.tag || "");
+// A flagged risk declaration (the server's riskView, src/core/items/risk.ts) is always urgent too: the flag only ever adds urgency.
+const urgentOf = (i) => i.urgent !== false || i.secret === true || Boolean(i.cardRequest) || /^\s*(approval|secret)\s*$/i.test(i.tag || "") || Boolean(i.riskView?.flagged);
 const visible = () => {
 	if (S.ideaTab) return S.ideas;
 	const f = S.filter === "all" ? S.items : S.items.filter((i) => i.kind === S.filter);
@@ -153,7 +154,7 @@ function listHtml() {
 			<span class="num">${idx + 1}</span>
 			${img ? `<img class="thumb" alt="" src="${esc(evUrl(i, img))}">` : ""}
 			<span class="body"><span class="title">${esc(i.title)}</span>
-			<span class="meta"><span class="${tagClass}">${esc(tag)}</span><span>${esc(i.thread)}</span>${evidenceCount(i) ? `<span>${esc(evidenceCount(i))}</span>` : ""}${i.blocks ? `<span>${esc(i.blocks)}</span>` : i.kind === "idea" ? "<span>no deadline</span>" : ""}<span>${ago(i.createdAt)}</span>${!urgentOf(i) ? '<span class="later">not urgent</span>' : ""}${i.notNowAt ? '<span class="later">not now</span>' : ""}</span></span>
+			<span class="meta">${riskChipHtml(i)}<span class="${tagClass}">${esc(tag)}</span><span>${esc(i.thread)}</span>${evidenceCount(i) ? `<span>${esc(evidenceCount(i))}</span>` : ""}${i.blocks ? `<span>${esc(i.blocks)}</span>` : i.kind === "idea" ? "<span>no deadline</span>" : ""}<span>${ago(i.createdAt)}</span>${!urgentOf(i) ? '<span class="later">not urgent</span>' : ""}${i.notNowAt ? '<span class="later">not now</span>' : ""}</span></span>
 			<span class="chev">${ICON.chev}</span></a>`;
 	};
 	// The urgent groups first, then the same kinds again under NOT URGENT: a question that can wait never sits among the urgent ones.
@@ -219,6 +220,65 @@ function evidenceHtml(i) {
 	</div>`;
 }
 
+// ---- risk radar and tradeoffs (src/core/items/risk.ts, tradeoffs.ts) ----
+// Keep the drawing in step with inline.js (riskBlock, tradeoffTable). The server sends the radar's axes with their level words (riskView); there
+// is no overall score to show, only seven dots: low ok, medium warn, high danger. Tapping or focusing a dot reads it into the note under the radar.
+const riskChipHtml = (i) => (i.riskView?.flagged ? `<span class="t-risk">${esc(i.riskView.chip)}</span>` : "");
+// The radar from the server's geometry (src/risk/radar.ts): rings, spokes, labels, the shape, and one focusable dot per dimension.
+function radarSvg(r) {
+	const g = r.radar, n = (v) => Number(v), byKey = Object.fromEntries(r.axes.map((x) => [x.key, x]));
+	const parts = g.rings.map((p) => `<polygon class="ring" points="${esc(p)}"></polygon>`);
+	for (const s of g.spokes) {
+		parts.push(`<line class="axis" x1="${n(g.center.x)}" y1="${n(g.center.y)}" x2="${n(s.end.x)}" y2="${n(s.end.y)}"></line>`);
+		parts.push(`<text class="rlbl" x="${n(s.label.x)}" y="${n(s.label.y)}" text-anchor="${esc(s.label.anchor)}">${esc(s.label.text)}</text>`);
+	}
+	parts.push(`<polygon class="shape" points="${esc(g.shape)}"></polygon>`);
+	for (const d of g.dots) {
+		const x = byKey[d.key];
+		if (!x) continue;
+		parts.push(`<g class="rdot lv-${esc(x.level)}" tabindex="0" role="button" data-risk-dim="${esc(x.key)}" aria-label="${esc(`${x.label}: ${x.level}, ${x.words}. ${x.why}`)}"><circle class="hit" cx="${n(d.x)}" cy="${n(d.y)}" r="15"></circle><circle class="dotfill" cx="${n(d.x)}" cy="${n(d.y)}" r="6.5"></circle></g>`);
+	}
+	return `<svg class="radar" viewBox="${esc(g.viewBox)}" role="group" aria-label="Risk radar: seven dimensions, one dot each">${parts.join("")}</svg>`;
+}
+// The asker's recommendation, beside the radar: approve, reject or modify (with what to change), and why. Required on a flagged item.
+const REC_WORD = { approve: "Approve", reject: "Reject", modify: "Modify" };
+function recommendationHtml(i) {
+	const x = i.recommendation;
+	if (!x?.action) return "";
+	return `<div class="risk-rec rec-${esc(x.action)}"><span class="lbl">RECOMMENDATION</span><b>${esc(REC_WORD[x.action] || x.action)}</b>${x.modify ? `<span class="rec-modify">Change: ${esc(x.modify)}</span>` : ""}<span class="rec-why">${esc(x.why)}</span></div>`;
+}
+function riskHtml(i) {
+	const r = i.riskView;
+	if (!r?.axes?.length) return i.recommendation?.action ? `<div class="risk">${recommendationHtml(i)}</div>` : "";
+	const line = (x) => `<li class="lv-${esc(x.level)}" data-risk-line="${esc(x.key)}"><b>${esc(x.label)}</b> <span class="lvl">${esc(x.level)}</span> <span class="words">(${esc(x.words)})</span><span class="why">${esc(x.why)}</span></li>`;
+	return `<div class="risk${r.flagged ? " flagged" : ""}"><span class="lbl">RISK, AS THE THREAD DECLARED IT${r.flagged ? ` · <span class="t-risk">${esc(r.chip)}</span>` : ""}</span>
+		<div class="risk-body">${radarSvg(r)}<div class="risk-side">${recommendationHtml(i)}<p class="risk-note" aria-live="polite">Tap or focus a dot to read it.</p></div></div>
+		<details class="risk-list"><summary>All seven in words</summary><ul>${r.axes.map(line).join("")}</ul></details></div>`;
+}
+// A dot read into the note: the dimension, its level in words, and the thread's line why.
+function showRisk(dot) {
+	const i = current();
+	const x = i?.riskView?.axes?.find((a) => a.key === dot.dataset.riskDim);
+	const note = dot.closest(".risk")?.querySelector(".risk-note");
+	if (!x || !note) return;
+	note.innerHTML = `<b>${esc(x.label)}: ${esc(x.level)}</b> (${esc(x.words)}). ${esc(x.why)}`;
+	note.className = `risk-note lv-${x.level}`;
+	for (const d of dot.closest("svg").querySelectorAll(".rdot")) d.classList.toggle("on", d === dot);
+}
+// Rows are the options, columns the concerns the choice turns on (high = serves it best), the recommended option marked.
+const PIPS = { high: "●●●", medium: "●●○", low: "●○○" };
+function tradeoffHtml(i) {
+	const opts = i.options || [];
+	const first = opts.find((o) => o.tradeoffs);
+	if (!first) return "";
+	const concerns = Object.keys(first.tradeoffs);
+	const cell = (lvl) => `<td class="tv-${esc(lvl)}"><span class="pips" aria-hidden="true">${PIPS[lvl] || ""}</span><span class="tw"> ${esc(lvl)}</span></td>`;
+	const row = (o, k) => `<tr${k === i.recommended ? ' class="rec-row"' : ""}><th scope="row">${inlineHtml(o.label)}${k === i.recommended ? '<span class="rec">RECOMMENDED</span>' : ""}</th>${concerns.map((c) => cell(o.tradeoffs?.[c])).join("")}</tr>`;
+	return `<div class="tradeoffs"><span class="lbl">TRADEOFFS · how well each option serves each concern</span><div class="tscroll"><table class="ttable">
+		<thead><tr><th scope="col">Option</th>${concerns.map((c) => `<th scope="col">${esc(c)}</th>`).join("")}</tr></thead>
+		<tbody>${opts.map(row).join("")}</tbody></table></div></div>`;
+}
+
 function doesHtml(i) {
 	const pick = i.options[defaultPick(i)];
 	const settles = `Settles this question only. ${esc(i.thread)} hears “${inlineHtml(pick?.label ?? "")}”${S.note[i.id] ? " with your note" : ""}, and nothing else changes.`;
@@ -263,7 +323,7 @@ function detailHtml() {
 	const done = S.ideaTab ? 0 : S.done;
 	const pos = done + S.sel + 1, total = S.ideaTab ? v.length : S.total || v.length;
 	const mtop = `<div class="mtop"><a href="/" data-nav="/" aria-label="Back to decisions">${ICON.back}</a><span class="pos">${S.sel + 1} of ${v.length}</span><div class="bar" aria-hidden="true">${Array.from({ length: Math.min(total, 12) }, (_, k) => `<span class="${k < S.done ? "done" : k === pos - 1 ? "here" : ""}"></span>`).join("")}</div></div>`;
-	const head = `<div class="crumbs"><span class="chip ${i.kind}">${kind.chip}</span><span>${esc(i.thread)}</span><span>${agoLong(i.createdAt)}</span>${i.blocks ? `<span>${esc(i.blocks)}</span>` : ""}${link}</div>
+	const head = `<div class="crumbs"><span class="chip ${i.kind}">${kind.chip}</span>${riskChipHtml(i)}<span>${esc(i.thread)}</span><span>${agoLong(i.createdAt)}</span>${i.blocks ? `<span>${esc(i.blocks)}</span>` : ""}${link}</div>
 		<div class="headline"><h1>${esc(i.title)}</h1>${i.context ? contextHtml(i.context) : ""}${!i.secret && i.details ? `<details class="technical-details"><summary>Details</summary><pre>\n${esc(i.details)}</pre></details>` : ""}</div>`;
 	if (i.cardRequest && !i.secret) {
 		// A card pointer is never answered here: the card is acted on in its own thread. Dismiss stops tracking this item without answering the card.
@@ -285,8 +345,8 @@ function detailHtml() {
 		<span class="txt"><span class="lbl">${inlineHtml(o.label)}${k === i.recommended ? '<span class="rec">RECOMMENDED</span>' : ""}</span>${o.detail ? `<span class="det">${inlineHtml(o.detail)}</span>` : ""}</span>
 		${k < 9 ? `<span class="kbd">${k + 1}</span>` : ""}</label>`).join("");
 	const sl = shortLabel(plainLabel(i.options[pick]?.label ?? ""));
-	return `${mtop}<section class="detail" aria-label="Selected decision">${head}${evidenceHtml(i)}
-		<fieldset class="answer"><legend class="legend">YOUR ANSWER</legend>${opts}</fieldset>
+	return `${mtop}<section class="detail" aria-label="Selected decision">${head}${riskHtml(i)}${evidenceHtml(i)}
+		<fieldset class="answer"><legend class="legend">YOUR ANSWER</legend>${opts}</fieldset>${tradeoffHtml(i)}
 		<div class="note"><label for="note">Note to the thread (optional) <span class="kbd">R</span></label><textarea id="note" rows="2" placeholder="Anything the thread should know with your answer.">${esc(S.note[i.id] || "")}</textarea></div>
 		${doesHtml(i)}
 		${actionsHtml(i, true, `<button type="button" class="btn-answer lead" data-act="answer" ${S.busy ? "disabled" : ""}>Answer${sl ? ` ${esc(sl)}` : ""} <span class="kbd">Enter</span></button>${NOT_NOW_BTN}`)}
@@ -520,8 +580,9 @@ function render() { if (S.route === "rulings") renderRulings(); else renderQueue
 
 // ---- events ----
 app.addEventListener("click", (ev) => {
-	const t = ev.target.closest("[data-nav],[data-sel],[data-list],[data-filter],[data-act],[data-rfilter],[data-rsel],[data-ract],[data-cact],[data-snooze]");
+	const t = ev.target.closest("[data-nav],[data-sel],[data-list],[data-filter],[data-act],[data-rfilter],[data-rsel],[data-ract],[data-cact],[data-snooze],[data-risk-dim]");
 	if (!t) return;
+	if (t.dataset.riskDim) { showRisk(t); return; }
 	if (t.dataset.nav) { ev.preventDefault(); go(t.dataset.nav); return; }
 	if (t.dataset.sel !== undefined) {
 		ev.preventDefault();
@@ -549,6 +610,8 @@ app.addEventListener("click", (ev) => {
 	else if (a === "edit-wording") { const i = current(); S.editing[i.id] = true; render(); document.getElementById("wording")?.focus(); }
 	else if (a === "review-unconfirmed") { S.rfilter = "unconfirmed"; S.rsel = 0; render(); document.getElementById("rw")?.focus(); }
 });
+// A radar dot is read in place on the keyboard's focus (a tap is the click handler's); no render, so its focus stays.
+app.addEventListener("focusin", (ev) => { const d = ev.target.closest?.("[data-risk-dim]"); if (d?.dataset?.riskDim) showRisk(d); });
 app.addEventListener("change", (ev) => {
 	// Changing the pick on a card cancels any confirmation asked for: it was for the choice that was shown.
 	if (ev.target.dataset?.cid && ev.target.name?.startsWith("copt-")) { S.cpick[ev.target.dataset.cid] = Number(ev.target.value); delete S.carm[ev.target.dataset.cid]; render(); return; }
@@ -572,6 +635,8 @@ document.addEventListener("keydown", (ev) => {
 		return;
 	}
 	if (typing) return;
+	// A focused radar dot reads itself on Enter or Space; neither answers the question from there.
+	if (el?.dataset?.riskDim !== undefined && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); showRisk(el); return; }
 	const k = ev.key;
 	if (S.route === "rulings") {
 		const n = rvisible().length;

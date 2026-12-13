@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parseAsk } from "./ask-parse.ts";
 import { base, ID, inDays, mk, NOW, refuses } from "./testing/ask-fixtures.ts";
+import { RISK_LOW } from "./testing/risk-fixtures.ts";
 
 describe("proposedExpires on a question", () => {
 	test("a future date or date-time is kept on the item", () => {
@@ -62,7 +63,14 @@ describe("parseAsk: the fields", () => {
 		const bare = mk({});
 		for (const k of ["threadId", "blocks", "tag", "secret", "urgent", "notSettled", "recommended", "evidence"])
 			expect(bare).not.toHaveProperty(k);
-		const full = mk({ threadId: " th ", blocks: " b ", tag: " Approval ", notSettled: " why ", recommended: 1 });
+		const full = mk({
+			threadId: " th ",
+			blocks: " b ",
+			tag: " Approval ",
+			notSettled: " why ",
+			recommended: 1,
+			risk: RISK_LOW,
+		});
 		expect([full.threadId, full.blocks, full.tag, full.notSettled, full.recommended]).toEqual([
 			"th",
 			"b",
@@ -234,8 +242,8 @@ describe("parseAsk: urgency", () => {
 		const heard: string[] = [];
 		const keep = (o: Record<string, unknown>) => parseAsk({ ...base, ...o }, ID, NOW, (l) => heard.push(l));
 		for (const o of [
-			{ tag: "Approval" },
-			{ tag: "approval" },
+			{ tag: "Approval", risk: RISK_LOW },
+			{ tag: "approval", risk: RISK_LOW },
 			{ tag: "Secret", options: [], threadId: "th" },
 			{ secret: true, options: [], threadId: "th" },
 		])
@@ -248,8 +256,8 @@ describe("parseAsk: urgency", () => {
 		]);
 		heard.length = 0;
 		expect(keep({ tag: "Other", urgent: false }).urgent).toBe(false);
-		expect(keep({ tag: "Approval", urgent: true })).not.toHaveProperty("urgent");
-		expect(keep({ tag: "Approval" })).not.toHaveProperty("urgent");
+		expect(keep({ tag: "Approval", risk: RISK_LOW, urgent: true })).not.toHaveProperty("urgent");
+		expect(keep({ tag: "Approval", risk: RISK_LOW })).not.toHaveProperty("urgent");
 		expect(heard).toEqual([]);
 	});
 	test("without a warn function the note goes to stderr", () => {
@@ -257,7 +265,7 @@ describe("parseAsk: urgency", () => {
 		const was = console.error;
 		console.error = (...a: unknown[]) => void seen.push(...a);
 		try {
-			parseAsk({ ...base, tag: "Approval", urgent: false }, ID, NOW);
+			parseAsk({ ...base, tag: "Approval", risk: RISK_LOW, urgent: false }, ID, NOW);
 		} finally {
 			console.error = was;
 		}

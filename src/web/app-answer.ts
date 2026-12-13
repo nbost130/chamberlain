@@ -8,6 +8,7 @@ import { clearSnooze } from "../core/items/snooze.ts";
 import { ledgerEvents } from "../core/obs/ledger.ts";
 import { recordInForce, stageRulings } from "../core/ops/rulings.ts";
 import { expiresProblem, isExpired } from "../core/ops/rulings-expiry.ts";
+import { riskFlag } from "../risk/index.ts";
 import type { Ctx } from "./app-ctx.ts";
 import { INLINE_ANSWER_FIELDS } from "./app-http.ts";
 import { follow } from "./app-relay.ts";
@@ -197,7 +198,13 @@ async function acceptOne(ctx: Ctx, id: string): Promise<string | undefined> {
 	if (!i) return "no such item";
 	if (i.kind === "only-you") return "only you can answer this one";
 	if (!batchable(i) || i.recommended === undefined)
-		return i.secret ? "a secret" : i.status !== "open" ? "already answered" : "no recommendation";
+		return i.secret
+			? "a secret"
+			: i.status !== "open"
+				? "already answered"
+				: riskFlag(i.risk).flagged
+					? "a flagged risk declaration: answer it on its own"
+					: "no recommendation";
 	const r = await answer(ctx, id, { choice: i.recommended }, { by: "batch" });
 	return r.status === 200 ? undefined : String((r.body as { error?: string }).error);
 }

@@ -13,6 +13,7 @@ import { ranked } from "./core/items/questions-wake.ts";
 import { heldOpen } from "./core/ops/afk-held.ts";
 import { openStore } from "./core/store/sqlite-store.ts";
 import { dbPath, type Store } from "./core/store/store.ts";
+import { RISK_LOW } from "./testing/risk-fixtures.ts";
 
 type Dir = string;
 const scratch = (): Dir => {
@@ -76,8 +77,8 @@ describe("(a) everything that waits on the operator goes through the queue first
 	test('(1) "urgent": false on an approval or a secret is ignored with a note on stderr: it is filed urgent, and an approval goes on to its post', () => {
 		const d = scratch();
 		for (const [o, what] of [
-			[{ tag: "Approval", title: "Approve the payroll export" }, "an approval"],
-			[{ tag: "approval", title: "Approve the ledger rebuild" }, "an approval"],
+			[{ tag: "Approval", title: "Approve the payroll export", risk: RISK_LOW }, "an approval"],
+			[{ tag: "approval", title: "Approve the ledger rebuild", risk: RISK_LOW }, "an approval"],
 			[{ secret: true, options: [], threadId: "th", title: "Paste the payroll API key" }, "a secret"],
 			[{ tag: "Secret", options: [], threadId: "th", title: "Rotate the vendor key" }, "a secret"],
 		] as const) {
