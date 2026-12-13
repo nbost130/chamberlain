@@ -78,7 +78,8 @@ describe("the buttons along a card's bottom edge", () => {
 		expect(opt(dq, "Wait").className).toContain("sel");
 		expect(opt(dq, "Ship it").className).not.toContain("sel");
 		expect(answerBtn(dq).textContent).toBe("Wait");
-		expect(dq.all((e) => e.tag === "input")).toHaveLength(0);
+		// no input but the ruling offer's tick (unticked: nothing is saved)
+		expect(dq.all((e) => e.tag === "input").map((e) => [e.type, e.checked])).toEqual([["checkbox", false]]);
 		expect(dq.all((e) => e.tag === "textarea")[0]!.parent!.style.display).toBe("none");
 		expect(opt(dq, "Ship it").textContent).toBe("Ship ittoday");
 	});
@@ -142,7 +143,7 @@ describe("one tap is one request", () => {
 	test("Direction: the first tap opens a field in the same card and sends nothing; Send with no text says so; Send with text is the one request", async () => {
 		const { dq, posts } = view(() => ok({ ok: true, kind: "direction" }));
 		await settle();
-		const field = dq.all((e) => e.tag === "textarea")[0]!;
+		const field = dq.all((e) => e.tag === "textarea" && e.attrs["aria-label"] === "Direction for the thread")[0]!;
 		await tap(dq, "Direction");
 		expect(field.parent!.style.display).toBe("");
 		expect(posts()).toEqual([]);

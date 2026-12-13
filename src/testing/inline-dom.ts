@@ -123,6 +123,8 @@ export function run(
 		window?: unknown;
 		/** The shell has no `#dq` root: the view makes its own on the body (the returned element is that one). */
 		noRoot?: boolean;
+		/** Every call goes to this server instead (a real app): `queue`, `recent` and `post` are not asked. */
+		serve?: (req: Request) => Promise<Response>;
 	} = {},
 ) {
 	const body = new El("body");
@@ -144,6 +146,17 @@ export function run(
 			path: new URL(url).pathname,
 			...(init?.body ? { body: JSON.parse(init.body) } : {}),
 		});
+		if (o.serve) {
+			const res = await o.serve(
+				new Request(url, {
+					method: init?.method ?? "GET",
+					headers: { host: new URL(url).host, ...(init?.headers ?? {}) },
+					...(init?.body ? { body: init.body } : {}),
+				}),
+			);
+			const text = await res.text();
+			return { ok: res.ok, status: res.status, json: async () => JSON.parse(text) };
+		}
 		if (init?.method === "POST") await o.hold?.();
 		// A POST is answered by `post` when the test gives one (its status and body), else as every call is.
 		const posted =

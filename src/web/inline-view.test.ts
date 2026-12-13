@@ -216,7 +216,8 @@ test("a single-question view reads only the queue and recent answers, never /api
 	expect(dq.textContent).toContain("Answered: A.");
 	const open = run(() => ({ items: [item("x")] }), { src: "http://queue.test/inline.js?item=Q-ctx1", calls });
 	await settle();
-	expect(open.all((e) => e.tag === "textarea")).toHaveLength(1);
+	// one note box (Direction's), beside the ruling offer's wording
+	expect(open.all((e) => e.tag === "textarea" && e.attrs["aria-label"] === "Direction for the thread")).toHaveLength(1);
 	expect(calls.length).toBeGreaterThan(0);
 	expect(calls.every((c) => c.method === "GET" && INLINE_PATHS.has(c.path))).toBe(true);
 });

@@ -1,0 +1,137 @@
+/**
+ * The save-as-ruling offer, clicked through end to end (#178): the inline Decisions view, the full page's answer box and each item of a batch
+ * answer, each against a real app. After the click the stored ruling is read back, with its scope, from the store and from /api/rulings.
+ */
+import { describe, expect, test } from "bun:test";
+import { TOKEN_HEADER } from "../core/ops/capability.ts";
+import { readRulings } from "../core/ops/rulings.ts";
+import { type El, run, settle } from "../testing/inline-dom.ts";
+import { ORIGIN, realPage, useRulingOfferFixtures } from "../testing/web-ruling-offer-fixtures.ts";
+
+const { setup } = useRulingOfferFixtures();
+type S = ReturnType<typeof setup>;
+
+const stored = (s: S) => readRulings(s.store).map((r) => [r.status, r.decides, r.scope]);
+async function listed(s: S) {
+	const r = await s.app.fetch(
+		new Request(`${ORIGIN}/api/rulings`, {
+			headers: { host: "127.0.0.1:3791", origin: ORIGIN, [TOKEN_HEADER]: s.page },
+		}),
+	);
+	return ((await r.json()) as { rulings: { decides: string; scope: string }[] }).rulings.map((r) => [
+		r.decides,
+		r.scope,
+	]);
+}
+
+/** The card for one question in the inline view, found by its title. */
+const cardOf = (dq: El, id: string) =>
+	dq.all((e) => e.className.split(" ").includes("dq-card") && e.textContent.includes(`Question ${id}`))[0]!;
+const fire = async (e: El, ev: string) => {
+	for (const fn of e.listeners[ev] ?? []) await fn();
+	await settle();
+};
+
+describe("the inline Decisions view (the view key)", () => {
+	const open = async (s: S) => {
+		const dq = run(() => ({}), {
+			src: `${ORIGIN}/inline.js?view=decisions&k=${s.view}`,
+			serve: (req) => s.app.fetch(req),
+		});
+		await settle();
+		await settle();
+		return dq;
+	};
+
+	test("tick, edit the wording, pick this repo, answer: the ruling is stored with that wording and scope", async () => {
+		const s = setup();
+		const card = cardOf(await open(s), "Q-repo1");
+		expect(card.textContent).toContain("Save as a ruling: “Proposed for Q-repo1”");
+		const tick = card.all((e) => e.className === "dq-tick")[0]!;
+		tick.checked = true;
+		await fire(tick, "change");
+		card.all((e) => e.className === "dq-wording")[0]!.value = "Lead with a photo in acme/site";
+		const scope = card.all((e) => e.className === "dq-scope")[0]!;
+		expect(scope.value).toBe("repo:acme/site");
+		expect(scope.children.map((o) => [o.value, o.disabled])).toEqual([
+			["steward", false],
+			["repo:acme/site", false],
+			["everywhere", true],
+		]);
+		await fire(card.all((e) => e.className.split(" ").includes("dq-confirm"))[0]!, "click");
+		await settle();
+		expect(card.textContent).toContain("Saved ruling");
+		expect(stored(s)).toEqual([["in-force", "Lead with a photo in acme/site", "repo:acme/site"]]);
+		expect(await listed(s)).toEqual([["Lead with a photo in acme/site", "repo:acme/site"]]);
+	});
+
+	test("a question proposed for everywhere starts at Steward only here, and says to widen it on the full page", async () => {
+		const s = setup();
+		const card = cardOf(await open(s), "Q-wide");
+		expect(card.all((e) => e.className === "dq-scope")[0]!.value).toBe("steward");
+		expect(card.textContent).toContain("widen it on the full page");
+		const tick = card.all((e) => e.className === "dq-tick")[0]!;
+		tick.checked = true;
+		await fire(tick, "change");
+		await fire(card.all((e) => e.className.split(" ").includes("dq-confirm"))[0]!, "click");
+		await settle();
+		expect(stored(s)).toEqual([["in-force", "Proposed for Q-wide", "steward"]]);
+	});
+
+	test("unticked, the answer saves no ruling", async () => {
+		const s = setup();
+		const card = cardOf(await open(s), "Q-plain");
+		await fire(card.all((e) => e.className.split(" ").includes("dq-confirm"))[0]!, "click");
+		await settle();
+		expect(card.textContent).toContain("Answered");
+		expect(stored(s)).toEqual([]);
+	});
+});
+
+describe("the full page (the page's own key)", () => {
+	test("the answer box: tick, pick Everywhere, answer: stored everywhere", async () => {
+		const s = setup();
+		const p = await realPage((req) => s.app.fetch(req), s.page);
+		expect(p.html()).toContain('id="scope"');
+		await p.change({ id: "save", checked: true });
+		await p.change({ id: "scope", value: "everywhere" });
+		await p.act("answer");
+		const [r] = readRulings(s.store);
+		expect([r?.status, r?.scope]).toEqual(["in-force", "everywhere"]);
+		expect((await listed(s)).map((x) => x[1])).toEqual(["everywhere"]);
+	});
+
+	test("a batch answer: each item offers the save with its scope; only the ticked ones are saved, each with the scope picked", async () => {
+		const s = setup();
+		const p = await realPage((req) => s.app.fetch(req), s.page);
+		await p.act("accept-all");
+		const panel = p.html();
+		expect(panel).toContain('id="batch"');
+		for (const id of ["Q-repo1", "Q-plain", "Q-wide"]) expect(panel).toContain(`data-bsave="${id}"`);
+		expect(panel).toContain('<option value="repo:acme/site" selected>');
+		await p.change({ dataset: { bsave: "Q-repo1" }, checked: true });
+		await p.input({ dataset: { bwording: "Q-repo1" }, value: "Photos lead in acme/site" });
+		await p.change({ dataset: { bscope: "Q-wide" }, value: "everywhere" });
+		await p.act("batch-go");
+		expect(
+			readRulings(s.store)
+				.map((r) => [r.decides, r.scope])
+				.sort(),
+		).toEqual([
+			["Photos lead in acme/site", "repo:acme/site"],
+			["Proposed for Q-wide", "everywhere"],
+		]);
+		expect(p.html()).not.toContain('id="batch"');
+		expect((await listed(s)).length).toBe(2);
+	});
+
+	test("Cancel closes the batch review and sends nothing", async () => {
+		const s = setup();
+		const p = await realPage((req) => s.app.fetch(req), s.page);
+		await p.act("accept-all");
+		await p.change({ dataset: { bsave: "Q-plain" }, checked: true });
+		await p.act("batch-cancel");
+		expect(p.html()).not.toContain('id="batch"');
+		expect(stored(s)).toEqual([]);
+	});
+});

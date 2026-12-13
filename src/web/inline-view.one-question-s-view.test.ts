@@ -78,5 +78,6 @@ test("the view's script posts only to the view key's writes: answer, snooze, un-
 	const paths = [...source.matchAll(/post\(`([^`]*)`/g)].map((m) => m[1]!.replace(/\$\{[^}]*\}/g, "*"));
 	expect(paths).toEqual(["/api/items/*/*", "/api/cards/*/dismiss", "/api/cards/*/answer"]);
 	expect(source).not.toMatch(/\/(unsnooze|not-now|accept-all|confirm)\b/);
-	expect(source).not.toMatch(/api\/rulings\/|saveRuling|rulingWording/);
+	// a ruling is saved only with an answer (saveRuling rides on the answer's body); never through a ruling route
+	expect(source).not.toMatch(/api\/rulings\//);
 });
