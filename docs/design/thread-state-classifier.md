@@ -325,6 +325,13 @@ request, 32k for state plus any one question; a thread here uses under 2k.
   the writer has not yet checked or found something it needs to answer the question in `previous_message`?") is the first
   candidate, measured on fresh rows.
 
+## Other users of the provider
+
+The ruling auto-offer (`rulings.autoOffer`, #178, `src/core/ops/ruling-offer.ts`) asks this classifier's provider one more narrow
+question, outside the idle-thread bank: does the principal's own text state a lasting rule for future work? It reuses the provider,
+`allowTextToLeaveMachine`, the redaction and the daily budget defined here, sends only those words as the last message, and in `live`
+mode files a non-urgent `ruling` question; it never saves a ruling. Off by default, and off whenever this classifier's provider is `none`.
+
 ## Not in scope
 
 - Reading more of the thread than the last two messages.

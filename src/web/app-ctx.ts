@@ -1,9 +1,11 @@
 /** What the page's handlers run on: its dependencies, the context made from them, and how an item or card is shown. */
 import type { WaitingCard } from "../core/adapter/adapter-waiting.ts";
+import type { AutoOfferMode } from "../core/config/rulings-config.ts";
 import { type QuestionState, questionStates } from "../core/items/questions.ts";
 import { batchable } from "../core/items/questions-wake.ts";
 import { redactSecretCard, redactSecretFields } from "../core/items/secret-fields.ts";
 import type { Capability } from "../core/ops/capability.ts";
+import { type Heard, hearWords } from "../core/ops/ruling-offer.ts";
 import type { Clock } from "../core/ops/rulings.ts";
 import type { Store } from "../core/store/store.ts";
 import { riskView } from "../risk/index.ts";
@@ -37,6 +39,11 @@ export type AppDeps = {
 	testMode?: boolean;
 	/** The clock the confirmation challenges and the rulings (what has expired) use. Default Date.now; tests move it. */
 	now?: () => number;
+	/**
+	 * The ruling auto-offer's mode (`rulings.autoOffer.mode`, src/core/ops/ruling-offer.ts), read when the principal's words arrive. Absent or
+	 * "off": an answer's note and a Direction's text are kept nowhere for it. The page only keeps the words; the daemon does the asking.
+	 */
+	autoOffer?: () => AutoOfferMode;
 };
 
 /** What every part of one page shares: its deps, the one-change-at-a-time chain, the background tasks and the queue's reads. */
@@ -51,6 +58,8 @@ export type Ctx = {
 	clock: Clock;
 	/** Snooze, un-snooze, direction and dismiss (./queue-actions.ts). */
 	items: ReturnType<typeof createItemActions>;
+	/** The principal's words, kept for the ruling auto-offer when it is on (`AppDeps.autoOffer`); off, a no-op. */
+	hear: (h: Omit<Heard, "t">) => void;
 };
 
 export function makeCtx(d: AppDeps): Ctx {
@@ -69,6 +78,9 @@ export function makeCtx(d: AppDeps): Ctx {
 		q.finally(() => background.delete(q));
 	};
 	const clock: Clock = () => d.now?.() ?? Date.now();
+	const hear = (h: Omit<Heard, "t">) => {
+		hearWords(d.store, d.autoOffer?.() ?? "off", { ...h, t: clock() }, d.log);
+	};
 	return {
 		d,
 		serial,
@@ -78,7 +90,8 @@ export function makeCtx(d: AppDeps): Ctx {
 		// A snooze is read against the clock, so one whose time has passed is back on the active list.
 		state: () => questionStates(d.store, clock()),
 		clock,
-		items: createItemActions({ store: d.store, clock, log: d.log, serial }),
+		items: createItemActions({ store: d.store, clock, log: d.log, serial, hear }),
+		hear,
 	};
 }
 

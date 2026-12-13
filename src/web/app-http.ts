@@ -34,7 +34,7 @@ export const withSecurity = (r: Response) => {
  */
 const INLINE_READS = new Set(["/api/queue", "/api/recent", "/api/rulings"]);
 const INLINE_ANSWER = /^\/api\/items\/Q-[a-z0-9]{4,16}\/answer$/;
-export const INLINE_ANSWER_FIELDS = new Set(["choice", "note"]);
+export const INLINE_ANSWER_FIELDS = new Set(["choice", "note", "saveRuling", "rulingWording", "rulingScope"]);
 /** Pure: the verdict on a request from an inline frame, by method and path. */
 export function inlineVerdict(
 	method: string,

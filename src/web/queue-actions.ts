@@ -17,6 +17,7 @@ import { claimWake, enqueueClaim, PAGE, pageClaim, wokenBy } from "../core/items
 import { plainAnswer } from "../core/items/questions-wake.ts";
 import { clearSnooze, parseSnoozeUntil, snoozeQuestionAs, unsnoozeQuestion } from "../core/items/snooze.ts";
 import { closeHeldForItem } from "../core/ops/afk-held.ts";
+import type { Heard } from "../core/ops/ruling-offer.ts";
 import type { Store } from "../core/store/store.ts";
 
 /** A reply the page's API sends: its status and JSON body. */
@@ -77,7 +78,18 @@ export type ItemActionDeps = {
 	log: (event: string, data?: Record<string, unknown>) => void;
 	/** The app's one-change-at-a-time queue: two requests for the same item must not both see it open. */
 	serial: <T>(fn: () => T) => Promise<T>;
+	/** A Direction's text, kept for the ruling auto-offer when it is on (src/core/ops/ruling-offer.ts). */
+	hear?: (h: Omit<Heard, "t">) => void;
 };
+
+/** Where heard words were said: the item, its repository and its thread. */
+export const heardOn = (i: QuestionState) => ({
+	item: i.id,
+	...(i.repo ? { repo: i.repo } : {}),
+	thread: i.thread,
+	server: i.server,
+	...(i.threadId ? { threadId: i.threadId } : {}),
+});
 
 const stateOf = (d: ItemActionDeps, id: string) => questionStates(d.store, d.clock()).get(id);
 
@@ -96,7 +108,7 @@ function closeHolds(d: ItemActionDeps, id: string, kind: AnswerKind) {
 }
 
 /** Takes the item's one wake for a direction or a dismissal, in one transaction with its outbox row and the end of its snooze. */
-function claimSettled(d: ItemActionDeps, i: QuestionState, answer: Answer): Reply {
+function claimSettled(d: ItemActionDeps, i: QuestionState, answer: Answer, said?: string): Reply {
 	const claim = pageClaim(i, answer);
 	const kind = answer.kind ?? "dismissed";
 	const lost = d.store.tx(() => {
@@ -111,6 +123,9 @@ function claimSettled(d: ItemActionDeps, i: QuestionState, answer: Answer): Repl
 	crashPoint("committed");
 	d.log(kind === "direction" ? "directed" : "dismissed", { id: i.id, key: answer.key });
 	closeHolds(d, i.id, kind);
+	// A Direction is the principal's own words; a dismissal settles nothing, so it is never heard. It is heard as written, before the note's
+	// cut, so words over the limit are not heard at all rather than offered with their end cut off (hearWords).
+	if (kind === "direction" && answer.note && said) d.hear?.({ words: said, from: "direction", ...heardOn(i) });
 	return { status: 200, body: { ok: true, id: i.id, kind, recorded: true, to: "steward", wake: "queued" } };
 }
 
@@ -133,7 +148,7 @@ function settle(d: ItemActionDeps, act: Act, kind: AnswerKind, raw: unknown): Pr
 		const gate = kind === "dismissed" ? undismissable(i) : unsettleable(i);
 		const refused = gate ?? (held === undefined ? undefined : takenReply(held));
 		const answer = { ...plainAnswer(kind, i.id, given.note, new Date().toISOString()), key };
-		return refused ?? claimSettled(d, i, answer);
+		return refused ?? claimSettled(d, i, answer, typeof raw === "string" ? raw : undefined);
 	});
 }
 

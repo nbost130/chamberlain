@@ -12,10 +12,29 @@ import { CoreSteward } from "./engine-core-steward.ts";
 import { createHeartbeat } from "./engine-heartbeat.ts";
 import { createIdleParents } from "./engine-idle.ts";
 import { createPreparePr } from "./engine-prepare-pr.ts";
+import { createRulingsPasses } from "./engine-rulings.ts";
 import { clip, closeCardCommand } from "./engine-support.ts";
 import { createUndelivered } from "./engine-undelivered.ts";
 
 export abstract class CoreWork extends CoreSteward {
+	private rulingsPasses?: ReturnType<typeof createRulingsPasses>;
+
+	/** The rulings passes (engine-rulings.ts): until-closed retirements and the auto-offer. Built on first use. */
+	protected rulingsTick(): Promise<void> {
+		const { d } = this;
+		this.rulingsPasses ??= createRulingsPasses({
+			store: this.store,
+			conf: this.conf,
+			log: this.log,
+			now: () => d.relay?.now?.() ?? Date.now(),
+			...(d.gh ? { gh: d.gh } : {}),
+			alarm: this.alarm,
+			clearAlarm: this.clearAlarm,
+			...(d.classifierProvider ? { provider: d.classifierProvider } : {}),
+		});
+		return this.rulingsPasses.tick();
+	}
+
 	/** Question cards held for the principal (engine-active-hold.ts); an engine given no `activeHold` never holds one. */
 	protected makeActiveHold() {
 		return activeHoldFor(this, this.d, () => this.chamberlainSkip());
@@ -244,6 +263,7 @@ export abstract class CoreWork extends CoreSteward {
 		const failed = (event: Parameters<typeof log>[0], extra?: Record<string, unknown>) => (e: unknown) =>
 			log(event, { ...extra, error: String(e).slice(0, 200) });
 		checks.push(this.holdReconcileTick());
+		checks.push(this.rulingsTick());
 		this.drainDesk();
 		this.auditDesk();
 		if (!this.DRY && healthTick)

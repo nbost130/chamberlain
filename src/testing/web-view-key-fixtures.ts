@@ -122,7 +122,6 @@ export function useWebViewKeyFixtures() {
 		["POST", "/api/rulings/R1/retire", {}],
 		["POST", "/api/cards/C-0123456789ab/confirm", { choice: 0, sig: "s1" }],
 		["POST", "/api/cards/C-0123456789ab/answer", { choice: 0, sig: "s1", challenge: "x" }],
-		["POST", "/api/items/Q-abcd/answer", { choice: 0, saveRuling: true, rulingWording: "Always merge" }],
 		["POST", "/api/items/Q-abcd/answer", { choice: 0, by: "batch" }],
 		["GET", "/api/items/Q-abcd"],
 		["GET", "/"],

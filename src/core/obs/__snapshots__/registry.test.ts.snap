@@ -32,6 +32,15 @@ relay-error.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|
 gate-error.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
 gate-error.receiver: known(receiver) <- receiver
 rights-first-error.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
+rulings-until-closed.retired: int
+rulings-until-closed.live: int
+rulings-until-closed.failed: int
+rulings-until-closed-error.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
+ruling-offer.mode: enum(shadow|live)
+ruling-offer.outcome: enum(recorded|filed|skipped|one-off)
+ruling-offer.from: enum(answer-note|direction|relayed)
+ruling-offer.pct: int
+ruling-offer-error.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
 wake-debounced.held: int
 wake-debounced.forMs: int
 active-hold-held.server: known(server) <- server

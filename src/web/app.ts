@@ -3,7 +3,8 @@
  * touches the network or the clock comes in through deps, so the tests drive the real handler.
  */
 import { ranked } from "../core/items/questions-wake.ts";
-import { type AnswerIn, acceptAll, answer } from "./app-answer.ts";
+import { type AnswerIn, answer } from "./app-answer.ts";
+import { acceptAll } from "./app-batch.ts";
 import { type AppDeps, type Ctx, makeCtx } from "./app-ctx.ts";
 import { fail, inlineCors, withSecurity } from "./app-http.ts";
 import {
@@ -48,7 +49,7 @@ export function createApp(d: AppDeps) {
 	return {
 		fetch: (req: Request) => handle(ctx, req),
 		answer: (id: string, body: AnswerIn, by: "page" | "batch", inline = false) => answer(ctx, id, body, { by, inline }),
-		acceptAll: (ids: unknown) => acceptAll(ctx, ids),
+		acceptAll: (ids: unknown, rulings?: unknown) => acceptAll(ctx, ids, rulings),
 		recover: () => recover(ctx),
 		/** How many questions wait on the principal: the count the Decisions thread title shows. */
 		openCount: () =>

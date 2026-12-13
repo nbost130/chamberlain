@@ -200,7 +200,9 @@ export function answerWake(i: Question, a: Answer, why?: StewardWhy): string {
 			: []),
 		a.note ? `note: ${a.note}` : "note: none",
 		a.ruling
-			? `ruling: saved as ${a.ruling.id}, in force and confirmed by ${principal()}: ${a.ruling.decides}`
+			? a.ruling.proposed
+				? `ruling: proposed as ${a.ruling.id}, not in force until ${principal()} confirms it on the full page: ${a.ruling.decides}`
+				: `ruling: saved as ${a.ruling.id}, in force and confirmed by ${principal()}: ${a.ruling.decides}`
 			: "ruling: none saved; this answer settles this item only",
 		...(why ? [`route: to you, not straight to the thread (${why}): ${WHY_TEXT[why]}`] : []),
 		...(why && relay ? [`relay text for this option: ${relay}`] : []),

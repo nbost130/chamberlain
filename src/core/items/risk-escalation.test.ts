@@ -116,7 +116,7 @@ describe("never reroutes, never takes the item off the owner's queue", () => {
 				"core/items/questions.ts",
 				"core/items/risk.ts",
 				"core/steward/brief.ts",
-				"web/app-answer.ts",
+				"web/app-batch.ts",
 				"web/app-ctx.ts",
 			].sort(),
 		);

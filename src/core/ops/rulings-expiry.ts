@@ -1,5 +1,6 @@
 /** A ruling's expiry: the dates it may name, whether it has passed, and the checks on a ruling's options. */
 import type { Ruling, RulingOpts } from "./rulings.ts";
+import { parseScope, parseUntilClosed } from "./rulings-scope.ts";
 
 export const iso = (nowMs: number) => new Date(nowMs).toISOString();
 export const today = (nowMs: number) => iso(nowMs).slice(0, 10);
@@ -97,6 +98,8 @@ export function checkOpts(o: RulingOpts = {}, nowMs: number = Date.now()): Rulin
 		out.expires = e;
 	}
 	if (o.until?.trim()) out.until = o.until.trim();
+	if (o.untilClosed !== undefined) out.untilClosed = parseUntilClosed(o.untilClosed);
+	if (o.scope !== undefined) out.scope = parseScope(o.scope);
 	const ids = [...new Set((o.supersedes ?? []).map((x) => x.trim()).filter(Boolean))];
 	for (const id of ids) if (!/^R\d+$/.test(id)) throw Error(`supersedes takes ruling ids like R32, got "${id}"`);
 	if (ids.length) out.supersedes = ids;

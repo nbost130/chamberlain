@@ -1,10 +1,11 @@
 // The decision queue for T3's inline chat frames. The Steward renders only a two-line shell that loads this file, so
 // showing the queue costs it almost nothing; questions come live from /api/queue. Theme comes from T3's CSS variables.
 // This view holds only the VIEW key, and the SERVER enforces what that may do (src/web/view-key.ts): it may GET /api/queue, /api/recent and
-// /api/rulings, GET the evidence files a question it reads lists, and POST an item's answer (a choice, never a note), snooze, un-snooze, direction and
+// /api/rulings, GET the evidence files a question it reads lists, and POST an item's answer (a choice, never a note, and the offer to save it as a ruling, which
+// from here is only a proposal, at any scope, until the full page confirms it), snooze, un-snooze, direction and
 // dismiss, and nothing else. Everything acts in place, with no page change. A question's options are a choice list with one answer button under it
 // (pick, then answer: Nathan, 2026-11-17); every other button along a card's bottom edge, and on each row of the Snoozed tab, is one tap, one request. It never answers a card or an approval (those are answered on the card itself, in its thread, which its
-// link opens), never saves a ruling and never reads one item on its own. No link it shows is a dead end (src/web/inline-links.test.ts). Everything the full page SHOWS of a question, this view shows too (the parity test,
+// link opens), never saves a ruling except with an answer, and never reads one item on its own. No link it shows is a dead end (src/web/inline-links.test.ts). Everything the full page SHOWS of a question, this view shows too (the parity test,
 // src/web/inline-parity.test.ts, fails when the page shows a field this view does not).
 (() => {
 	const SRC = new URL(document.currentScript.src);
@@ -82,6 +83,7 @@
 @media(pointer:coarse){.dq-actions>.dq-btn,.dq-actions>.dq-pill,.dq-snz>.dq-btn,.dq-snz-own>.dq-btn,.dq-snz-own input{height:40px;line-height:38px}}
 .dq-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;border-top:1px solid var(--border);margin-top:2px;padding-top:12px}
 .dq-dir{display:flex;flex-direction:column;gap:8px}
+.dq-offer{display:flex;flex-direction:column;gap:8px}.dq-save{display:flex;align-items:flex-start;gap:8px;font-size:13px;min-height:32px}.dq-save input{margin-top:2px;width:18px;height:18px;accent-color:var(--warning)}.dq-offer-more{display:flex;flex-direction:column;gap:8px}.dq-scope{font:inherit;font-size:14px;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:var(--radius);padding:8px;min-height:44px;max-width:100%}
 .dq-risk-chip{align-self:flex-start;font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--destructive);border:1px solid color-mix(in srgb,var(--destructive) 50%,transparent);border-radius:999px;padding:2px 9px}
 .dq-risk{display:flex;flex-direction:column;gap:6px;border:1px solid var(--border);border-radius:var(--radius);padding:10px}.dq-risk.flagged{border-color:var(--destructive)}
 .dq-radar{width:100%;max-width:300px;height:auto;align-self:center;overflow:visible}.dq-radar .ring,.dq-radar .axis{fill:none;stroke:var(--border);stroke-width:1}
@@ -384,6 +386,33 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 	// thread link. Each of those is one tap, one request, no page change. Direction needs a note, so it opens a field in the same card and Send is the one
 	// tap after it. Every kind gets Dismiss (Nathan, 2026-11-15 #68). A secret and a card pointer are answered in their own thread: they get Snooze, Dismiss
 	// and the thread link, and never Direction. The card then says what happened (answered, snoozed, dismissed), or the error shows on it and the buttons come back.
+	// The offer to save the answer as a standing ruling, as the full page makes it: a box to tick, the wording, and who it binds. It is saved only when
+	// ticked, and only with the answer it rides on. This view's key is copied into the thread, so what it saves is a proposal at the wording and scope
+	// picked here, Everywhere included: it binds no one until the full page's Confirm (src/web/app-answer.ts, src/core/ops/rulings-scope.ts).
+	function rulingOffer(it) {
+		const box = el("div", "dq-rule dq-offer");
+		const lab = el("label", "dq-save");
+		const tick = el("input", "dq-tick"); tick.type = "checkbox"; tick.setAttribute("aria-label", "Save as a ruling");
+		lab.append(tick, el("span", "", it.proposedRuling ? `Save as a ruling: “${it.proposedRuling}”` : "Save a ruling with this answer"));
+		const more = el("div", "dq-offer-more"); more.style.display = "none";
+		const words = el("textarea", "dq-wording"); words.rows = 2; words.value = it.proposedRuling || ""; words.placeholder = "What the ruling decides"; words.setAttribute("aria-label", "Ruling wording");
+		const sel = el("select", "dq-scope"); sel.setAttribute("aria-label", "Who the ruling binds");
+		const can = [];
+		const opt = (v, text, off) => { const o = el("option", "", text); o.value = v; o.disabled = Boolean(off); sel.append(o); if (!off) can.push(v); };
+		opt("steward", "Applies to: Steward only");
+		if (it.repo) opt(`repo:${it.repo}`, `Applies to: this repo (${it.repo})`);
+		const p = it.proposedScope;
+		if (p && p.startsWith("repo:") && p !== `repo:${it.repo}`) opt(p, `Applies to: ${p.slice(5)}`);
+		opt("everywhere", "Applies to: everywhere, every agent");
+		sel.value = can.includes(p) ? p : "steward";
+		more.append(words, sel, el("div", "dq-meta", "Saved from here as a proposal: it binds no one until you confirm it on the full page."));
+		tick.addEventListener("change", () => { more.style.display = tick.checked ? "" : "none"; });
+		box.append(lab, more);
+		const lock = (on) => { tick.disabled = on; words.disabled = on; sel.disabled = on; };
+		const body = () => tick.checked ? { saveRuling: true, rulingWording: words.value.trim() || undefined, rulingScope: sel.value } : {};
+		return { node: box, body, lock };
+	}
+
 	function panel(it, c, settles) {
 		const msg = el("div", "dq-msg");
 		const row = el("div", "dq-actions");
@@ -395,11 +424,12 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 		dir.append(note, sendDir);
 		const taps = [];
 		let sending = false;
-		const lock = (on) => { sending = on; note.disabled = on; sendDir.disabled = on; for (const b of taps) b.disabled = on; };
+		const offer = settles && it.options?.length ? rulingOffer(it) : null;
+		const lock = (on) => { sending = on; note.disabled = on; sendDir.disabled = on; offer?.lock(on); for (const b of taps) b.disabled = on; };
 		const tell = (cls, text) => { msg.className = `dq-msg ${cls}`.trim(); msg.textContent = text; };
 		function done(text, extra, action) {
 			// A snoozed card stays on screen saying so, but is replaced by a live one if the question comes back (see waiting()).
-			c.dataset.answered = action === "snooze" ? "snoozed" : "1"; dir.remove(); more.remove(); pick?.remove();
+			c.dataset.answered = action === "snooze" ? "snoozed" : "1"; dir.remove(); more.remove(); pick?.remove(); offer?.node.remove();
 			const own = threadLink(it);
 			row.replaceChildren(...(own ? [own] : []), ...extra);
 			tell("dq-ok", text);
@@ -418,9 +448,9 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 				else { tell("dq-bad", r.b.error || `HTTP ${r.status}`); lock(false); }
 			} catch (e) { tell("dq-bad", `Could not send: ${e?.message ?? e}`); lock(false); }
 		}
-		const answered = (o) => (r) => `Answered: ${r.choice || o.label}. ${r.to === "thread" ? "Sent to its thread." : "Recorded; the wake to the Steward is queued."}`;
+		const answered = (o) => (r) => `Answered: ${r.choice || o.label}.${r.ruling ? ` ${r.proposed ? "Proposed" : "Saved"} ruling ${r.ruling} (${r.scope === "steward" || !r.scope ? "Steward only" : r.scope === "everywhere" ? "everywhere" : r.scope.replace(/^repo:/, "")})${r.proposed ? ": confirm it on the full page" : ""}.` : ""} ${r.to === "thread" ? "Sent to its thread." : "Recorded; the wake to the Steward is queued."}`;
 		const acts = [];
-		const pick = settles && it.options?.length ? picker(it.options, it.recommended, (i, o) => send("answer", { choice: i }, answered(o)), tell) : null;
+		const pick = settles && it.options?.length ? picker(it.options, it.recommended, (i, o) => send("answer", { choice: i, ...(offer ? offer.body() : {}) }, answered(o)), tell) : null;
 		if (pick) taps.push(...pick.taps);
 		const act = (b) => { taps.push(b); acts.push(b); };
 		const snoozed = (r) => `Snoozed. It returns ${returnsAt(r.until)}.`;
@@ -456,10 +486,13 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 		});
 		const own = threadLink(it);
 		row.append(...acts, ...(own ? [own] : []));
-		// The tradeoff table sits under the options, above the answer button, as on the full page.
+		// The tradeoff table sits under the options, as on the full page; the offer sits between them and the answer button: it is ticked before
+		// the tap that sends it.
+		const [choices, go] = pick ? pick.nodes : [];
 		const trade = pick ? tradeoffTable(it) : null;
-		const choice = pick ? (trade ? [pick.nodes[0], trade, pick.nodes[1]] : pick.nodes) : [];
-		return settles ? [...choice, msg, row, more, dir] : [msg, row, more];
+		return settles
+			? [...(choices ? [choices] : []), ...(trade ? [trade] : []), ...(offer ? [offer.node] : []), ...(go ? [go] : []), msg, row, more, dir]
+			: [msg, row, more];
 	}
 
 	// How long ago a question was asked, worded as the full page words it (app.js agoLong).
@@ -709,8 +742,7 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 			c.append(msg, row);
 			return c;
 		}
-		// The ruling the question proposes, as the full page shows it beside the answer. It is saved only there (the view key never saves a ruling).
-		if (it.proposedRuling) c.append(el("div", "dq-rule", `Proposed ruling: “${it.proposedRuling}”. Save it as a ruling on the full queue page.`));
+		// The ruling the question proposes rides in the save offer under the options (rulingOffer), as the full page shows it beside the answer.
 		c.append(...panel(it, c, true));
 		return c;
 	}
@@ -859,23 +891,41 @@ count.textContent = items.length ? `${items.length} waiting` : "clear";
 				if (!live.length) { panes.Rulings.replaceChildren(el("div", "dq-empty", "No rulings in force.")); return; }
 				panes.Rulings.replaceChildren(...live.map((x) => {
 					const row = el("div", "dq-row");
-					const meta = `${x.id} · ${x.expired ? `expired ${x.expires}` : x.status === "in-force" ? (x.confirmed ? "in force" : "in force, unconfirmed") : "proposed"}${x.cited ? ` · cited ${x.cited}×` : ""}`;
+					const meta = `${x.id} · ${x.expired ? `expired ${x.expires}` : x.status === "in-force" ? (x.confirmed ? "in force" : "in force, unconfirmed") : "proposed"}${x.cited ? ` · cited ${x.cited}×` : ""}${x.scope && x.scope !== "steward" ? ` · applies to ${x.scope === "everywhere" ? "every agent" : x.scope.replace(/^repo:/, "")}` : ""}${x.untilClosed ? ` · until ${x.untilClosed} closes` : ""}`;
 					row.append(el("div", "dq-meta", meta), el("div", "dq-ctx", x.decides));
 					return row;
 				}), el("div", "dq-meta", "Change a ruling on the queue page."));
 			} catch (e) { bad(panes.Rulings, e); }
 		}
+		const whenOf = (t) => (t ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+		// A ruling that retired by itself when its issue or PR closed (#178) shows in Recent with a link to that issue or PR.
+		function closedRow(x) {
+			const row = el("div", "dq-row");
+			const m = /^([^/#\s]+)\/([^/#\s]+)#(\d+)$/.exec(x.untilClosed || "");
+			const link = el("a", "dq-link", x.untilClosed || "its task");
+			if (m) { link.href = `https://github.com/${m[1]}/${m[2]}/issues/${m[3]}`; link.target = "_blank"; link.rel = "noopener"; }
+			const how = el("div", "dq-ctx");
+			how.append(el("span", "", "Retired by itself when "), link, el("span", "", " closed"));
+			row.append(el("div", "dq-meta", `${x.id} · ${whenOf(x.retiredAt)}`), el("div", "dq-l", x.decides), how);
+			return row;
+		}
 		async function recent() {
 			try {
 				const items = (await (await authFetch(`${BASE}/api/recent`, { cache: "no-store" })).json()).items || [];
-				if (!items.length) { panes.Recent.replaceChildren(el("div", "dq-empty", "Nothing answered yet.")); return; }
-				panes.Recent.replaceChildren(...items.map((it) => {
+				let closed = [];
+				try {
+					const rs = (await (await authFetch(`${BASE}/api/rulings`, { cache: "no-store" })).json()).rulings || [];
+					closed = rs.filter((x) => x.status === "retired" && x.retiredHow === "until-closed");
+				} catch { closed = []; }
+				if (!items.length && !closed.length) { panes.Recent.replaceChildren(el("div", "dq-empty", "Nothing answered yet.")); return; }
+				const rows = items.map((it) => {
 					const row = el("div", "dq-row");
-					const when = it.at ? new Date(it.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 					const how = it.status === "answered-on-card" ? "answered on its question card" : it.status === "dismissed" ? `dismissed${it.dismissal?.note ? ` · ${it.dismissal.note}` : ""}` : `${it.answer?.label ?? ""}${it.answer?.note ? ` · ${it.answer.note}` : ""}`;
-					row.append(el("div", "dq-meta", `${it.id} · ${when}`), el("div", "dq-l", it.title), el("div", "dq-ctx", how));
-					return row;
-				}));
+					row.append(el("div", "dq-meta", `${it.id} · ${whenOf(it.at)}`), el("div", "dq-l", it.title), el("div", "dq-ctx", how));
+					return { at: Date.parse(it.at) || 0, row };
+				});
+				for (const x of closed) rows.push({ at: Date.parse(x.retiredAt) || 0, row: closedRow(x) });
+				panes.Recent.replaceChildren(...rows.sort((a, b) => b.at - a.at).map((r) => r.row));
 			} catch (e) { bad(panes.Recent, e); }
 		}
 		const show = () => (queueTabs.has(tab) ? waiting() : tab === "Rulings" ? rulings() : recent());

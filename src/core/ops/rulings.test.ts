@@ -175,6 +175,7 @@ describe("concise cite lines shrink the rights rulings block", () => {
 				words: "60 opus session?!?!? What in the world???",
 				decides: "Watch fan-out and spend. Stay inside plan windows; no pay-per-token lane.",
 				source: "chat" as const,
+				scope: "steward" as const,
 				status: "in-force" as const,
 				confirmed: true,
 				history: [],
@@ -186,6 +187,7 @@ describe("concise cite lines shrink the rights rulings block", () => {
 				decides:
 					"One-way-door gates. Steward clears narrow kinds; Nathan keeps migrations, deps, visibility, new gate rules.",
 				source: "chat" as const,
+				scope: "steward" as const,
 				status: "in-force" as const,
 				confirmed: true,
 				history: [],
@@ -197,6 +199,7 @@ describe("concise cite lines shrink the rights rulings block", () => {
 				decides:
 					"For migration/auth Opus judges when Opus budget is tight, route the judge to Astra instead of Opus unless Nathan explicitly requests Opus.",
 				source: "chat" as const,
+				scope: "steward" as const,
 				status: "in-force" as const,
 				confirmed: true,
 				history: [],

@@ -220,10 +220,10 @@ describe("leaving force for a housekeeping reason", () => {
 		});
 		const e = seeded();
 		retireRuling(e, "R1", { how: "expired", why: "the launch is over" });
-		retireRuling(e, "R2", { how: "repeat", why: "decision-rights.md already says this" });
+		retireRuling(e, "R2", { how: "until-closed", why: "acme/app#12 closed" });
 		expect(readRulings(e).map((r) => [r.retiredHow, r.retiredWhy])).toEqual([
 			["expired", "the launch is over"],
-			["repeat", "decision-rights.md already says this"],
+			["until-closed", "acme/app#12 closed"],
 		]);
 		const f = seeded();
 		retireRuling(f, "R1", { how: "superseded", why: "folded into R2", by: "R2" });

@@ -107,7 +107,6 @@ for (const [label, origin] of [
 			{ note: null },
 			{ note: "  " },
 			{ note: "x", saveRuling: false },
-			{ rulingWording: "x" },
 			{ by: "batch" },
 			{ key: "page" },
 			{ id: "Q-other" },
@@ -187,15 +186,15 @@ for (const [label, origin] of [
 				{ id: "Q-card", key: "view" },
 			]);
 		});
-		test("the answer's ledger row says the view key too, and a ruling field is still refused", async () => {
+		test("the answer's ledger row says the view key too, and a ruling it saves reaching everywhere is only a proposal", async () => {
 			const s = setup();
-			expect((await s.send("POST", "/api/items/Q-efgh/answer", h(s), { choice: 0, saveRuling: true })).status).toBe(
-				403,
-			);
-			expect((await s.send("POST", "/api/items/Q-efgh/answer", h(s), { choice: 0 })).status).toBe(200);
+			const everywhere = { choice: 0, saveRuling: true, rulingWording: "x", rulingScope: "everywhere" };
+			expect((await s.send("POST", "/api/items/Q-efgh/answer", h(s), everywhere)).status).toBe(200);
 			await s.app.idle();
 			expect(dataOf(obsFor(s.store), "question.answered")).toMatchObject([{ key: "view", by: "page" }]);
-			expect(readRulings(s.store)).toEqual([]);
+			expect(readRulings(s.store).map((r) => [r.status, r.confirmed, r.scope])).toEqual([
+				["proposed", false, "everywhere"],
+			]);
 		});
 		for (const [method, path, body] of REFUSED) {
 			test(`${method} ${path} ${body ? JSON.stringify(body).slice(0, 40) : ""} is refused (403 or 401) and nothing changes`, async () => {

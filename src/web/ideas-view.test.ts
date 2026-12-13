@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { askQuestion, getQuestion, QUEUE } from "../core/items/questions.ts";
 import { newToken } from "../core/ops/capability.ts";
+import { readRulings } from "../core/ops/rulings.ts";
 import { useWebQueueActionsFixtures } from "../testing/web-queue-actions-fixtures.ts";
 import { item, page } from "../testing/web-queue-actions-view-fixtures.ts";
 
@@ -51,10 +52,10 @@ test("the page and the view key read a legacy idea as silent and can record its 
 	});
 	expect(s.app.openCount()).toBe(1);
 	const route = "/api/items/Q-idea/answer";
-	expect((await s.call("POST", route, { origin: "null", key, body: { choice: 0, saveRuling: true } })).status).toBe(
-		403,
-	);
-	expect((await s.call("POST", route, { origin: "null", key, body: { choice: 0 } })).status).toBe(200);
+	const everywhere = { choice: 0, saveRuling: true, rulingWording: "x", rulingScope: "everywhere" };
+	// The view key's save reaching everywhere is only a proposal: in force only once the full page confirms it.
+	expect((await s.call("POST", route, { origin: "null", key, body: everywhere })).status).toBe(200);
+	expect(readRulings(s.store).map((r) => [r.status, r.scope])).toEqual([["proposed", "everywhere"]]);
 	expect(getQuestion(s.store, idea.id)?.answer).toMatchObject({ label: "Approve", key: "view" });
 	expect(sent).toEqual([]);
 	expect(wakes(s)[0]?.message).toContain("file an issue and link any predecessor as blocked-by");

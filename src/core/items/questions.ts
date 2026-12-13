@@ -8,6 +8,7 @@
 import { randomBytes } from "node:crypto";
 import { type Recommendation, type RiskDeclaration, riskFlag } from "../../risk/index.ts";
 import { ledgerEvents } from "../obs/ledger.ts";
+import type { RulingScope } from "../ops/rulings-scope.ts";
 import type { ClaimRecord, EvidenceRow, Item, RelayRecord, Store } from "../store/store.ts";
 import type { Tradeoffs } from "./tradeoffs.ts";
 
@@ -38,6 +39,8 @@ export type Question = {
 	proposedRuling?: string;
 	/** An ISO date or date-time the proposed ruling stops being in force; omitted for a standing one. */
 	proposedExpires?: string;
+	/** Who the proposed ruling should reach, as the asker guesses it (src/core/ops/rulings-scope.ts); the page's scope picker starts there. */
+	proposedScope?: RulingScope;
 	evidence?: Evidence[];
 	thread: string;
 	server: string;
@@ -86,7 +89,8 @@ export type Answer = {
 	choice: number;
 	label: string;
 	note?: string;
-	ruling?: { id: string; decides: string };
+	/** The ruling the answer saved; `proposed` when it was only proposed (the Decisions view's save) and waits for the full page's confirm. */
+	ruling?: { id: string; decides: string; scope?: RulingScope; proposed?: true };
 	by: "page" | "batch";
 	/** The key the answer was made with (a batch is the page's). */
 	key?: KeyUsed;

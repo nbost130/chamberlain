@@ -267,6 +267,21 @@ a.mini { color: var(--text); }
 	.snooze-panel { gap: 8px; }
 	.srow { padding: 12px 16px; }
 }
+/* Ruling scope picker (#178), and the batch review that opens before Accept all. */
+.scope { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text2); }
+.scope select { border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; padding: 6px 8px; min-height: 36px; max-width: 100%; }
+.batch-back { position: fixed; inset: 0; background: rgb(0 0 0 / .55); display: flex; align-items: flex-start; justify-content: center; padding: 24px 12px; overflow-y: auto; z-index: 50; }
+.batch { width: min(640px, 100%); border-radius: 12px; border: 1px solid var(--edge); background: var(--raise); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.batch h3 { margin: 0; font-size: 16px; }
+.batch .safe { margin: 0; font-size: 12px; color: var(--muted); }
+.blist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.brow { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.brow .btitle { font-weight: 600; font-size: 14px; }
+.brow .bpick { font-size: 13px; color: var(--text2); }
+.brow .rule { display: flex; flex-direction: column; gap: 6px; }
+.brow .rule label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.batch .btns { display: flex; gap: 10px; flex-wrap: wrap; }
+@media (max-width: 760px) { .batch-back { padding: 0; } .batch { border-radius: 0; min-height: 100%; } .scope { flex-wrap: wrap; } .scope select { min-height: 44px; } }
 
 /* ---- risk radar and tradeoff table (#177): no overall score, seven dots; readable at phone width ---- */
 .t-risk { color: var(--red); font-family: var(--mono); font-weight: 600; }

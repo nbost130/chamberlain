@@ -19,7 +19,8 @@
  *   - `viewKeyVerdict`: the request's route and method against the list (the origin gate and the key gate in ./app.ts);
  *   - `authorityOf`: who a request is, as the second lock inside each write route sees it;
  *   - `mayDo`: whether that authority may do one of the write actions (the lock inside the route).
- * The answer is held to its field list too (`VIEW_KEY_ANSWER_FIELDS`, checked in ./app-answer.ts): the view key's answer is a choice and nothing else.
+ * The answer is held to its field list too (`VIEW_KEY_ANSWER_FIELDS`, checked in ./app-answer.ts): the view key's answer is a choice and the
+ * save-as-a-ruling offer (which only proposes a ruling, never puts one in force), and nothing else.
  * `inlineVerdict` (./app.ts) is the OLD list, three reads and a plain answer, and still holds for the page key from a frame or with no Origin.
  */
 
@@ -31,8 +32,18 @@ export const VIEW_KEY_READS: ReadonlySet<string> = new Set(["/api/queue", "/api/
 export const VIEW_KEY_WRITES = ["answer", "snooze", "unsnooze", "direction", "dismiss"] as const;
 type ViewKeyWrite = (typeof VIEW_KEY_WRITES)[number];
 
-/** The one field a view-key answer may carry: the option chosen. Not a note (a note is a Direction, or written on the full page), not a ruling field. */
-export const VIEW_KEY_ANSWER_FIELDS: ReadonlySet<string> = new Set(["choice"]);
+/**
+ * The fields a view-key answer may carry: the option chosen, and the save-as-a-ruling offer (#178: its tick, its wording and its scope). Not a
+ * note (a note is a Direction, or written on the full page). A ruling saved with the view key is only a proposal, at the wording and scope it
+ * picked (any scope): the key is copied into the thread, where builders read it, so only the full page's Confirm, under the page's own key,
+ * puts it in force (./app-answer.ts `stagedRuling`; src/core/ops/rulings-scope.ts treats `view` as the Steward for anything in force).
+ */
+export const VIEW_KEY_ANSWER_FIELDS: ReadonlySet<string> = new Set([
+	"choice",
+	"saveRuling",
+	"rulingWording",
+	"rulingScope",
+]);
 
 /** `/open/<server>/<threadId>`: sends a device on to the thread's link (./thread-links.ts). The one page-shaped route the view key may GET. */
 export const OPEN_PATH = /^\/open\/[^/]+\/[^/]+$/;

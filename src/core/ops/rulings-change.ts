@@ -1,8 +1,9 @@
 /** Changes to a ruling already filed: confirm it, edit what it decides, retire it. */
 
 import type { Store } from "../store/store.ts";
-import { type Clock, type RetiredHow, type Ruling, updateRulings } from "./rulings.ts";
+import { type Clock, type RetiredHow, type Ruling, rescope, updateRulings } from "./rulings.ts";
 import { isExpired, iso } from "./rulings-expiry.ts";
+import { parseScope, type ScopeAuthority } from "./rulings-scope.ts";
 import { applySupersedes, logChange, supersedeCycle } from "./rulings-supersede.ts";
 
 function change(
@@ -20,15 +21,25 @@ function change(
 	});
 }
 
-/** Confirm from the rulings page: in force, confirmed, optionally with new wording for what it decides. An expired ruling can't be confirmed. */
-export const confirmRuling = (store: Store, id: string, decides?: string, clock: Clock = Date.now) =>
+/**
+ * Confirm from the rulings page: in force, confirmed, optionally with new wording for what it decides and a scope (the page's tap is the
+ * principal's own act, so it may set any scope). An expired ruling can't be confirmed.
+ */
+export const confirmRuling = (
+	store: Store,
+	id: string,
+	edit?: string | { decides?: string; scope?: string },
+	clock: Clock = Date.now,
+) =>
 	change(
 		store,
 		id,
 		(r) => {
+			const { decides, scope } = typeof edit === "object" ? edit : { decides: edit, scope: undefined };
 			const nowMs = clock();
 			if (r.status === "retired") throw Error(`${id} is retired`);
 			if (isExpired(r, nowMs)) throw Error(`${id} expired on ${r.expires}`);
+			if (scope !== undefined) rescope(r, parseScope(scope), { by: "owner" }, nowMs);
 			const t = iso(nowMs);
 			if (decides?.trim() && decides.trim() !== r.decides) {
 				logChange(r, { t, what: "wording edited on the page", from: r.decides });
@@ -48,6 +59,22 @@ export const confirmRuling = (store: Store, id: string, decides?: string, clock:
 			applySupersedes(list, r, clock());
 		},
 	);
+
+/**
+ * A new scope for a ruling, live or proposed (a retired one keeps the scope it left force with). Narrowing is always allowed; widening is
+ * held to who asks (rulings-scope.ts): the page is the principal's act, `quoted` their words from chat, and the Steward alone may not widen.
+ */
+export const scopeRuling = (
+	store: Store,
+	id: string,
+	{ scope, ...who }: { scope: string; by: ScopeAuthority; quoted?: string },
+	clock: Clock = Date.now,
+) =>
+	change(store, id, (r) => {
+		if (r.status === "retired") throw Error(`${id} is retired`);
+		if (isExpired(r, clock())) throw Error(`${id} has expired`);
+		rescope(r, parseScope(scope), who, clock());
+	});
 
 /** New wording only. It changes nothing about whether the ruling is in force or confirmed. */
 export const editRuling = (store: Store, id: string, decides: string, clock: Clock = Date.now) =>
@@ -74,7 +101,7 @@ function retirementNote(how: RetiredHow, by: string | undefined, reason: string 
 
 /**
  * Takes a ruling out of force. The page uses "retired" and "only this once". The housekeeping reasons ("superseded",
- * "duplicate", "expired", "repeat") need `why`; a duplicate also names the ruling `by` it duplicates, and `by` must be
+ * "duplicate", "expired", "until-closed") need `why`; a duplicate also names the ruling `by` it duplicates, and `by` must be
  * another ruling that is still live. The record is never deleted.
  */
 export const retireRuling = (

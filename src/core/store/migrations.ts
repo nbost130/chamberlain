@@ -697,6 +697,34 @@ CREATE TABLE wake_command_left (
 );
 `,
 	},
+	{
+		version: 23,
+		name: "ruling scope and until-closed",
+		sql: `
+-- #178. scope: who a ruling reaches, 'steward' (the Steward alone, what every ruling so far has been), 'everywhere', or 'repo:<owner>/<name>'.
+-- Every existing row takes 'steward', so behaviour is unchanged, and gets one history line saying so. until_closed: an issue or PR
+-- ('<owner>/<repo>#<n>') the ruling lasts until; the daemon retires it as 'until-closed' once that is confirmed closed or merged.
+-- The housekeeping reasons change: 'until-closed' is added and 'repeat' (declared, never produced) is taken out. Only the two triggers that
+-- hold retired_reason to its values are replaced; the table is not rebuilt (see 11). A row still carrying 'repeat' could not be saved
+-- again under the new triggers, so any such row first becomes a plain retirement, its reason kept in retired_why and a history line.
+ALTER TABLE rulings ADD COLUMN scope TEXT NOT NULL DEFAULT 'steward'
+	CHECK (scope IN ('steward', 'everywhere') OR (scope GLOB 'repo:?*/?*' AND scope NOT GLOB '*[^A-Za-z0-9._/:-]*'));
+ALTER TABLE rulings ADD COLUMN until_closed TEXT CHECK (until_closed IS NULL OR until_closed GLOB '?*/?*#[1-9]*');
+UPDATE rulings SET history = json_insert(history, '$[#]',
+	json_object('t', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'what', 'scope steward (migration 23 added scopes; this ruling reaches the Steward alone, as before)'));
+DROP TRIGGER rulings_retired_reason_insert;
+DROP TRIGGER rulings_retired_reason_update;
+UPDATE rulings SET retired_why = COALESCE(retired_why, 'repeat of a rule the decision rights state'), retired_reason = NULL,
+	history = json_insert(history, '$[#]', json_object('t', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'what', 'retired as repeat; migration 23 keeps it retired, the reason in its note'))
+	WHERE retired_reason = 'repeat';
+CREATE TRIGGER rulings_retired_reason_insert BEFORE INSERT ON rulings
+	WHEN NEW.retired_reason IS NOT NULL AND (NEW.retired_reason NOT IN ('superseded', 'duplicate', 'expired', 'until-closed') OR NEW.retired_how IS NOT 'retired')
+BEGIN SELECT RAISE(ABORT, 'retired_reason must be superseded, duplicate, expired or until-closed, on a retired row'); END;
+CREATE TRIGGER rulings_retired_reason_update BEFORE UPDATE OF retired_reason, retired_how ON rulings
+	WHEN NEW.retired_reason IS NOT NULL AND (NEW.retired_reason NOT IN ('superseded', 'duplicate', 'expired', 'until-closed') OR NEW.retired_how IS NOT 'retired')
+BEGIN SELECT RAISE(ABORT, 'retired_reason must be superseded, duplicate, expired or until-closed, on a retired row'); END;
+`,
+	},
 ];
 const lastMigration = MIGRATIONS.at(-1);
 if (!lastMigration) throw Error("MIGRATIONS lists no migration");

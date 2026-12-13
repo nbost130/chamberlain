@@ -199,3 +199,6 @@ export function loadBank(conf: string, c: Pick<ClassifierConfig, "questions" | "
 		if (k !== "default" && !ids.has(k)) throw Error(`${W}.thresholds: "${k}" is not a question in the bank`);
 	return bank;
 }
+
+/** The send settings for a caller that sends only the last message: no title and no earlier message (the ruling auto-offer, #178). */
+export const lastMessageOnly = (c: ClassifierConfig) => ({ ...c.send, title: false, previousChars: 0 });

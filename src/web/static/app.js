@@ -10,12 +10,14 @@ const KINDS = [
 const DEFAULT_TAG = { "only-you": "Only you", product: "Review", ruling: "Ruling", idea: "Idea" };
 const S = {
 	route: "queue", items: [], ideas: [], inForce: 0, unconfirmed: 0, testMode: false, filter: "all", ideaTab: false, sel: 0,
-	pick: {}, note: {}, save: {}, wording: {}, editing: {}, busy: false, total: 0, done: 0,
+	pick: {}, note: {}, save: {}, wording: {}, scope: {}, editing: {}, busy: false, total: 0, done: 0,
+	// The batch review open before Accept all: per item, whether to save its ruling, the wording and the scope.
+	batch: undefined,
 	// Items put off until later (the Snoozed section, collapsed until opened), and which item has its snooze choices open.
 	snoozed: [], snoozedOpen: false, panel: {},
 	// Cards waiting in other threads, and the answer in progress on each: its pick, and the server's confirmation once one is asked for.
 	cards: [], cpick: {}, carm: {}, cbusy: {},
-	rulings: [], rfilter: "all", rsel: 0, rwording: {},
+	rulings: [], rfilter: "all", rsel: 0, rwording: {}, rscope: {},
 };
 const app = document.getElementById("app");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -220,6 +222,21 @@ function evidenceHtml(i) {
 	</div>`;
 }
 
+// A ruling's scope: who it binds. Steward only (the default), one repo's builders and butlers, or every agent everywhere.
+const SCOPE_TEXT = { steward: "Steward only", everywhere: "Everywhere, every agent" };
+const scopeLabel = (s) => SCOPE_TEXT[s] ?? (String(s).startsWith("repo:") ? `This repo: ${String(s).slice(5)}` : String(s));
+const scopeOf = (i) => S.scope[i.id] ?? i.proposedScope ?? "steward";
+function scopeChoices(i) {
+	const out = ["steward"];
+	if (i.repo) out.push(`repo:${i.repo}`);
+	const p = i.proposedScope;
+	if (p && !out.includes(p) && p !== "everywhere") out.push(p);
+	out.push("everywhere");
+	return out;
+}
+function scopeSelect(id, cur, choices, attrs = "") {
+	return `<label class="scope">Applies to <select id="${esc(id)}" ${attrs} aria-label="Who the ruling binds">${choices.map((c) => `<option value="${esc(c)}" ${c === cur ? "selected" : ""}>${esc(scopeLabel(c))}</option>`).join("")}</select></label>`;
+}
 // ---- risk radar and tradeoffs (src/core/items/risk.ts, tradeoffs.ts) ----
 // Keep the drawing in step with inline.js (riskBlock, tradeoffTable). The server sends the radar's axes with their level words (riskView); there
 // is no overall score to show, only seven dots: low ok, medium warn, high danger. Tapping or focusing a dot reads it into the note under the radar.
@@ -289,6 +306,7 @@ function doesHtml(i) {
 			<span class="why">${i.proposedRuling ? "I'd also save a standing ruling, so later questions like this don't come to you:" : "No ruling is proposed. You can write one, so later questions like this don't come to you:"}</span>
 			${editing ? `<textarea id="wording" rows="2" aria-label="Ruling wording" placeholder="What the ruling decides">${esc(wording)}</textarea>` : `<span class="quote">“${esc(wording)}”</span>`}
 			<div class="ctl"><label><input type="checkbox" id="save" ${S.save[i.id] ? "checked" : ""}> Save as a ruling <span class="kbd">S</span></label>
+			${scopeSelect("scope", scopeOf(i), scopeChoices(i))}
 			${i.proposedRuling && !S.editing[i.id] ? '<button type="button" class="linkbtn" data-act="edit-wording">Edit the wording</button>' : ""}
 			<span class="safe">Nothing is saved unless you check this.</span></div>
 		</div></div>`;
@@ -356,7 +374,7 @@ function detailHtml() {
 function renderQueue() {
 	const batch = visible().filter((i) => i.batchable).length;
 	app.className = `app ${S.route === "item" ? "on-item" : ""}`;
-	app.innerHTML = `${header()}<details><summary>${esc(S.health ? `Steward: ${S.health.verdict} · ${S.health.at}${Date.now() - Date.parse(S.health.at) > 2 * 3600_000 ? " · stale" : ""}` : "Steward health: awaiting first measurement")}</summary><pre>${esc(S.health?.report ?? "")}${S.overhead ? esc(`\n\nOverhead (24 h): ${S.overhead.line}${S.overhead.crossed.map((c) => `\nOver threshold: ${c}`).join("")}${S.overhead.open ? `\nInvestigation ${S.overhead.open} is open.` : ""}${S.overhead.unavailable.map((u) => `\nUnavailable: ${u}`).join("")}`) : ""}</pre></details><main class="main">${listHtml()}${detailHtml()}</main>${cardsHtml()}
+	app.innerHTML = `${header()}<details><summary>${esc(S.health ? `Steward: ${S.health.verdict} · ${S.health.at}${Date.now() - Date.parse(S.health.at) > 2 * 3600_000 ? " · stale" : ""}` : "Steward health: awaiting first measurement")}</summary><pre>${esc(S.health?.report ?? "")}${S.overhead ? esc(`\n\nOverhead (24 h): ${S.overhead.line}${S.overhead.crossed.map((c) => `\nOver threshold: ${c}`).join("")}${S.overhead.open ? `\nInvestigation ${S.overhead.open} is open.` : ""}${S.overhead.unavailable.map((u) => `\nUnavailable: ${u}`).join("")}`) : ""}</pre></details><main class="main">${listHtml()}${detailHtml()}</main>${cardsHtml()}${batchHtml()}
 		<footer class="hints"><span><span class="kbd">J</span> <span class="kbd">K</span> move</span><span><span class="kbd">1</span>–<span class="kbd">9</span> choose</span><span><span class="kbd">Enter</span> answer</span><span><span class="kbd">H</span> not now</span><span><span class="kbd">R</span> note</span><span><span class="kbd">S</span> save as ruling</span><span><span class="kbd">Shift</span> <span class="kbd">Enter</span> accept every recommendation</span><span class="right">Only-you items and secrets never batch</span></footer>
 		<footer class="mbar q-mbar"><button type="button" class="btn-primary" data-act="accept-all" ${batch ? "" : "disabled"}>Accept ${batch} recommendation${batch === 1 ? "" : "s"}</button></footer>`;
 }
@@ -367,10 +385,10 @@ async function answerCurrent() {
 	S.busy = true; render();
 	try {
 		const body = { choice: defaultPick(i), note: S.note[i.id] || undefined, saveRuling: Boolean(S.save[i.id]) };
-		if (S.save[i.id]) body.rulingWording = S.wording[i.id] ?? i.proposedRuling;
+		if (S.save[i.id]) { body.rulingWording = S.wording[i.id] ?? i.proposedRuling; body.rulingScope = scopeOf(i); }
 		const r = await api(`/api/items/${encodeURIComponent(i.id)}/answer`, body);
 		if (!S.ideaTab) S.done++;
-		toast(`Answered “${i.title}”${r.ruling ? `, and saved ruling ${r.ruling}` : ""}. ${r.to === "thread" ? "It goes straight to its thread." : "Recorded; the wake to the Steward is queued."}`);
+		toast(`Answered “${i.title}”${r.ruling ? `, and saved ruling ${r.ruling} (${scopeLabel(r.scope ?? "steward")})` : ""}. ${r.to === "thread" ? "It goes straight to its thread." : "Recorded; the wake to the Steward is queued."}`);
 		const onItem = S.route === "item";
 		S.busy = false;
 		await load();
@@ -429,16 +447,53 @@ async function notNow() {
 	if (!i) return;
 	try { await api(`/api/items/${encodeURIComponent(i.id)}/not-now`, {}); toast("Moved to the end of the queue."); await load(); } catch (e) { toast(e.message, true); }
 }
-async function acceptAll() {
-	const ids = visible().filter((i) => i.batchable).map((i) => i.id);
-	if (!ids.length) return;
-	if (!confirm(`Accept the recommended option on ${ids.length} decision${ids.length === 1 ? "" : "s"}? Only-you items and secrets are left for you, and no ruling is saved.`)) return;
+// Accept all opens a review first: each item's recommended answer, and for each one that proposes a ruling, the offer to save it with its
+// wording and scope. Nothing is saved unless its box is ticked. Only-you items and secrets never batch.
+function acceptAll() {
+	const items = visible().filter((i) => i.batchable);
+	if (!items.length) return;
+	S.batch = { ids: items.map((i) => i.id), save: {}, wording: {}, scope: {} };
+	render();
+	document.getElementById("batch")?.querySelector("button")?.focus();
+}
+const batchItems = () => (S.batch ? S.batch.ids.map((id) => S.items.find((i) => i.id === id)).filter(Boolean) : []);
+function batchRowHtml(i) {
+	const b = S.batch;
+	const pick = i.options[Number.isInteger(i.recommended) ? i.recommended : 0];
+	const wording = b.wording[i.id] ?? i.proposedRuling ?? "";
+	const offer = `<div class="rule"><label><input type="checkbox" data-bsave="${esc(i.id)}" ${b.save[i.id] ? "checked" : ""}> Save as a ruling</label>
+		<textarea rows="2" data-bwording="${esc(i.id)}" aria-label="Ruling wording for ${esc(i.title)}" placeholder="What the ruling decides">${esc(wording)}</textarea>
+		${scopeSelect(`bscope-${i.id}`, b.scope[i.id] ?? i.proposedScope ?? "steward", scopeChoices(i), `data-bscope="${esc(i.id)}"`)}</div>`;
+	return `<li class="brow"><div class="btitle">${inlineHtml(i.title)}</div><div class="bpick">Answer: “${inlineHtml(pick?.label ?? "")}”</div>${offer}</li>`;
+}
+function batchHtml() {
+	const items = batchItems();
+	if (!items.length) return "";
+	return `<div class="batch-back"><section id="batch" class="batch" role="dialog" aria-modal="true" aria-label="Accept recommendations">
+		<h3>Accept ${items.length} recommendation${items.length === 1 ? "" : "s"}</h3>
+		<p class="safe">Each item gets its recommended answer. A ruling is saved only where you tick it, with the scope you pick.</p>
+		<ul class="blist">${items.map(batchRowHtml).join("")}</ul>
+		<div class="btns"><button type="button" class="btn-primary" data-act="batch-go">Accept ${items.length}</button><button type="button" class="btn-sm" data-act="batch-cancel">Cancel</button></div>
+	</section></div>`;
+}
+async function batchGo() {
+	const b = S.batch;
+	if (!b || S.busy) return;
+	const rulings = {};
+	for (const i of batchItems()) {
+		if (!b.save[i.id]) continue;
+		rulings[i.id] = { wording: b.wording[i.id] ?? i.proposedRuling ?? "", scope: b.scope[i.id] ?? i.proposedScope ?? "steward" };
+	}
+	S.busy = true;
 	try {
-		const r = await api("/api/accept-all", { ids });
+		const r = await api("/api/accept-all", { ids: b.ids, ...(Object.keys(rulings).length ? { rulings } : {}) });
 		S.done += r.answered.length;
-		toast(`Accepted ${r.answered.length}.${r.skipped.length ? ` Left ${r.skipped.length} for you.` : ""}`);
+		S.batch = undefined;
+		const saved = Object.keys(rulings).filter((id) => r.answered.includes(id)).length;
+		toast(`Accepted ${r.answered.length}.${saved ? ` Saved ${saved} ruling${saved === 1 ? "" : "s"}.` : ""}${r.skipped.length ? ` Left ${r.skipped.length} for you.` : ""}`);
+		S.busy = false;
 		await load();
-	} catch (e) { toast(e.message, true); }
+	} catch (e) { S.busy = false; toast(e.message, true); render(); }
 }
 
 // ---- cards waiting in other threads ----
@@ -514,8 +569,9 @@ const rvisible = () => {
 	// Unconfirmed first, then newest.
 	return [...list].sort((a, b) => Number(a.confirmed) - Number(b.confirmed) || b.date.localeCompare(a.date) || Number(b.id.slice(1)) - Number(a.id.slice(1)));
 };
-const rretired = (r) => r.retiredHow === "only this once" ? "only this once" : r.retiredHow === "superseded" ? `superseded${r.supersededBy ? ` by ${r.supersededBy}` : ""}` : r.retiredHow === "duplicate" ? `duplicate${r.supersededBy ? ` of ${r.supersededBy}` : ""}` : r.retiredHow === "expired" || r.retiredHow === "repeat" ? r.retiredHow : "retired";
-const rbound = (r) => `${r.expires ? `expires ${r.expires}` : ""}${r.expires && r.until ? ", " : ""}${r.until ? `until ${r.until}` : ""}`;
+const rretired = (r) => r.retiredHow === "only this once" ? "only this once" : r.retiredHow === "superseded" ? `superseded${r.supersededBy ? ` by ${r.supersededBy}` : ""}` : r.retiredHow === "duplicate" ? `duplicate${r.supersededBy ? ` of ${r.supersededBy}` : ""}` : r.retiredHow === "expired" ? "expired" : r.retiredHow === "until-closed" ? `retired when ${r.untilClosed ?? "its task"} closed` : "retired";
+const rbound = (r) => [r.expires ? `expires ${r.expires}` : "", r.until ? `until ${r.until}` : "", r.untilClosed ? `until ${r.untilClosed} closes` : ""].filter(Boolean).join(", ");
+const rscopeChoices = (r) => [...new Set(["steward", ...(String(r.scope).startsWith("repo:") ? [r.scope] : []), "everywhere"])];
 const rstate = (r) => r.status === "retired" ? `<div class="state off">${esc(rretired(r))}</div>`
 	: r.expired ? `<div class="state warn">expired ${esc(r.expires)}</div>`
 	: r.status === "proposed" ? '<div class="state warn">proposed, not in force</div>' : r.confirmed ? '<div class="state">confirmed</div>' : '<div class="state warn">unconfirmed</div>';
@@ -530,7 +586,7 @@ function renderRulings() {
 	app.className = "app";
 	const rows = v.map((r, k) => `<tr class="r" data-rsel="${k}" aria-current="${k === S.rsel}">
 		<td><span class="rid">${esc(r.id)}</span>“${esc(r.words)}”<div class="date">${esc(r.date)}${rbound(r) ? ` · ${esc(rbound(r))}` : ""}</div></td>
-		<td class="dec">${esc(r.decides)}</td>
+		<td class="dec">${esc(r.decides)}${r.scope && r.scope !== "steward" ? `<div class="date">Applies to ${esc(scopeLabel(r.scope))}</div>` : ""}</td>
 		<td><span class="${r.source === "chat" ? "src-chat" : "src-card"}">${r.source === "chat" ? "Chat" : "Question-card answer"}</span>${rstate(r)}</td>
 		<td class="n mono ${r.cited ? "" : "zero"}">${r.cited || "–"}</td></tr>`).join("");
 	app.innerHTML = `<header class="top">
@@ -560,6 +616,7 @@ function rasideHtml(r) {
 		<div class="stack"><span class="from">${from}</span><span class="words">“${esc(r.words)}”</span></div>
 		<div class="stack"><label for="rw" class="from">${r.status === "retired" ? "What it decided" : "Wording I saved (edit before you confirm)"}</label>
 		<textarea id="rw" rows="4" ${r.status === "retired" ? "readonly" : ""}>${esc(wording)}</textarea></div>
+		<div class="stack">${r.status === "retired" ? `<span class="from">Applied to ${esc(scopeLabel(r.scope ?? "steward"))}</span>` : `${scopeSelect("rscope", S.rscope[r.id] ?? r.scope ?? "steward", rscopeChoices(r))}${(S.rscope[r.id] ?? r.scope) !== (r.scope ?? "steward") ? ' <button type="button" class="btn-sm" data-ract="scope">Change scope</button>' : ""}`}</div>
 		${r.status === "retired" && (r.retiredWhy || r.supersededBy) ? `<div class="stack"><span class="from">Why it left force: ${esc(rretired(r))}</span><span class="words">${esc(r.retiredWhy || "")}</span></div>` : ""}${rbound(r) ? `<div class="stack"><span class="from">Time-bound: ${esc(rbound(r))}</span></div>` : ""}
 		<div class="cites"><span class="lbl">Last cited${r.cited ? ` (${r.cited})` : ""}</span>${cites}</div>${btns}</aside>`;
 }
@@ -569,9 +626,11 @@ async function rulingAct(action) {
 	if (!r || r.status === "retired") return;
 	if (action === "retire" && !confirm(`Retire ${r.id}? It stops being a standing ruling.`)) return;
 	try {
-		await api(`/api/rulings/${encodeURIComponent(r.id)}/${action}`, { decides: S.rwording[r.id] ?? r.decides });
+		const scope = S.rscope[r.id];
+		await api(`/api/rulings/${encodeURIComponent(r.id)}/${action}`, { decides: S.rwording[r.id] ?? r.decides, ...(scope && scope !== r.scope ? { scope } : {}) });
 		delete S.rwording[r.id];
-		toast({ confirm: `${r.id} confirmed and in force.`, edit: `${r.id} wording saved.`, once: `${r.id} settled its one case and is no longer a ruling.`, retire: `${r.id} retired.` }[action]);
+		delete S.rscope[r.id];
+		toast({ confirm: `${r.id} confirmed and in force.`, edit: `${r.id} wording saved.`, scope: `${r.id} now applies to ${scopeLabel(scope ?? r.scope)}.`, once: `${r.id} settled its one case and is no longer a ruling.`, retire: `${r.id} retired.` }[action]);
 		await load();
 	} catch (e) { toast(e.message, true); }
 }
@@ -607,6 +666,8 @@ app.addEventListener("click", (ev) => {
 	else if (a === "unsnooze") unsnooze(t.dataset.id);
 	else if (a === "not-now") notNow();
 	else if (a === "accept-all") acceptAll();
+	else if (a === "batch-go") batchGo();
+	else if (a === "batch-cancel") { S.batch = undefined; render(); }
 	else if (a === "edit-wording") { const i = current(); S.editing[i.id] = true; render(); document.getElementById("wording")?.focus(); }
 	else if (a === "review-unconfirmed") { S.rfilter = "unconfirmed"; S.rsel = 0; render(); document.getElementById("rw")?.focus(); }
 });
@@ -618,12 +679,19 @@ app.addEventListener("change", (ev) => {
 	const i = current();
 	if (ev.target.name === "opt" && i) { S.pick[i.id] = Number(ev.target.value); render(); }
 	if (ev.target.id === "save" && i) { S.save[i.id] = ev.target.checked; }
+	// Picking a scope never ticks Save: saving a ruling is its own tap.
+	if (ev.target.id === "scope" && i) { S.scope[i.id] = ev.target.value; render(); }
+	if (ev.target.id === "rscope") { const r = rvisible()[S.rsel]; if (r) { S.rscope[r.id] = ev.target.value; render(); } }
+	const b = S.batch, d = ev.target.dataset ?? {};
+	if (b && d.bsave) b.save[d.bsave] = ev.target.checked;
+	if (b && d.bscope) { b.scope[d.bscope] = ev.target.value; render(); }
 });
 app.addEventListener("input", (ev) => {
 	const i = current();
 	if (ev.target.id === "note" && i) S.note[i.id] = ev.target.value;
 	if (ev.target.id === "wording" && i) S.wording[i.id] = ev.target.value;
 	if (ev.target.id === "rw") { const r = rvisible()[S.rsel]; if (r) S.rwording[r.id] = ev.target.value; }
+	if (S.batch && ev.target.dataset?.bwording) S.batch.wording[ev.target.dataset.bwording] = ev.target.value;
 });
 
 document.addEventListener("keydown", (ev) => {
@@ -634,6 +702,7 @@ document.addEventListener("keydown", (ev) => {
 		if (typing && ev.key === "Enter" && S.route !== "rulings") { ev.preventDefault(); answerCurrent(); }
 		return;
 	}
+	if (S.batch) { if (ev.key === "Escape") { S.batch = undefined; render(); } return; }
 	if (typing) return;
 	// A focused radar dot reads itself on Enter or Space; neither answers the question from there.
 	if (el?.dataset?.riskDim !== undefined && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); showRisk(el); return; }

@@ -89,7 +89,7 @@ describe("opening the database", () => {
 				["R2", "retired", "only this once"],
 			]);
 			const base = s.rulings.list()[0]!;
-			for (const how of ["retired", "only this once", "superseded", "duplicate", "expired", "repeat"] as const) {
+			for (const how of ["retired", "only this once", "superseded", "duplicate", "expired", "until-closed"] as const) {
 				s.rulings.save({ ...base, status: "retired", retiredHow: how, retiredWhy: "why" });
 				expect(s.rulings.list()[0]!.retiredHow).toBe(how);
 			}
@@ -105,6 +105,7 @@ describe("opening the database", () => {
 			words: "w",
 			decides: "d",
 			source: "chat",
+			scope: "steward",
 			status: "in-force",
 			confirmed: true,
 			history: [],
@@ -123,11 +124,11 @@ describe("opening the database", () => {
 			),
 		).toThrow(/retired_reason/);
 		db.exec(
-			"UPDATE rulings SET status = 'retired', retired_how = 'retired', retired_reason = 'repeat' WHERE id = 'R1'",
+			"UPDATE rulings SET status = 'retired', retired_how = 'retired', retired_reason = 'until-closed' WHERE id = 'R1'",
 		);
 		expect(db.query("SELECT retired_how, retired_reason FROM rulings").get()).toEqual({
 			retired_how: "retired",
-			retired_reason: "repeat",
+			retired_reason: "until-closed",
 		});
 		db.close();
 	});

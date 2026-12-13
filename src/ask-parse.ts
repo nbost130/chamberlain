@@ -4,6 +4,7 @@ import { parseAskRecommendation, parseAskRisk } from "./core/items/risk.ts";
 import { runIdsIn } from "./core/items/settled-text.ts";
 import { checkOptionQuality, parseTradeoffRow } from "./core/items/tradeoffs.ts";
 import { expiresProblem, isExpired } from "./core/ops/rulings-expiry.ts";
+import { parseScope, type RulingScope } from "./core/ops/rulings-scope.ts";
 import { SAFE_REPO } from "./core/overhead/config-names.ts";
 
 export const IMAGE = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
@@ -178,6 +179,17 @@ function parseEvidenceItem(x: unknown, i: number): Evidence {
 	};
 }
 
+/** `proposedScope`: the scope the page's picker starts from. It needs a proposed ruling; it is only a guess, never a widening. */
+function parseProposedScope(proposedRuling: string | undefined, raw: unknown): RulingScope | undefined {
+	if (raw === undefined) return undefined;
+	if (!proposedRuling) throw Error("ask: proposedScope needs a proposedRuling");
+	try {
+		return parseScope(raw);
+	} catch (e) {
+		throw Error(`ask: proposedScope ${(e as Error).message}`);
+	}
+}
+
 /** A time-bound proposed ruling needs the ruling, a real date, and a date that is not past. */
 function checkProposedExpiry(proposedRuling: string | undefined, proposedExpires: string | undefined): void {
 	if (!proposedExpires) return;
@@ -248,6 +260,7 @@ export function parseAsk(
 	const proposedRuling = optText(o, "proposedRuling");
 	const proposedExpires = optText(o, "proposedExpires");
 	checkProposedExpiry(proposedRuling, proposedExpires);
+	const proposedScope = parseProposedScope(proposedRuling, o.proposedScope);
 	checkSecretAsk(o, options, secret);
 	checkThreadRouting(o, options, secret);
 	if (o.urgent !== undefined && typeof o.urgent !== "boolean") throw Error('ask: "urgent" must be true or false');
@@ -265,6 +278,7 @@ export function parseAsk(
 		...when(recommended !== undefined, { recommended }),
 		...when(proposedRuling, { proposedRuling }),
 		...when(proposedExpires, { proposedExpires }),
+		...when(proposedScope, { proposedScope }),
 		...when(evidence.length, { evidence }),
 		thread: reqText(o, "thread"),
 		server: reqText(o, "server"),

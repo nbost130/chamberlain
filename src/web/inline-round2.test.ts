@@ -177,7 +177,7 @@ describe("the other snooze times, beside the one-tap Snooze", () => {
 		const { dq, calls } = view();
 		await settle();
 		await tap(dq, "▾");
-		const input = dq.all((e) => e.tag === "input")[0]!;
+		const input = dq.all((e) => e.tag === "input" && e.type === "datetime-local")[0]!;
 		input.value = "";
 		await tap(dq, "Set");
 		expect(dq.textContent).toContain("Pick a time in the future.");

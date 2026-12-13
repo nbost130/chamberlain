@@ -47,6 +47,7 @@ export const COMMANDS = {
 	loops: "src/core/ops/loops-cli.ts",
 	decided: "src/core/ops/decided.ts",
 	ruling: "src/core/ops/ruling.ts",
+	rulings: "src/core/ops/rulings-cli.ts",
 	butler: "src/core/ops/butler.ts",
 	migrate: "src/core/config/migrate.ts",
 	config: "src/core/config/config-cmd.ts",

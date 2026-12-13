@@ -15,8 +15,9 @@ import { loadServers, makeAdapter } from "../adapters/index.ts";
 import type { Adapter } from "../core/adapter/adapter.ts";
 import { has } from "../core/adapter/adapter-conformance.ts";
 import { CONF, STATE } from "../core/config/config.ts";
-import { readNamed } from "../core/config/layout.ts";
+import { cfg as configSection, readNamed } from "../core/config/layout.ts";
 import { startup } from "../core/config/migrate.ts";
+import { parseRulingsConfig } from "../core/config/rulings-config.ts";
 import type { ServerEntry } from "../core/config/servers.ts";
 import { type Logger, logFor } from "../core/log.ts";
 import { ensureToken, ensureViewKey, fileCapability } from "../core/ops/capability.ts";
@@ -127,6 +128,14 @@ function makeApp(
 		staticFiles: STATIC_FILES,
 		testMode: TEST,
 		mirror,
+		// The ruling auto-offer's mode, read when words arrive (a config change takes effect at once); unreadable reads as off.
+		autoOffer: () => {
+			try {
+				return parseRulingsConfig(configSection(CONF, "rulings")).autoOffer.mode;
+			} catch {
+				return "off";
+			}
+		},
 	});
 }
 

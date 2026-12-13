@@ -140,6 +140,7 @@ describe("events, state, rulings, butlers, away, decisions", () => {
 			words: "w",
 			decides: "d",
 			source: "chat" as const,
+			scope: "steward" as const,
 			status: "in-force" as const,
 			confirmed: true,
 			confirmedAt: "t",

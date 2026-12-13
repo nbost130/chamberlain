@@ -5,7 +5,7 @@
  *      evidence file and link the page points to, the inline card points to as well;
  *   2. the field list: every field app.js reads off a question, its evidence, its options or a card is either in the fixtures (so lock 1 tests it)
  *      or named below with the reason it is not shown. A field the page starts reading fails here until it is one or the other.
- * What the page does that the view key may not (save a ruling, a note with the answer, Not now, batch accept, answer a card) is not a field: the
+ * What the page does that the view key may not (a ruling that binds everywhere, a note with the answer, Not now, batch accept, answer a card) is not a field: the
  * server refuses those to the view key (src/web/view-key.ts), and the inline card says where they are done.
  */
 import { describe, expect, test } from "bun:test";
@@ -199,6 +199,9 @@ describe("the field list: every field the page reads is tested above, or named h
 		secret: "which panel the question gets",
 		cardRequest: "which panel the question gets",
 		recommended: "which option is marked recommended (filled on the inline card)",
+		repo: "builds the ruling scope picker's 'this repo' choice, as the inline offer does (rulingOffer)",
+		proposedScope:
+			"the scope picker's starting choice, as in the inline offer (rulingOffer; Everywhere is picked only on the page)",
 		test: "not a field: the `i` flag of a /…/i.test(…) regex",
 	};
 	const NOT_A_CARD: Record<string, string> = {
