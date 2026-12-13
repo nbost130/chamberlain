@@ -119,6 +119,58 @@ describe("who may widen", () => {
 		expect(() => parseScopeArgs(["R3", "everywhere", "--stated-in-chat", " "])).toThrow();
 		expect(() => parseScopeArgs(["3", "everywhere"])).toThrow();
 	});
+
+	const wideProposal = (store: ReturnType<typeof memStore>) =>
+		propose(store, { words: "Rebase daily", decides: "Rebase daily", opts: { scope: "everywhere" } }, clock);
+
+	test("restating a proposal for everywhere: the Steward alone may not put it in force there; nothing is written", () => {
+		const store = memStore();
+		const p = wideProposal(store);
+		expect(() => chat(store, "Rebase daily")).toThrow(/not widen/);
+		expect(() => chat(store, "Rebase daily", undefined, { by: "view" })).toThrow(/full page/);
+		expect(readRulings(store).map((r) => [r.id, r.status, r.scope])).toEqual([[p.id, "proposed", "everywhere"]]);
+	});
+
+	test("from chat, their words for the rule are not words for its reach: the guessed scope must be given again", () => {
+		const store = memStore();
+		const p = wideProposal(store);
+		const quoted = { by: "owner" as const, quoted: "rebase daily" };
+		expect(() => chat(store, "Rebase daily", undefined, quoted)).toThrow(/Steward guessed/);
+		expect(readRulings(store)[0]?.status).toBe("proposed");
+		const kept = chat(store, "Rebase daily", "steward", quoted);
+		expect([kept.id, kept.status, kept.scope]).toEqual([p.id, "in-force", "steward"]);
+	});
+
+	test("a page tap (the owner, no quote) puts the proposal in force at the scope it showed", () => {
+		const store = memStore();
+		wideProposal(store);
+		const r = chat(store, "Rebase daily", undefined, { by: "owner" });
+		expect([r.status, r.scope]).toEqual(["in-force", "everywhere"]);
+	});
+
+	test("saving the same words for another repository adds a ruling there; the one in force for the first stays put", () => {
+		const store = memStore();
+		const owner = { by: "owner" as const };
+		const a = chat(store, "Photos first", "repo:acme/site", owner);
+		const b = chat(store, "Photos first", "repo:acme/api", owner);
+		expect(b.id).not.toBe(a.id);
+		expect(readRulings(store).map((r) => [r.id, r.scope])).toEqual([
+			[a.id, "repo:acme/site"],
+			[b.id, "repo:acme/api"],
+		]);
+		expect(chat(store, "Photos first", "repo:acme/site", owner).id).toBe(a.id);
+	});
+
+	test("an expired ruling keeps its scope: a change is refused", () => {
+		const store = memStore();
+		const r = addInForce(
+			store,
+			{ words: "Freeze", decides: "Freeze", source: "chat", how: "stated in chat", opts: { expires: "2026-12-01" } },
+			clock,
+		);
+		const later = () => Date.parse("2026-12-03T00:00:00Z");
+		expect(() => scopeRuling(store, r.id, { scope: "steward", by: "owner" }, later)).toThrow(/expired/);
+	});
 });
 
 describe("rulings --for", () => {

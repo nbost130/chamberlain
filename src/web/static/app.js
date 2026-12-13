@@ -617,11 +617,12 @@ app.addEventListener("change", (ev) => {
 	const i = current();
 	if (ev.target.name === "opt" && i) { S.pick[i.id] = Number(ev.target.value); render(); }
 	if (ev.target.id === "save" && i) { S.save[i.id] = ev.target.checked; }
-	if (ev.target.id === "scope" && i) { S.scope[i.id] = ev.target.value; S.save[i.id] = true; render(); }
+	// Picking a scope never ticks Save: saving a ruling is its own tap.
+	if (ev.target.id === "scope" && i) { S.scope[i.id] = ev.target.value; render(); }
 	if (ev.target.id === "rscope") { const r = rvisible()[S.rsel]; if (r) { S.rscope[r.id] = ev.target.value; render(); } }
 	const b = S.batch, d = ev.target.dataset ?? {};
 	if (b && d.bsave) b.save[d.bsave] = ev.target.checked;
-	if (b && d.bscope) { b.scope[d.bscope] = ev.target.value; b.save[d.bscope] = true; render(); }
+	if (b && d.bscope) { b.scope[d.bscope] = ev.target.value; render(); }
 });
 app.addEventListener("input", (ev) => {
 	const i = current();

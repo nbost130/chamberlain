@@ -555,18 +555,27 @@ whether to keep them as a standing ruling. **It never saves a ruling.** At most 
 It has **no provider of its own**: it asks one narrow question ("does this state a lasting rule for future work, rather than a one-off
 answer?") through the idle-thread classifier's provider, under that section's `allowTextToLeaveMachine`, redaction and daily budget
 (above). Only the words are sent, as the last message; no title, no earlier message. With the classifier's `provider` `"none"` the
-auto-offer is off whatever `mode` says. A failed call files nothing and drops the words: they are never offered on a guess.
+auto-offer is off whatever `mode` says. A failed call files nothing and drops the words: they are never offered on a guess (a failed
+call that was billed still counts against the day). The offer and the idle classifier take turns, never spending the budget at once.
+Words up to 4,000 characters (the longest note or Direction the page takes) are offered whole; longer words are not heard at all,
+never cut. The settled check compares the words themselves, not the offer's title.
 
 **Scope.** A ruling binds the Steward alone unless its scope says more: `<owner>/<repo>` for that repository's builders and butlers
 too, or `everywhere` for every agent. Widening a ruling is your own act: a tap on the full page, or the Steward's
 `--stated-in-chat` with your quoted words. The Steward may propose a scope and may narrow one, never widen it, and the Decisions view
-(whose key anyone reading the thread holds) may pick a repository but not `everywhere`. `chamberlain rulings --for <owner/repo>
+(whose key anyone reading the thread holds) may pick a repository but not `everywhere`. A proposal's scope is only the Steward's guess:
+putting one in force from chat needs the scope given again with `--scope` (your words for the rule are not words for its reach), and a
+blank or malformed scope on the page's confirm is refused rather than falling back to the guess. Saving the same words for a second
+repository adds a ruling there; it never moves the one in force for the first (`ruling scope <id>` moves one). Picking a scope never ticks
+Save. `chamberlain rulings --for <owner/repo>
 --render` gives a builder exactly the rulings that reach it, from the one rulings table.
 
 **Until closed.** A ruling with `untilClosed: "<owner>/<repo>#<n>"` lasts until that issue closes or that pull request is merged or
 closed. The daemon checks with the same GitHub reader as held items (`gh`, or `CHAMBERLAIN_GH`), at most every ten minutes, and retires
 the ruling as `until-closed` with what it saw. Only a confirmed close retires one: a lookup that fails leaves the ruling in force and
-raises the alarm `ruling-until-closed:<ref>`, cleared once the reference reads again.
+raises the alarm `ruling-until-closed:<ref>`, cleared once the reference reads again. A pass reads at most 20 references; past that,
+each pass starts after the last one the pass before it read, so every reference gets its turn. The retired ruling shows in the Decisions
+view's Recent tab with a link to the issue or PR.
 
 ### Email triage (optional)
 

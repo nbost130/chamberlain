@@ -18,10 +18,10 @@
 
 import type { Bank } from "../classifier/bank.ts";
 import { buildProvider } from "../classifier/classify.ts";
-import { countUsage, readDailyUsage, type UsageRun, utcDayStart } from "../classifier/classify-budget.ts";
+import { countUsage, inBudgetLane, readDailyUsage, type UsageRun, utcDayStart } from "../classifier/classify-budget.ts";
 import { short } from "../classifier/classify-shared.ts";
 import { type ClassifierConfig, lastMessageOnly, SENDS_TEXT } from "../classifier/config.ts";
-import type { Provider } from "../classifier/providers.ts";
+import { type Provider, ProviderError } from "../classifier/providers.ts";
 import { buildState, type HookRunner, runRedactHook, type SentState } from "../classifier/state.ts";
 import type { AutoOfferMode } from "../config/rulings-config.ts";
 import { askQuestion, newItemId, type Question, questionStates } from "../items/questions.ts";
@@ -63,8 +63,11 @@ export const VERDICTS_KEY = "ruling-offer:verdicts";
 /** How many heard entries wait at most (the oldest go first), and how many verdicts are kept. */
 const MAX_HEARD = 50;
 const MAX_VERDICTS = 100;
-/** The longest words asked about; the rest is cut. */
-const MAX_WORDS = 2000;
+/**
+ * The longest words heard: as long as the longest note or Direction the server takes, so a proposed ruling is always the whole of what
+ * was said. Longer words are not heard at all, never cut (a cut could drop a qualification). The classifier gets its own cut (send.lastChars).
+ */
+const MAX_WORDS = 4000;
 
 /** The one question, in the classifier's bank shape. `fires` is unused here: the probability alone decides. */
 const LASTING_RULE_ID = "lasting_rule";
@@ -87,8 +90,8 @@ const OFFER_BANK: Bank = [
  */
 export function hearWords(store: Store, mode: AutoOfferMode, h: Heard, log?: Log): boolean {
 	if (mode === "off") return false;
-	const words = h.words.trim().slice(0, MAX_WORDS);
-	if (!words) return false;
+	const words = h.words.trim();
+	if (!words || words.length > MAX_WORDS) return false;
 	try {
 		store.state.update<Heard[]>(HEARD_KEY, (prior) => [...(prior ?? []), { ...h, words }].slice(-MAX_HEARD));
 		return true;
@@ -172,7 +175,8 @@ function offerProblem(store: Store, q: Question, now: number): string | undefine
 	for (const o of questionStates(store).values())
 		if (o.status === "open" && o.proposedRuling && sameText(o.proposedRuling, words))
 			return `already offered on ${o.id}`;
-	const { matches } = findSettled(store, { title: q.title, context: q.context }, undefined, () => now);
+	// Matched on the rule's own words: the offer's title and context are the same boilerplate for every offer.
+	const { matches } = findSettled(store, { title: words }, undefined, () => now);
 	const m = matches[0];
 	return m ? `settled: ${m.source} ${m.id}` : undefined;
 }
@@ -202,11 +206,20 @@ type OfferRun = UsageRun & { provider: Provider; spent: number };
 async function judge(d: OfferDeps, run: OfferRun, h: Heard): Promise<OfferVerdict> {
 	const state = await stateOf(d, h, run.sends);
 	countUsage(run, 1, 0);
-	const r = await run.provider.classify(state, OFFER_BANK);
-	if (r.costUsd) {
-		run.spent += r.costUsd;
-		countUsage(run, 0, r.costUsd);
+	const spend = (usd: number | undefined) => {
+		if (!usd) return;
+		run.spent += usd;
+		countUsage(run, 0, usd);
+	};
+	let r: Awaited<ReturnType<Provider["classify"]>>;
+	try {
+		r = await run.provider.classify(state, OFFER_BANK);
+	} catch (e) {
+		// A failed call can still have been billed: its cost counts against the day, as the idle classifier counts it.
+		if (e instanceof ProviderError) spend(e.usage.costUsd);
+		throw e;
 	}
+	spend(r.costUsd);
 	const p = r.answers[LASTING_RULE_ID] ?? 0;
 	const t = d.classifier.thresholds;
 	const rule = p >= (t[LASTING_RULE_ID] ?? t.default ?? 0.5);
@@ -243,6 +256,12 @@ function providerFor(d: OfferDeps): Provider | undefined {
 export async function offerRulingsPass(d: OfferDeps): Promise<OfferResult> {
 	const out: OfferResult = { asked: 0, verdicts: [] };
 	if (d.mode === "off" || d.classifier.provider === "none") return out;
+	if (!d.store.state.get<Heard[]>(HEARD_KEY)?.length) return out;
+	return inBudgetLane(() => offerNow(d, out));
+}
+
+/** offerRulingsPass's pass, inside the budget lane it shares with the idle classifier. */
+async function offerNow(d: OfferDeps, out: OfferResult): Promise<OfferResult> {
 	const heard = d.store.state.get<Heard[]>(HEARD_KEY) ?? [];
 	if (!heard.length) return out;
 	const provider = providerFor(d);

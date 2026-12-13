@@ -2,9 +2,16 @@
 
 import type { Recorded, Ruling, RulingChange, RulingOpts } from "./rulings.ts";
 import { isExpired, iso } from "./rulings-expiry.ts";
+import type { RulingScope } from "./rulings-scope.ts";
 
 export const sameText = (a: string, b: string) =>
 	a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** The live rulings (proposed or in force, and not expired) with these exact words and this exact decision. */
+const liveWith = (list: Ruling[], words: string, decides: string, nowMs: number) =>
+	list.filter(
+		(r) => r.status !== "retired" && !isExpired(r, nowMs) && sameText(r.words, words) && sameText(r.decides, decides),
+	);
 
 /**
  * The ruling already held with these exact words and this exact decision, if any: one that is still live (proposed or in
@@ -16,9 +23,22 @@ export function findHeld(
 	decides: string,
 	nowMs: number = Date.now(),
 ): Ruling | undefined {
-	return list.find(
-		(r) => r.status !== "retired" && !isExpired(r, nowMs) && sameText(r.words, words) && sameText(r.decides, decides),
-	);
+	return liveWith(list, words, decides, nowMs)[0];
+}
+
+/**
+ * findHeld for a save that may name a scope: a ruling held at that scope comes first, then one not yet confirmed (the save confirms it at
+ * that scope). A confirmed ruling at another scope is not this one, so saving for one repository never moves a ruling out of another (only
+ * `ruling scope <id>` moves one). With no scope, findHeld.
+ */
+export function findHeldIn(
+	list: Ruling[],
+	{ words, decides, scope }: { words: string; decides: string; scope?: RulingScope | undefined },
+	nowMs: number = Date.now(),
+): Ruling | undefined {
+	const live = liveWith(list, words, decides, nowMs);
+	if (!scope) return live[0];
+	return live.find((r) => (r.scope ?? "steward") === scope) ?? live.find((r) => !r.confirmed);
 }
 
 /** In place: one more line in the ruling's history, which is started if it has none. */

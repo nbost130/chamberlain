@@ -782,17 +782,35 @@ count.textContent = items.length ? `${items.length} waiting` : "clear";
 				}), el("div", "dq-meta", "Change a ruling on the queue page."));
 			} catch (e) { bad(panes.Rulings, e); }
 		}
+		const whenOf = (t) => (t ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+		// A ruling that retired by itself when its issue or PR closed (#178) shows in Recent with a link to that issue or PR.
+		function closedRow(x) {
+			const row = el("div", "dq-row");
+			const m = /^([^/#\s]+)\/([^/#\s]+)#(\d+)$/.exec(x.untilClosed || "");
+			const link = el("a", "dq-link", x.untilClosed || "its task");
+			if (m) { link.href = `https://github.com/${m[1]}/${m[2]}/issues/${m[3]}`; link.target = "_blank"; link.rel = "noopener"; }
+			const how = el("div", "dq-ctx");
+			how.append(el("span", "", "Retired by itself when "), link, el("span", "", " closed"));
+			row.append(el("div", "dq-meta", `${x.id} · ${whenOf(x.retiredAt)}`), el("div", "dq-l", x.decides), how);
+			return row;
+		}
 		async function recent() {
 			try {
 				const items = (await (await authFetch(`${BASE}/api/recent`, { cache: "no-store" })).json()).items || [];
-				if (!items.length) { panes.Recent.replaceChildren(el("div", "dq-empty", "Nothing answered yet.")); return; }
-				panes.Recent.replaceChildren(...items.map((it) => {
+				let closed = [];
+				try {
+					const rs = (await (await authFetch(`${BASE}/api/rulings`, { cache: "no-store" })).json()).rulings || [];
+					closed = rs.filter((x) => x.status === "retired" && x.retiredHow === "until-closed");
+				} catch { closed = []; }
+				if (!items.length && !closed.length) { panes.Recent.replaceChildren(el("div", "dq-empty", "Nothing answered yet.")); return; }
+				const rows = items.map((it) => {
 					const row = el("div", "dq-row");
-					const when = it.at ? new Date(it.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 					const how = it.status === "answered-on-card" ? "answered on its question card" : it.status === "dismissed" ? `dismissed${it.dismissal?.note ? ` · ${it.dismissal.note}` : ""}` : `${it.answer?.label ?? ""}${it.answer?.note ? ` · ${it.answer.note}` : ""}`;
-					row.append(el("div", "dq-meta", `${it.id} · ${when}`), el("div", "dq-l", it.title), el("div", "dq-ctx", how));
-					return row;
-				}));
+					row.append(el("div", "dq-meta", `${it.id} · ${whenOf(it.at)}`), el("div", "dq-l", it.title), el("div", "dq-ctx", how));
+					return { at: Date.parse(it.at) || 0, row };
+				});
+				for (const x of closed) rows.push({ at: Date.parse(x.retiredAt) || 0, row: closedRow(x) });
+				panes.Recent.replaceChildren(...rows.sort((a, b) => b.at - a.at).map((r) => r.row));
 			} catch (e) { bad(panes.Recent, e); }
 		}
 		const show = () => (queueTabs.has(tab) ? waiting() : tab === "Rulings" ? rulings() : recent());

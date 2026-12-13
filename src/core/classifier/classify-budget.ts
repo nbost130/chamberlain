@@ -53,3 +53,15 @@ export function budgetLeft(run: Run): string | undefined {
 		return "budget: maxUsdPerDay spent until the next UTC day";
 	return undefined;
 }
+
+let lane: Promise<unknown> = Promise.resolve();
+/**
+ * Runs `pass` once every pass already queued has finished. The idle classifier and the ruling offer share one daily budget, and each reads
+ * the day's usage at its start: two passes at once could both see the last call free. Through here they never overlap (in the daemon, the
+ * budget's one writer). A pass that fails does not stop the next.
+ */
+export function inBudgetLane<T>(pass: () => Promise<T>): Promise<T> {
+	const run = lane.then(pass, pass);
+	lane = run.catch(() => undefined);
+	return run;
+}

@@ -21,7 +21,7 @@ import type { Log } from "../log.ts";
 import type { Store } from "../store/store.ts";
 import type { DispositionAction } from "../store/store-records.ts";
 import type { Bank } from "./bank.ts";
-import { budgetLeft, readDailyUsage, utcDayStart } from "./classify-budget.ts";
+import { budgetLeft, inBudgetLane, readDailyUsage, utcDayStart } from "./classify-budget.ts";
 import { classifyOne } from "./classify-one.ts";
 import { decide, decided, dispositionKey, keyOf, short, unknownOf } from "./classify-shared.ts";
 import { type ClassifierConfig, loadBank, SENDS_TEXT } from "./config.ts";
@@ -202,6 +202,16 @@ export async function classifyIdle(
 ): Promise<Map<string, Classified>> {
 	const out = new Map<string, Classified>();
 	if (c.provider === "none" || !threads.length) return out;
+	return inBudgetLane(() => classifyNow(threads, c, d, out));
+}
+
+/** classifyIdle's pass, inside the budget lane. */
+async function classifyNow(
+	threads: readonly ClassifyThread[],
+	c: ClassifierConfig,
+	d: ClassifyDeps,
+	out: Map<string, Classified>,
+): Promise<Map<string, Classified>> {
 	const started = start(threads, c, d, out);
 	if (!started) return out;
 	const run: Run = {

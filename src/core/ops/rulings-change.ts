@@ -72,6 +72,7 @@ export const scopeRuling = (
 ) =>
 	change(store, id, (r) => {
 		if (r.status === "retired") throw Error(`${id} is retired`);
+		if (isExpired(r, clock())) throw Error(`${id} has expired`);
 		rescope(r, parseScope(scope), who, clock());
 	});
 

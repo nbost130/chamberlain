@@ -11,13 +11,14 @@
 
 import type { Store } from "../store/store.ts";
 import { checkOpts, iso, today } from "./rulings-expiry.ts";
-import { checkScopeChange, type RulingScope, type ScopeAuthority } from "./rulings-scope.ts";
+import { checkScopeChange, type RulingScope, type ScopeAuthority, widens } from "./rulings-scope.ts";
 import {
 	adopt,
 	applySupersedes,
 	checkNoCycle,
 	checkSupersedes,
 	findHeld,
+	findHeldIn,
 	mergeSupersedes,
 	newSupersedes,
 	promote,
@@ -236,9 +237,18 @@ export function recordInForce(
 ): Recorded {
 	const o = checkOpts(opts, nowMs);
 	checkSupersedes(list, o);
-	const held = findHeld(list, words, decides, nowMs);
+	const held = findHeldIn(list, { words, decides, scope: o.scope }, nowMs);
 	if (held) {
 		checkNoCycle(list, held, newSupersedes(held, o));
+		// A proposal's scope is only the Steward's guess: put in force, it is a widening from the Steward like any other, and from chat it
+		// must be said again (their words for the rule are not words for its reach).
+		if (!o.scope && !held.confirmed && widens("steward", held.scope ?? "steward")) {
+			if (quoted !== undefined)
+				throw Error(
+					`${held.id} was proposed for ${held.scope}, a scope the Steward guessed: give --scope as their words set it`,
+				);
+			checkScopeChange("steward", held.scope ?? "steward", { by });
+		}
 		// A restatement that names a scope moves the held ruling to it, held to the same rule as any change of scope.
 		if (o.scope) rescope(held, o.scope, { by, ...(quoted !== undefined ? { quoted } : {}) }, nowMs);
 		promote(list, held, `${how} (was not yet confirmed)`, nowMs);

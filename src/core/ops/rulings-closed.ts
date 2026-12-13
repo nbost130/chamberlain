@@ -74,18 +74,34 @@ async function checkRef(d: ClosedDeps, ref: string, ids: string[], out: ClosedRe
 	}
 }
 
+/** Pure: the next `n` of `refs` (in sorted order) after `after`, wrapping round, so every reference gets its turn however many stay open. */
+export function nextRefs(refs: string[], after: string | undefined, n: number): string[] {
+	const sorted = [...refs].sort();
+	const start =
+		after === undefined
+			? 0
+			: Math.max(
+					0,
+					sorted.findIndex((r) => r > after),
+				);
+	return [...sorted.slice(start), ...sorted.slice(0, start)].slice(0, n);
+}
+
 /**
  * The pass: every live ruling with `untilClosed`, at most MAX_REFS references (each read once however many rulings name it), at most every
- * CLOSED_PASS_MS. Never throws for a reference: a failure is an alarm and the ruling stays in force.
+ * CLOSED_PASS_MS. Past MAX_REFS, each pass starts after the last reference the one before it read, so none waits forever behind open ones.
+ * Never throws for a reference: a failure is an alarm and the ruling stays in force.
  */
 export async function retireClosedRulings(d: ClosedDeps): Promise<ClosedResult> {
 	const out: ClosedResult = { ran: false, retired: [], live: [], failed: [] };
 	const by = waiting(d.store);
 	if (!by.size) return out;
-	const last = d.store.state.get<{ lastAt: number }>(STATE_KEY)?.lastAt ?? 0;
+	const prior = d.store.state.get<{ lastAt: number; lastRef?: string }>(STATE_KEY);
+	const last = prior?.lastAt ?? 0;
 	if (!d.force && d.now - last < CLOSED_PASS_MS && d.now >= last) return out;
-	d.store.state.set(STATE_KEY, { lastAt: d.now });
+	const refs = nextRefs([...by.keys()], prior?.lastRef, MAX_REFS);
+	d.store.state.set(STATE_KEY, { lastAt: d.now, ...(refs.length ? { lastRef: refs[refs.length - 1] } : {}) });
 	out.ran = true;
-	for (const [ref, ids] of [...by].slice(0, MAX_REFS)) await checkRef(d, ref, ids, out);
+	for (const ref of refs) await checkRef(d, ref, by.get(ref) ?? [], out);
 	return out;
 }

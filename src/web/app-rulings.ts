@@ -33,6 +33,9 @@ function changeRuling(ctx: Ctx, id: string, action: string, { decides, scope }: 
 
 export function rulingRoute(ctx: Ctx, id: string, action: string, body: Record<string, unknown>): Response {
 	const decides = typeof body.decides === "string" ? body.decides : undefined;
+	// A scope that is sent must be one: an empty or non-text scope never falls back to the one stored (a proposal's guess may be everywhere).
+	if (body.scope !== undefined && (typeof body.scope !== "string" || !body.scope.trim()))
+		return fail(400, "scope must be steward, everywhere or repo:<owner>/<name>");
 	const scope = typeof body.scope === "string" ? body.scope : undefined;
 	try {
 		const r = changeRuling(ctx, id, action, { decides, scope });

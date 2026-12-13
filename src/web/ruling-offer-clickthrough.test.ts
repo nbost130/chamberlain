@@ -4,9 +4,10 @@
  */
 import { describe, expect, test } from "bun:test";
 import { TOKEN_HEADER } from "../core/ops/capability.ts";
-import { readRulings } from "../core/ops/rulings.ts";
+import { addInForce, propose, readRulings } from "../core/ops/rulings.ts";
+import { retireRuling } from "../core/ops/rulings-change.ts";
 import { type El, run, settle } from "../testing/inline-dom.ts";
-import { ORIGIN, realPage, useRulingOfferFixtures } from "../testing/web-ruling-offer-fixtures.ts";
+import { HOST, ORIGIN, realPage, useRulingOfferFixtures } from "../testing/web-ruling-offer-fixtures.ts";
 
 const { setup } = useRulingOfferFixtures();
 type S = ReturnType<typeof setup>;
@@ -78,6 +79,25 @@ describe("the inline Decisions view (the view key)", () => {
 		expect(stored(s)).toEqual([["in-force", "Proposed for Q-wide", "steward"]]);
 	});
 
+	test("Recent shows a ruling that retired by itself when its issue closed, with a link to that issue", async () => {
+		const s = setup();
+		const r = addInForce(s.store, {
+			words: "hold the release",
+			decides: "Hold the release",
+			source: "chat",
+			how: "stated in chat",
+			opts: { untilClosed: "acme/site#12" },
+		});
+		retireRuling(s.store, r.id, { how: "until-closed", why: "issue acme/site#12 closed 2026-11-30T09:15Z" });
+		const dq = await open(s);
+		const tab = dq.all((e) => e.tag === "button" && e.textContent === "Recent")[0]!;
+		await fire(tab, "click");
+		await settle();
+		expect(dq.textContent).toContain("Hold the release");
+		const link = dq.all((e) => e.className === "dq-link")[0]!;
+		expect([link.textContent, link.href]).toEqual(["acme/site#12", "https://github.com/acme/site/issues/12"]);
+	});
+
 	test("unticked, the answer saves no ruling", async () => {
 		const s = setup();
 		const card = cardOf(await open(s), "Q-plain");
@@ -112,6 +132,7 @@ describe("the full page (the page's own key)", () => {
 		await p.change({ dataset: { bsave: "Q-repo1" }, checked: true });
 		await p.input({ dataset: { bwording: "Q-repo1" }, value: "Photos lead in acme/site" });
 		await p.change({ dataset: { bscope: "Q-wide" }, value: "everywhere" });
+		await p.change({ dataset: { bsave: "Q-wide" }, checked: true });
 		await p.act("batch-go");
 		expect(
 			readRulings(s.store)
@@ -123,6 +144,40 @@ describe("the full page (the page's own key)", () => {
 		]);
 		expect(p.html()).not.toContain('id="batch"');
 		expect((await listed(s)).length).toBe(2);
+	});
+
+	test("picking a scope never ticks Save: a scope change alone saves no ruling, in the answer box or a batch", async () => {
+		const s = setup();
+		const p = await realPage((req) => s.app.fetch(req), s.page);
+		await p.change({ id: "scope", value: "everywhere" });
+		await p.act("answer");
+		expect(stored(s)).toEqual([]);
+		await p.act("accept-all");
+		await p.change({ dataset: { bscope: "Q-wide" }, value: "everywhere" });
+		await p.act("batch-go");
+		expect(stored(s)).toEqual([]);
+	});
+
+	test("a confirm whose scope is sent empty or not as text is refused (400): the proposal waits, never taking its stored scope", async () => {
+		const s = setup();
+		const p = propose(s.store, { words: "Rebase daily", decides: "Rebase daily", opts: { scope: "everywhere" } });
+		for (const scope of ["", "  ", 7, null]) {
+			const r = await s.app.fetch(
+				new Request(`${ORIGIN}/api/rulings/${p.id}/confirm`, {
+					method: "POST",
+					headers: {
+						host: HOST,
+						origin: ORIGIN,
+						"content-type": "application/json",
+						"x-decision-queue": "1",
+						[TOKEN_HEADER]: s.page,
+					},
+					body: JSON.stringify({ scope }),
+				}),
+			);
+			expect(r.status).toBe(400);
+		}
+		expect(readRulings(s.store).map((r) => r.status)).toEqual(["proposed"]);
 	});
 
 	test("Cancel closes the batch review and sends nothing", async () => {

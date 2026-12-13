@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { fakeGh } from "../../testing/core-hold-reconcile-fixtures.ts";
 import { memStore } from "../../testing/store.ts";
 import { addInForce, readRulings } from "./rulings.ts";
-import { alarmKey, CLOSED_PASS_MS, retireClosedRulings } from "./rulings-closed.ts";
+import { alarmKey, CLOSED_PASS_MS, nextRefs, retireClosedRulings } from "./rulings-closed.ts";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
 const CLOSED = "2026-11-30T09:15:00Z";
@@ -106,5 +106,38 @@ describe("untilClosed", () => {
 		expect((await retireClosedRulings({ ...d, now: NOW + 1000 })).ran).toBe(false);
 		expect((await retireClosedRulings({ ...d, now: NOW + CLOSED_PASS_MS })).ran).toBe(true);
 		expect(calls).toHaveLength(2);
+	});
+
+	test("past 20 references, a later pass reads the 21st: a closed one retires though the first 20 stay open", async () => {
+		const store = memStore();
+		const ref = (n: number) => `acme/site#${100 + n}`;
+		const table: Record<string, unknown> = {};
+		for (let n = 1; n <= 21; n++) {
+			addInForce(
+				store,
+				{
+					words: `hold ${n}`,
+					decides: `Hold ${n}`,
+					source: "chat",
+					how: "stated in chat",
+					opts: { untilClosed: ref(n) },
+				},
+				() => NOW,
+			);
+			table[`repos/acme/site/issues/${100 + n}`] = n === 21 ? issue("closed", CLOSED) : issue("open");
+		}
+		const { gh } = fakeGh(table);
+		const d = { store, gh, now: NOW, force: true, alarm: () => {}, clearAlarm: () => {} };
+		const first = await retireClosedRulings(d);
+		expect([first.live.length, first.retired]).toEqual([20, []]);
+		const second = await retireClosedRulings(d);
+		expect(second.retired).toHaveLength(1);
+		expect(readRulings(store).find((r) => r.untilClosed === ref(21))?.status).toBe("retired");
+	});
+
+	test("nextRefs wraps round after the last one read", () => {
+		expect(nextRefs(["c", "a", "b"], undefined, 2)).toEqual(["a", "b"]);
+		expect(nextRefs(["c", "a", "b"], "b", 2)).toEqual(["c", "a"]);
+		expect(nextRefs(["a", "b"], "z", 5)).toEqual(["a", "b"]);
 	});
 });
