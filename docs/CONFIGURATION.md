@@ -38,7 +38,7 @@ One file per secret, in the T3 adapter's names. A `tokenFile` or `operateTokenFi
 | `compact-url` | optional | Webhook whose task prompt is `/compact`. Without it the daemon only alarms that the Steward is over its size. |
 | `desk-wake-url` | Alert Desk | The webhook bound to the Alert Desk thread. Without it the desk is off. |
 | `web-token` | the page: made on its first start | The page's capability token: 32 random bytes. Every request to the page must hold it. `chamberlain web link` prints the page link that carries it (it is never put in a Decisions post), `chamberlain web rotate-token` replaces it. See [web-access.md](web-access.md). |
-| `view-key` | the page: made on its first start | The view key: 32 random bytes, the only key a Decisions post carries. It is accepted only for its allowlist (three reads, an answer that is a choice only, snooze, un-snooze, direction and dismiss on a queue item, the answer to a question card, a view-only dismiss of any waiting card, the `GET /open/<server>/<threadId>` redirect to a thread's app link, which sets no cookie, and `GET /evidence/<id>/<name>` for a file the question lists: `src/web/view-key.ts`) and never for a cookie, a page load, other evidence, an approval's or goal's answer, a card's confirmation or a ruling. A start or `web rotate-token` never replaces it. See [web-access.md](web-access.md). |
+| `view-key` | the page: made on its first start | The view key: 32 random bytes, the only key a Decisions post carries. It is accepted only for its allowlist (three reads, an answer that is a choice only, snooze, un-snooze, direction and dismiss on a queue item, the answer to a question card, a view-only dismiss of any waiting card, the `GET /open/<server>/<threadId>` redirect to a thread's app link, which sets no cookie, and `GET /evidence/<id>/<name>` for a file the question lists: `src/web/view-key.ts`) and never for a cookie, a page load, other evidence, an approval's or goal's answer, a card's confirmation, a ruling route or a ruling that reaches everywhere (it may save one for the Steward or a repository with an answer). A start or `web rotate-token` never replaces it. See [web-access.md](web-access.md). |
 | `steward/<id>.wake`, `steward/<id>.compact` | switch-owned | Written by the successor during `chamberlain steward prepare`; immutable per switch. Shared `wake-url.steward` names are ignored. |
 
 After a migration a secret is read only from `secrets/`: a file written at the old path is never read (the daemon logs `config-legacy-reappeared`). Only a secret the migration never moved is still read from the config directory, with one `config-deprecated` line in the events log.
@@ -535,6 +535,39 @@ rows are kept past the 30-day retention as the next evaluation set. A bank file 
 (`human_asked`), `unless` other question ids (a `modifier` there holds a nudge while the thread is younger than the grace), and
 `rules` regular expressions or the builtins `@ask`, `@stall` and `@otherwise` for the `rules` provider.
 
+### Rulings: the auto-offer
+
+**`rulings.autoOffer`** is optional and **off by default**. Turned on, it watches for your own words that sound like a lasting rule
+(the note on an answer, the text of a Direction, and words the Steward relays from chat with `chamberlain rulings heard`) and asks
+whether to keep them as a standing ruling. **It never saves a ruling.** At most it files a `ruling` question that can wait
+(`urgent: false`), with your exact words as its proposed ruling and a guess at the scope; only your tap on "Save as a ruling" saves one.
+
+```json
+{ "rulings": { "autoOffer": { "mode": "shadow" } } }
+```
+
+| `mode` | What it does |
+| --- | --- |
+| `off` (default) | Nothing is heard (the page writes nothing) and the daemon makes **no model call**. |
+| `shadow` | Each heard entry is asked about and the verdict recorded (the event `ruling-offer` and a short list in the state table: the probability and where the words came from, never the words). Nothing is filed. |
+| `live` | A yes files the question, after the same hygiene as every question: words already held as a live ruling, or already offered on an open ruling question, are skipped, then the settled check runs, as `ask` does. |
+
+It has **no provider of its own**: it asks one narrow question ("does this state a lasting rule for future work, rather than a one-off
+answer?") through the idle-thread classifier's provider, under that section's `allowTextToLeaveMachine`, redaction and daily budget
+(above). Only the words are sent, as the last message; no title, no earlier message. With the classifier's `provider` `"none"` the
+auto-offer is off whatever `mode` says. A failed call files nothing and drops the words: they are never offered on a guess.
+
+**Scope.** A ruling binds the Steward alone unless its scope says more: `<owner>/<repo>` for that repository's builders and butlers
+too, or `everywhere` for every agent. Widening a ruling is your own act: a tap on the full page, or the Steward's
+`--stated-in-chat` with your quoted words. The Steward may propose a scope and may narrow one, never widen it, and the Decisions view
+(whose key anyone reading the thread holds) may pick a repository but not `everywhere`. `chamberlain rulings --for <owner/repo>
+--render` gives a builder exactly the rulings that reach it, from the one rulings table.
+
+**Until closed.** A ruling with `untilClosed: "<owner>/<repo>#<n>"` lasts until that issue closes or that pull request is merged or
+closed. The daemon checks with the same GitHub reader as held items (`gh`, or `CHAMBERLAIN_GH`), at most every ten minutes, and retires
+the ruling as `until-closed` with what it saw. Only a confirmed close retires one: a lookup that fails leaves the ruling in force and
+raises the alarm `ruling-until-closed:<ref>`, cleared once the reference reads again.
+
 ### Email triage (optional)
 
 **`mail`** is optional and **off by default**: without the section, or with `"provider": "none"`, Chamberlain runs exactly as it does
@@ -609,7 +642,7 @@ the state directory taken while the daemon is writing can catch the database and
 | table `items` | The one item system: sweep findings, decision-queue questions, alarms, the notification log of what already woke the Steward, what is held for your return. |
 | tables `claims`, `relays`, `evidence` | A question's answer flow: the one-wake claim (unique per item, carrying the wake text and its delivery id), the one direct send of a thread-routed answer, and rows pointing at its evidence files. |
 | tables `outbox`, `outbox_members`, `held_wakes`, `wake_tombstones` | The transactional outbox: one row per wake to send (`pending`, `delivered`, `dead_letter` or `cancelled`), the delivery ids each row carries (bound to that row for good), turn ends and sweeps held while the Steward is busy, which become one digest row, and one permanent tombstone per delivery id that was delivered or cancelled, which outlives retention of its row. |
-| tables `rulings`, `decisions`, `butlers`, `away` | The rulings ledger (with each ruling's expiry, what it supersedes and why it left force), the Steward's self-answers, the butler ledger and the away record. |
+| tables `rulings`, `decisions`, `butlers`, `away` | The rulings ledger (with each ruling's scope, expiry, the issue or PR it lasts until, what it supersedes and why it left force), the Steward's self-answers, the butler ledger and the away record. |
 | table `events` | The log: every wake, skip, alarm and answer. `chamberlain debug queue-waits` and the return brief read it with SQL. |
 | table `state` | Small named records: the sweep clock, what rights text the Steward last received, the latest health verdict, the heartbeat. |
 | table `migrations` | The schema's version history (see [ARCHITECTURE.md](ARCHITECTURE.md)). |
@@ -648,8 +681,10 @@ The standalone binary is one command, `chamberlain <name>`; from a checkout each
 | `chamberlain daemon` | you | The watcher, and the one process that sends wakes. One per state directory: a second exits 5. |
 | `chamberlain web [--test]` | you | The decision-queue page. `--test` serves fixture data on loopback and sends no wake. Every request needs the page's key ([web-access.md](web-access.md)). |
 | `chamberlain web link`, `web rotate-token` | you | `link` prints the page's links with the key on them (one to open on a phone or laptop, one script tag, with the view key, for the Decisions thread's setup message). `rotate-token` makes a new key: every old link, cookie and rendered view stops working at once, and the new links are printed. |
-| `chamberlain ask '<json>'` | the Steward | Put one question on the queue and in the Decisions thread (the view it posts carries the view key, never the page's key). `proposedRuling` is the ruling you may save with your answer; add `proposedExpires` (a date or a date-time with a zone) when it is about one run, launch or week, and the saved ruling expires by itself. `"urgent": false` lists it below the urgent ones and posts nothing. A question already settled (an answer, a ruling, a logged decision) is refused with exit 2 and what it matched on; `"notSettled": "<why>"` overrides it. |
-| `chamberlain ruling [--stated-in-chat] [--expires <ISO>] [--until "<event>"] [--supersedes R32,R16] [--] "<words>" "<decides>"` | the Steward | Record a proposed (or, stated in chat, in-force) ruling. Recording the same words and decision again adds nothing and prints the id already held. `--expires` (a date, through the end of that day UTC, or a date-time with a zone) makes it time-bound: it drops out of every wake after that and the rulings page marks it expired. `--until` is a note for a bound only a person can judge, shown and never enforced. `--supersedes` names the rulings it replaces: they leave force when this one is in force. `list` shows every ruling. |
+| `chamberlain ask '<json>'` | the Steward | Put one question on the queue and in the Decisions thread (the view it posts carries the view key, never the page's key). `proposedRuling` is the ruling you may save with your answer, and `proposedScope` (`steward`, `<owner>/<repo>` or `everywhere`) where the page's scope picker starts; add `proposedExpires` (a date or a date-time with a zone) when it is about one run, launch or week, and the saved ruling expires by itself. `"urgent": false` lists it below the urgent ones and posts nothing. A question already settled (an answer, a ruling, a logged decision) is refused with exit 2 and what it matched on; `"notSettled": "<why>"` overrides it. |
+| `chamberlain ruling [--stated-in-chat] [--expires <ISO>] [--until "<event>"] [--until-closed <owner/repo#n>] [--scope steward\|<owner/repo>\|everywhere] [--supersedes R32,R16] [--] "<words>" "<decides>"` | the Steward | Record a proposed (or, stated in chat, in-force) ruling. `--scope` says who it binds (the Steward alone by default); a ruling in force may reach further only with `--stated-in-chat` and your quoted words. `--until-closed` keeps it only until that issue closes or that PR merges. `ruling scope <id> <scope> [--stated-in-chat "<your words>"]` changes the scope later: narrowing always, widening only with your words. Recording the same words and decision again adds nothing and prints the id already held. `--expires` (a date, through the end of that day UTC, or a date-time with a zone) makes it time-bound: it drops out of every wake after that and the rulings page marks it expired. `--until` is a note for a bound only a person can judge, shown and never enforced. `--supersedes` names the rulings it replaces: they leave force when this one is in force. `list` shows every ruling. |
+| `chamberlain rulings --for <owner/repo\|everywhere> --render\|--json` | the Steward | The standing rulings that reach a builder or butler on that repository (every `everywhere` ruling and the ones scoped to it; a `steward` ruling never leaves the Steward), read from the one rulings table. The Steward pastes `--render` into every builder or butler brief. |
+| `chamberlain rulings heard "<your words>" [--item Q-..] [--repo owner/repo] [--thread "<title>"] [--server <name>] [--thread-id <id>]` | the Steward | Your words from chat, relayed for the ruling auto-offer (`rulings.autoOffer`). Off, nothing is kept. It never saves a ruling. |
 | `chamberlain decided "<thread>" "<decision>" "R12: why"` | the Steward | Log a self-answer, citing rulings by id. `decided list [n]` shows the last n. |
 | `chamberlain afk enter\|status\|hold\|held\|note\|close\|close-card\|brief\|exit` | you, the Steward | Away mode and the held-for-return ledger. `hold` requires `--item <Q-id>` of an open question (queue first, hold second) and takes `--not-settled "<why>"`, `--pr`, `--issue`, `--branch`, `--run`, `--thread`; it refuses a wait already settled. The daemon closes a hold when its item is answered or its PR, issue, branch or thread is done. GitHub reads use `gh` (or `CHAMBERLAIN_GH`). |
 | `chamberlain brief steward [--mode test\|live]` | you | Print the Steward's hand-off. |

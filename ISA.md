@@ -154,6 +154,18 @@ The local relay tests exercise both sides of the alarm threshold across a databa
 
 Evidence: a first review on 18ad6b7 found two senders with no check, stale driver history as proof, settings Claude Code would skip, a quoted name taken as a command, refusal text taken from any tool, unknown record kinds called complete, a cursor that skipped late records, cached operator rules and unbounded reads. Each has a regression test; 53 of 54 reviewer-chosen mutations fail one, and the other is equivalent. A re-check on 1caf92d found an unguarded goal answer, a saved state of another shape that stopped the audit, a record changed in place that was missed, unreadable turns that took every place in a pass, and an unbounded settings read; each has a regression test. Three limits are accepted: a hook that cannot start is only a warning to Claude Code, the audit applies the rules in force when it runs, and a message another thread sends the desk is seen only by the audit. The full checks are pending.
 
+## Rulings scope, until-closed and the auto-offer (#178)
+
+| Criterion | Falsifier and probe |
+| --- | --- |
+| RULE-1 | After migration 23 an existing ruling has a scope other than `steward`, loses or reorders a history entry, or lacks the one migration line; a `repeat` row leaves the retired state or keeps a reason the new triggers refuse; `repeat` is accepted after it. `bun test src/core/store/sqlite-store.migration-23.test.ts src/core/store/sqlite-store.test.ts` |
+| RULE-2 | A ruling in force reaches wider than `steward` without the owner's act: the Steward's CLI widens, `--stated-in-chat` with empty words widens, the view key or a frame reaches `everywhere`; or a narrowing is refused. `bun test src/core/ops/rulings-scope.test.ts src/web/inline-authority.test.ts src/web/view-key.test.ts` |
+| RULE-3 | `untilClosed` retires a ruling on anything but a confirmed close or merge (an open item, a failed or missing lookup), or a failed lookup raises no alarm, or the alarm is not cleared once the reference reads again. `bun test src/core/ops/rulings-closed.test.ts` |
+| RULE-4 | The save offer with its scope picker is missing from the inline Decisions view, the full page's answer box or an item of the batch review, or a click-through does not store the ruling with the scope picked, re-read from the store and `/api/rulings`; an unticked offer saves one. `bun test src/web/ruling-offer-clickthrough.test.ts` |
+| RULE-5 | The auto-offer saves a ruling; files a question that is urgent, a duplicate of a live ruling or open offer, or settled; files anything in shadow; or makes a model call when off (the default, or the classifier's provider `none`). `bun test src/core/ops/ruling-offer.test.ts src/web/ruling-offer-hear.test.ts` |
+| RULE-6 | `rulings --for` returns a `steward` ruling, another repository's, a proposal or an expired ruling, or misses an `everywhere` one; the Steward brief does not tell it to paste that output into builder and butler briefs. `bun test src/core/ops/rulings-scope.test.ts src/core/steward/brief.rulings-scope.test.ts` |
+| RULE-7 | CONFIGURATION, README, ARCHITECTURE, SECURITY or GLOSSARY still describe `repeat`, a view key that cannot save a ruling, or omit scope, until-closed or `rulings.autoOffer`. Source review and `bun run checks`. |
+
 ## Decisions
 
 - Direction authorized by the accepted goal. Execution remains inline with an independent final review.

@@ -672,18 +672,41 @@ every writer (the Steward's `ruling.ts`, the page, the one-time importer) gets t
   a cycle (R1 → R2 → R1, or longer), or a ruling that would supersede itself, is refused inside the same `BEGIN IMMEDIATE` write, with the
   cycle named, and nothing is written. Confirming a ruling re-checks the whole graph, so a cycle that came in another way (an imported
   ledger) cannot be put in force.
-- **A ruling that leaves force keeps its record**: `retiredHow` (`retired`, `only this once`, `superseded`, `duplicate`, `expired`, `repeat`),
+- **A ruling that leaves force keeps its record**: `retiredHow` (`retired`, `only this once`, `superseded`, `duplicate`, `expired`, `until-closed`),
   `retiredWhy` and `supersededBy`. A replacing ruling must itself be live.
+- **Scope is widened only by the principal** (#178, `src/core/ops/rulings-scope.ts`). `scope` is `steward` (the default, and every ruling
+  before migration 23), `repo:<owner>/<name>` or `everywhere`, ordered by reach. Every write that sets a scope on a ruling in force names
+  who asks (`ScopeAuthority`: `owner`, `view` or `steward`) and goes through one check, `checkScopeChange`: the owner may set any scope
+  (from chat only with their quoted words, which the history keeps), the Decisions view's key a repository but not `everywhere` (that key
+  is copied into the thread), the Steward none wider than it was. Narrowing always passes. A new ruling in force starts from `steward`, so
+  reaching further is a widening too; a proposal may carry any scope because it reaches no one until it is confirmed. Each change is a
+  history line, `scope A -> B, by <who>`. `rulingsFor` (`chamberlain rulings --for`) is the one reader for builders: `everywhere`, plus
+  the target's own repository; a `steward` ruling never leaves the Steward.
+- **Until-closed retires only on evidence** (`src/core/ops/rulings-closed.ts`). A ruling with `untilClosed: "<owner>/<repo>#<n>"` is
+  checked by the daemon's housekeeping (at most every ten minutes, twenty references a pass) with the held ledger's GitHub lookup
+  (`src/core/decide/hold-lookup.ts`): an issue first, then the PR. A confirmed close or merge retires it as `until-closed`, with what was
+  seen in `retiredWhy`; open keeps it; anything else (an API error, no reader, an unreadable answer) keeps it in force and raises the alarm
+  `ruling-until-closed:<ref>`, cleared on the next good read.
+- **The auto-offer files questions, never rulings** (`src/core/ops/ruling-offer.ts`). The page and `chamberlain rulings heard` only
+  append the principal's words to a state-table list, and only when `rulings.autoOffer.mode` is not `off`. The daemon's housekeeping asks
+  the idle-thread classifier's provider one question per entry (`OFFER_BANK`), under that classifier's consent, redaction and daily budget,
+  so there is no second inference path. `shadow` records the verdict; `live` files a non-urgent `ruling` question after the dedupe and
+  the settled check. Off, or with the classifier's provider `none`, no provider is built.
 
 Migration 11 only adds: the columns (`expires`, `until_event`, `supersedes`, `superseded_by`, `retired_why`, `retired_reason`), NULL for every
 row already there, and two triggers. `retired_how` and its CHECK are left as they were, because SQLite cannot change a CHECK in place and a table
 rebuild would drop any index or trigger added to `rulings` and, with foreign keys on, delete the rows of a table that references it `ON DELETE
 CASCADE`. A housekeeping retirement is stored as `retired_how = 'retired'` with the reason in `retired_reason`, which the triggers hold to
-`superseded`, `duplicate`, `expired` or `repeat`; the store reads the pair back as one `retiredHow`. A build that does not
+`superseded`, `duplicate`, `expired` or (since migration 23) `until-closed`; the store reads the pair back as one `retiredHow`. A build that does not
 know migration 11 refuses the database, like any newer one (`DatabaseTooNewError`). **Development databases:** migrations 10 and 11 were edited in
 place before release, so a database that ran an earlier draft of either records the version and is never upgraded again; it must be rebuilt
 (delete `chamberlain.db` and its `-wal` and `-shm` files, then start again). A draft build that knew an earlier 11 also
 opens a database this 11 made without refusing it. Only databases from unreleased builds are affected.
+
+Migration 23 adds `scope` (`NOT NULL DEFAULT 'steward'`, with a CHECK) and `until_closed`, appends one history line to every ruling
+saying it reaches the Steward alone, as before, and replaces only the two `retired_reason` triggers: `until-closed` in, `repeat` out
+(`repeat` was declared and never produced). A row that still carried `repeat` stays retired, as a plain retirement with the reason in
+`retired_why` and a history line, so it can be saved again under the new triggers. The table is not rebuilt, for the reasons above.
 
 Migration 12 only adds: `store_sequence`, one row holding a durable counter, created at 0, with triggers that refuse a second row, a delete
 and any update that does not raise it. `Store.sequence.next()` raises it in a transaction and returns the new value, which is greater than
