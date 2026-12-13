@@ -13,9 +13,9 @@
  * the effective uid and writable by no group or other user, and neither may be a symlink.
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, type Stats } from "node:fs";
+import { riskLegend } from "../../risk/index.ts";
 import type { BriefNotes } from "../adapter/adapter.ts";
 import { type CommandName, Principal, principal, principalPoss, STATE, selfCommand } from "../config/config.ts";
-import { riskLegend } from "../items/risk.ts";
 import { awayModeLine } from "../messages.ts";
 import type { Afk } from "../ops/afk-held.ts";
 import { authorityProblem } from "../private.ts";

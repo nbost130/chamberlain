@@ -1,7 +1,7 @@
 /** The Steward's brief (#177): the risk declaration an approval carries, the line that sends it to the principal, and the option-quality rule. */
 import { describe, expect, test } from "bun:test";
+import { RISK_DIMENSIONS, RISK_LEVELS, RISK_WORDS } from "../../risk/index.ts";
 import { base } from "../../testing/core-brief-fixtures.ts";
-import { RISK_DIMENSIONS, RISK_LEVELS, RISK_WORDS } from "../items/risk.ts";
 import { stewardBrief } from "./brief.ts";
 
 describe("stewardBrief: decision quality", () => {

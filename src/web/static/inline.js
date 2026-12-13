@@ -508,32 +508,30 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 	// the note under the radar; every line is also in the list under it, so nothing is only on hover.
 	const SVG = "http://www.w3.org/2000/svg";
 	const svg = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, String(v)); return e; };
-	function radar(axes, note) {
-		const C = 140, M = 105, R = 70, n = axes.length || 1;
-		const ang = (k) => (-90 + (k * 360) / n) * (Math.PI / 180);
-		const at = (k, r) => [C + r * Math.cos(ang(k)), M + r * Math.sin(ang(k))];
-		const pts = (f) => axes.map((x, k) => at(k, f(x)).map((v) => v.toFixed(1)).join(",")).join(" ");
-		const reach = { low: R / 3, medium: (2 * R) / 3, high: R };
-		const s = svg("svg", { class: "dq-radar", viewBox: "0 0 280 210", role: "group", "aria-label": "Risk radar: seven dimensions, one dot each" });
-		for (const f of [1, 2, 3]) s.append(svg("polygon", { class: "ring", points: pts(() => (R * f) / 3) }));
-		axes.forEach((x, k) => {
-			const [ex, ey] = at(k, R), [lx, ly] = at(k, R + 16), cos = Math.cos(ang(k));
-			s.append(svg("line", { class: "axis", x1: C, y1: M, x2: ex.toFixed(1), y2: ey.toFixed(1) }));
-			const t = svg("text", { class: "rlbl", x: lx.toFixed(1), y: (ly + 4).toFixed(1), "text-anchor": Math.abs(cos) < 0.3 ? "middle" : cos > 0 ? "start" : "end" });
-			t.textContent = x.key === "deps" ? "Deps" : x.label.split(" ")[0];
+	// The radar from the server's geometry (src/risk/radar.ts), as the full page draws it (app.js radarSvg); a dot reads into the note.
+	function radar(r, note) {
+		const g = r.radar, byKey = Object.fromEntries(r.axes.map((x) => [x.key, x]));
+		const s = svg("svg", { class: "dq-radar", viewBox: g.viewBox, role: "group", "aria-label": "Risk radar: seven dimensions, one dot each" });
+		for (const p of g.rings) s.append(svg("polygon", { class: "ring", points: p }));
+		for (const sp of g.spokes) {
+			s.append(svg("line", { class: "axis", x1: g.center.x, y1: g.center.y, x2: sp.end.x, y2: sp.end.y }));
+			const t = svg("text", { class: "rlbl", x: sp.label.x, y: sp.label.y, "text-anchor": sp.label.anchor });
+			t.textContent = sp.label.text;
 			s.append(t);
-		});
-		s.append(svg("polygon", { class: "shape", points: pts((x) => reach[x.level]) }));
-		const dots = axes.map((x, k) => {
-			const [dx, dy] = at(k, reach[x.level]);
-			const g = svg("g", { class: `rdot lv-${x.level}`, tabindex: "0", role: "button", "aria-label": `${x.label}: ${x.level}, ${x.words}. ${x.why}` });
-			g.append(svg("circle", { class: "hit", cx: dx.toFixed(1), cy: dy.toFixed(1), r: 15 }), svg("circle", { class: "dotfill", cx: dx.toFixed(1), cy: dy.toFixed(1), r: 6.5 }));
-			const read = () => { note.replaceChildren(el("b", "", `${x.label}: ${x.level}`), el("span", "", ` (${x.words}). ${x.why}`)); for (const d of dots) d.classList.toggle("on", d === g); };
-			g.addEventListener("click", read); g.addEventListener("focus", read);
-			g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault?.(); read(); } });
-			s.append(g);
-			return g;
-		});
+		}
+		s.append(svg("polygon", { class: "shape", points: g.shape }));
+		const dots = [];
+		for (const d of g.dots) {
+			const x = byKey[d.key];
+			if (!x) continue;
+			const dot = svg("g", { class: `rdot lv-${x.level}`, tabindex: "0", role: "button", "aria-label": `${x.label}: ${x.level}, ${x.words}. ${x.why}` });
+			dot.append(svg("circle", { class: "hit", cx: d.x, cy: d.y, r: 15 }), svg("circle", { class: "dotfill", cx: d.x, cy: d.y, r: 6.5 }));
+			const read = () => { note.replaceChildren(el("b", "", `${x.label}: ${x.level}`), el("span", "", ` (${x.words}). ${x.why}`)); for (const o of dots) o.classList.toggle("on", o === dot); };
+			dot.addEventListener("click", read); dot.addEventListener("focus", read);
+			dot.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault?.(); read(); } });
+			s.append(dot);
+			dots.push(dot);
+		}
 		return s;
 	}
 	// The asker's recommendation beside the radar, as the full page shows it (app.js recommendationHtml).
@@ -564,7 +562,7 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 			ul.append(li);
 		}
 		list.append(el("summary", "", "All seven in words"), ul);
-		box.append(radar(r.axes, note), note, list);
+		box.append(radar(r, note), note, list);
 		return box;
 	}
 	// The options' tradeoff rows as the full page shows them (app.js tradeoffHtml): rows are options, columns the concerns (high = serves it best).

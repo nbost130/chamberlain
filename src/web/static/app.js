@@ -224,24 +224,21 @@ function evidenceHtml(i) {
 // Keep the drawing in step with inline.js (riskBlock, tradeoffTable). The server sends the radar's axes with their level words (riskView); there
 // is no overall score to show, only seven dots: low ok, medium warn, high danger. Tapping or focusing a dot reads it into the note under the radar.
 const riskChipHtml = (i) => (i.riskView?.flagged ? `<span class="t-risk">${esc(i.riskView.chip)}</span>` : "");
-function radarSvg(axes) {
-	const C = 140, M = 105, R = 70, n = axes.length || 1;
-	const at = (k, r) => { const a = (-90 + (k * 360) / n) * (Math.PI / 180); return [C + r * Math.cos(a), M + r * Math.sin(a)]; };
-	const ring = (r) => axes.map((_, k) => at(k, r).map((v) => v.toFixed(1)).join(",")).join(" ");
-	const reach = { low: R / 3, medium: (2 * R) / 3, high: R };
-	const short = (x) => (x.key === "deps" ? "Deps" : x.label.split(" ")[0]);
-	const parts = [1, 2, 3].map((s) => `<polygon class="ring" points="${ring((R * s) / 3)}"></polygon>`);
-	axes.forEach((x, k) => {
-		const [ex, ey] = at(k, R), [lx, ly] = at(k, R + 16), cos = Math.cos((-90 + (k * 360) / n) * (Math.PI / 180));
-		parts.push(`<line class="axis" x1="${C}" y1="${M}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}"></line>`);
-		parts.push(`<text class="rlbl" x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="${Math.abs(cos) < 0.3 ? "middle" : cos > 0 ? "start" : "end"}">${esc(short(x))}</text>`);
-	});
-	parts.push(`<polygon class="shape" points="${axes.map((x, k) => at(k, reach[x.level]).map((v) => v.toFixed(1)).join(",")).join(" ")}"></polygon>`);
-	axes.forEach((x, k) => {
-		const [dx, dy] = at(k, reach[x.level]);
-		parts.push(`<g class="rdot lv-${esc(x.level)}" tabindex="0" role="button" data-risk-dim="${esc(x.key)}" aria-label="${esc(`${x.label}: ${x.level}, ${x.words}. ${x.why}`)}"><circle class="hit" cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="15"></circle><circle class="dotfill" cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="6.5"></circle></g>`);
-	});
-	return `<svg class="radar" viewBox="0 0 280 210" role="group" aria-label="Risk radar: seven dimensions, one dot each">${parts.join("")}</svg>`;
+// The radar from the server's geometry (src/risk/radar.ts): rings, spokes, labels, the shape, and one focusable dot per dimension.
+function radarSvg(r) {
+	const g = r.radar, n = (v) => Number(v), byKey = Object.fromEntries(r.axes.map((x) => [x.key, x]));
+	const parts = g.rings.map((p) => `<polygon class="ring" points="${esc(p)}"></polygon>`);
+	for (const s of g.spokes) {
+		parts.push(`<line class="axis" x1="${n(g.center.x)}" y1="${n(g.center.y)}" x2="${n(s.end.x)}" y2="${n(s.end.y)}"></line>`);
+		parts.push(`<text class="rlbl" x="${n(s.label.x)}" y="${n(s.label.y)}" text-anchor="${esc(s.label.anchor)}">${esc(s.label.text)}</text>`);
+	}
+	parts.push(`<polygon class="shape" points="${esc(g.shape)}"></polygon>`);
+	for (const d of g.dots) {
+		const x = byKey[d.key];
+		if (!x) continue;
+		parts.push(`<g class="rdot lv-${esc(x.level)}" tabindex="0" role="button" data-risk-dim="${esc(x.key)}" aria-label="${esc(`${x.label}: ${x.level}, ${x.words}. ${x.why}`)}"><circle class="hit" cx="${n(d.x)}" cy="${n(d.y)}" r="15"></circle><circle class="dotfill" cx="${n(d.x)}" cy="${n(d.y)}" r="6.5"></circle></g>`);
+	}
+	return `<svg class="radar" viewBox="${esc(g.viewBox)}" role="group" aria-label="Risk radar: seven dimensions, one dot each">${parts.join("")}</svg>`;
 }
 // The asker's recommendation, beside the radar: approve, reject or modify (with what to change), and why. Required on a flagged item.
 const REC_WORD = { approve: "Approve", reject: "Reject", modify: "Modify" };
@@ -255,7 +252,7 @@ function riskHtml(i) {
 	if (!r?.axes?.length) return i.recommendation?.action ? `<div class="risk">${recommendationHtml(i)}</div>` : "";
 	const line = (x) => `<li class="lv-${esc(x.level)}" data-risk-line="${esc(x.key)}"><b>${esc(x.label)}</b> <span class="lvl">${esc(x.level)}</span> <span class="words">(${esc(x.words)})</span><span class="why">${esc(x.why)}</span></li>`;
 	return `<div class="risk${r.flagged ? " flagged" : ""}"><span class="lbl">RISK, AS THE THREAD DECLARED IT${r.flagged ? ` · <span class="t-risk">${esc(r.chip)}</span>` : ""}</span>
-		<div class="risk-body">${radarSvg(r.axes)}<div class="risk-side">${recommendationHtml(i)}<p class="risk-note" aria-live="polite">Tap or focus a dot to read it.</p></div></div>
+		<div class="risk-body">${radarSvg(r)}<div class="risk-side">${recommendationHtml(i)}<p class="risk-note" aria-live="polite">Tap or focus a dot to read it.</p></div></div>
 		<details class="risk-list"><summary>All seven in words</summary><ul>${r.axes.map(line).join("")}</ul></details></div>`;
 }
 // A dot read into the note: the dimension, its level in words, and the thread's line why.

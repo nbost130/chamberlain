@@ -10,7 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { riskView } from "../core/items/risk.ts";
+import { riskView } from "../risk/index.ts";
 import { type El, run, settle } from "../testing/inline-dom.ts";
 import {
 	addresses,

@@ -1,5 +1,5 @@
 /** Risk declarations for tests: every dimension low, with any of them overridden. */
-import { RISK_DIMENSIONS, type RiskDeclaration, type RiskLevel } from "../core/items/risk.ts";
+import { RISK_DIMENSIONS, type RiskDeclaration, type RiskLevel } from "../risk/index.ts";
 
 export const declaration = (over: Partial<Record<(typeof RISK_DIMENSIONS)[number], RiskLevel>> = {}): RiskDeclaration =>
 	Object.fromEntries(

@@ -6,11 +6,11 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { RISK_DIMENSIONS } from "../../risk/index.ts";
 import { item, queue } from "../../testing/core-questions-fixtures.ts";
 import { declaration, RISK_LOW } from "../../testing/risk-fixtures.ts";
 import { type Answer, isUrgent, type Question, type QuestionState, questionStates } from "./questions.ts";
 import { answerRoute, batchable, ranked, splitIdeas } from "./questions-wake.ts";
-import { RISK_DIMENSIONS } from "./risk.ts";
 
 const FLAGGED = declaration({ undo: "high" });
 const state = (q: Question): QuestionState => ({ ...q, status: "open", delivered: false });
@@ -100,20 +100,23 @@ describe("never reroutes, never takes the item off the owner's queue", () => {
 	});
 	test("only the ask, the urgency rule, the ranking and the page's view read a declaration (the brief takes only the level words): nothing that routes or lets the Steward decide", () => {
 		const root = join(import.meta.dir, "../..");
-		const readers = sources(root).filter((f) =>
-			/from "[^"]*items\/risk\.ts"|from "\.\/risk\.ts"/.test(readFileSync(f, "utf8")),
-		);
-		expect(readers.map((f) => relative(root, f)).sort()).toEqual(
+		const importers = (pattern: RegExp) =>
+			sources(root)
+				.map((f) => relative(root, f))
+				.filter((f) => !f.startsWith("risk/") && pattern.test(readFileSync(join(root, f), "utf8")))
+				.sort();
+		expect(importers(/from "[^"]*\/risk\/[^"]*"/)).toEqual(
 			[
-				"ask-parse.ts",
 				"core/items/questions-wake.ts",
 				"core/items/questions.ts",
+				"core/items/risk.ts",
 				"core/steward/brief.ts",
 				"web/app-ctx.ts",
 			].sort(),
 		);
+		expect(importers(/from "[^"]*items\/risk\.ts"|from "\.\/risk\.ts"/)).toEqual(["ask-parse.ts"]);
 		expect(readFileSync(join(root, "core/steward/brief.ts"), "utf8")).toContain(
-			'import { riskLegend } from "../items/risk.ts";',
+			'import { riskLegend } from "../../risk/index.ts";',
 		);
 	});
 });

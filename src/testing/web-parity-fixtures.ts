@@ -3,7 +3,7 @@
  * reply, its visible text and addresses, and question and card fixtures in which every field the page could show carries its own marker.
  */
 import { readFileSync } from "node:fs";
-import { RISK_DIMENSIONS, type RiskDeclaration, riskView } from "../core/items/risk.ts";
+import { RISK_DIMENSIONS, type RiskDeclaration, riskView } from "../risk/index.ts";
 
 /** The full page rendered at `pathname` over one /api/queue reply: its HTML. */
 export async function webPage(queue: Record<string, unknown>, pathname: string): Promise<string> {

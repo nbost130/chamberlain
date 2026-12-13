@@ -55,7 +55,7 @@ flowchart TB
 
 | Directory | What lives there | May import |
 | --- | --- | --- |
-| `src/core/` | Backend-agnostic logic, split by concern into subfolders (plus a short list of shared utilities at the root, and the existing `classifier/`, `llm/`, `obs/` packages). Core depends on the `Store` interface only; `store/sqlite-store.ts` is the one module that opens the database. | itself only |
+| `src/core/` | Backend-agnostic logic, split by concern into subfolders (plus a short list of shared utilities at the root, and the existing `classifier/`, `llm/`, `obs/` packages). Core depends on the `Store` interface only; `store/sqlite-store.ts` is the one module that opens the database. | itself, and the self-contained `src/risk/` |
 | `src/core/adapter/` | The adapter contract and conformance helpers. | `src/core/` |
 | `src/core/engine/` | `engine.ts` and the watch → decide → hold → deliver orchestration split out of it. | `src/core/` |
 | `src/core/decide/` | Wake rules (`decide.ts`), hold/digest, idle parents, undelivered. | `src/core/` |
@@ -71,6 +71,7 @@ flowchart TB
 | `src/adapters/index.ts` | The registry: a name to a factory, one line per backend. The only file that names more than one adapter. | everything under `src/adapters/` |
 | `src/web/` | The decision-queue page: the JSON API (`app.ts`), the cards-across-servers layer (`waiting.ts`), the title keeper, the static files. Only `server.ts`, the entry point, touches the registry. | `src/core/` |
 | `src/modules/<name>/` | An optional feature that core never imports (the email triage module, `mail/`): off unless its section of `config.json` turns it on, with its own database file. The contract is `src/core/module.ts`; `src/modules/index.ts` is the registry, the only file that names more than one module. See [Optional modules](#optional-modules). | `src/core/` and its own folder |
+| `src/risk/` | The risk model (#177): the seven dimensions and their level words, the flag rule, the recommendation, validation, the radar's geometry and a markdown rendering. Self-contained so it can be lifted out whole; the ask, the queue and the page call into it. `src/risk/render.test.ts` fails if any file in it imports from outside the folder. | its own folder only |
 | `src/testing/` | Test doubles: the in-memory fake adapter, wake transports. | `src/core/` |
 | `src/*.ts` | Entry points that need an adapter: `daemon.ts`, `ask.ts`, `brief.ts`, `steward-health.ts`. `cli.ts` and `daemon.ts` also reach the module registry. | `src/core/`, the registry, the module registry |
 

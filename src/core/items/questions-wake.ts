@@ -1,4 +1,6 @@
 /** Ordering the queue, which items a batch may answer, and the wake an answer becomes. */
+
+import { riskFlag } from "../../risk/index.ts";
 import { principal } from "../config/config.ts";
 import { fenced } from "../fence.ts";
 import { answerWakeText, dismissedWakeText } from "../messages.ts";
@@ -12,7 +14,6 @@ import {
 	type Question,
 	type QuestionState,
 } from "./questions.ts";
-import { riskFlag } from "./risk.ts";
 import { redactSecretFields } from "./secret-fields.ts";
 
 const KIND_RANK: Record<Kind, number> = { "only-you": 0, product: 1, ruling: 2, idea: 3 };

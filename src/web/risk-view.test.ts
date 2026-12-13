@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { QuestionState } from "../core/items/questions.ts";
-import { riskView } from "../core/items/risk.ts";
+import { riskView } from "../risk/index.ts";
 import { item } from "../testing/core-questions-fixtures.ts";
 import { type El, run, settle } from "../testing/inline-dom.ts";
 import { declaration } from "../testing/risk-fixtures.ts";

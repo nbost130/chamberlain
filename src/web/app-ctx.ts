@@ -2,11 +2,11 @@
 import type { WaitingCard } from "../core/adapter/adapter-waiting.ts";
 import { type QuestionState, questionStates } from "../core/items/questions.ts";
 import { batchable } from "../core/items/questions-wake.ts";
-import { riskView } from "../core/items/risk.ts";
 import { redactSecretCard, redactSecretFields } from "../core/items/secret-fields.ts";
 import type { Capability } from "../core/ops/capability.ts";
 import type { Clock } from "../core/ops/rulings.ts";
 import type { Store } from "../core/store/store.ts";
+import { riskView } from "../risk/index.ts";
 import { createItemActions } from "./queue-actions.ts";
 import type { Linker } from "./thread-links.ts";
 import type { SendToThread, Waiting } from "./waiting.ts";

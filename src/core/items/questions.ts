@@ -6,9 +6,9 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { type Recommendation, type RiskDeclaration, riskFlag } from "../../risk/index.ts";
 import { ledgerEvents } from "../obs/ledger.ts";
 import type { ClaimRecord, EvidenceRow, Item, RelayRecord, Store } from "../store/store.ts";
-import { type Recommendation, type RiskDeclaration, riskFlag } from "./risk.ts";
 import type { Tradeoffs } from "./tradeoffs.ts";
 
 export type Kind = "only-you" | "product" | "ruling" | "idea";
