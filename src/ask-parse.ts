@@ -1,6 +1,8 @@
 /** Reading a question from the command line's JSON: its options, routing, evidence and the checks on them. */
 import { alwaysUrgent, type Evidence, KINDS, type Option, type Question } from "./core/items/questions.ts";
+import { parseAskRecommendation, parseAskRisk } from "./core/items/risk.ts";
 import { runIdsIn } from "./core/items/settled-text.ts";
+import { checkOptionQuality, parseTradeoffRow } from "./core/items/tradeoffs.ts";
 import { expiresProblem, isExpired } from "./core/ops/rulings-expiry.ts";
 import { parseScope, type RulingScope } from "./core/ops/rulings-scope.ts";
 import { SAFE_REPO } from "./core/overhead/config-names.ts";
@@ -106,10 +108,12 @@ function parseOption(x: unknown, i: number, fallback?: "thread"): Option {
 	if (typeof label !== "string" || !label.trim()) throw Error(`ask: option ${i + 1} needs a label`);
 	const detail = typeof opt?.detail === "string" ? opt.detail.trim() : undefined;
 	const routing = parseRouting(opt, i + 1, fallback);
+	const tradeoffs = parseTradeoffRow(opt?.tradeoffs, i + 1);
 	return {
 		label: label.trim().replace(/\s*\(Recommended\)\s*$/i, ""),
 		...when(detail, { detail }),
 		...when(routing, { ...routing }),
+		...when(tradeoffs, { tradeoffs }),
 	};
 }
 
@@ -124,6 +128,7 @@ function parseOptions(o: Raw, secret: boolean): Option[] {
 	const options = (Array.isArray(o.options) ? o.options : []).map((x, i) => parseOption(x, i, fallback));
 	if (!secret && options.length < 2) throw Error("ask: give at least two options");
 	if (options.length > 9) throw Error("ask: at most nine options (keys 1-9)");
+	checkOptionQuality(options);
 	return options;
 }
 
@@ -207,12 +212,13 @@ function checkThreadRouting(o: Raw, options: Option[], flagged: boolean): void {
  * Whether `urgent: false` stays on the item. An approval or a secret never waits: the demotion is ignored, said through `warn`, and the
  * question goes out urgent.
  */
-function keepsDemotion(o: Raw, secret: boolean, tag: string | undefined, warn: (line: string) => void): boolean {
+function keepsDemotion(o: Raw, q: Pick<Question, "secret" | "tag" | "risk">, warn: (line: string) => void): boolean {
 	if (o.urgent !== false) return false;
-	if (!alwaysUrgent({ secret, ...(tag ? { tag } : {}) })) return true;
-	warn(
-		`ask: "urgent": false ignored: ${secret || /secret/i.test(tag ?? "") ? "a secret" : "an approval"} is always urgent, so it is filed and posted as urgent`,
-	);
+	if (!alwaysUrgent(q)) return true;
+	const secret = q.secret === true || /secret/i.test(q.tag ?? "");
+	const approval = /^\s*approval\s*$/i.test(q.tag ?? "");
+	const what = secret ? "a secret" : approval ? "an approval" : "a flagged risk declaration";
+	warn(`ask: "urgent": false ignored: ${what} is always urgent, so it is filed and posted as urgent`);
 	return false;
 }
 
@@ -249,6 +255,8 @@ export function parseAsk(
 	const options = parseOptions(o, secret);
 	const recommended = parseRecommended(o, options.length);
 	const evidence = (Array.isArray(o.evidence) ? o.evidence : []).map(parseEvidenceItem);
+	const risk = parseAskRisk(o.risk, { kind, secret, tag, title: optText(o, "title"), context, details, evidence });
+	const recommendation = parseAskRecommendation(o.recommendation, { risk, secret });
 	const proposedRuling = optText(o, "proposedRuling");
 	const proposedExpires = optText(o, "proposedExpires");
 	checkProposedExpiry(proposedRuling, proposedExpires);
@@ -258,7 +266,8 @@ export function parseAsk(
 	if (o.urgent !== undefined && typeof o.urgent !== "boolean") throw Error('ask: "urgent" must be true or false');
 	const notSettled = optText(o, "notSettled");
 	if (kind === "idea") checkIdea(o, { context, options, recommended, secret, tag });
-	const keepDemotion = kind === "idea" || keepsDemotion(o, secret, tag, warn);
+	const keepDemotion =
+		kind === "idea" || keepsDemotion(o, { secret, ...when(tag, { tag }), ...when(risk, { risk }) }, warn);
 	return {
 		id,
 		kind,
@@ -277,6 +286,8 @@ export function parseAsk(
 		...when(o.repo !== undefined, { repo: parseRepo(o.repo) }),
 		...when(optText(o, "blocks"), { blocks: optText(o, "blocks") }),
 		...when(tag, { tag }),
+		...when(risk, { risk }),
+		...when(recommendation, { recommendation }),
 		...when(secret, { secret: true }),
 		...when(keepDemotion, { urgent: false as const }),
 		...when(notSettled, { notSettled }),

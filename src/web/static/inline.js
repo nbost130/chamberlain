@@ -84,6 +84,20 @@
 .dq-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;border-top:1px solid var(--border);margin-top:2px;padding-top:12px}
 .dq-dir{display:flex;flex-direction:column;gap:8px}
 .dq-offer{display:flex;flex-direction:column;gap:8px}.dq-save{display:flex;align-items:flex-start;gap:8px;font-size:13px;min-height:32px}.dq-save input{margin-top:2px;width:18px;height:18px;accent-color:var(--warning)}.dq-offer-more{display:flex;flex-direction:column;gap:8px}.dq-scope{font:inherit;font-size:14px;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:var(--radius);padding:8px;min-height:44px;max-width:100%}
+.dq-risk-chip{align-self:flex-start;font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--destructive);border:1px solid color-mix(in srgb,var(--destructive) 50%,transparent);border-radius:999px;padding:2px 9px}
+.dq-risk{display:flex;flex-direction:column;gap:6px;border:1px solid var(--border);border-radius:var(--radius);padding:10px}.dq-risk.flagged{border-color:var(--destructive)}
+.dq-radar{width:100%;max-width:300px;height:auto;align-self:center;overflow:visible}.dq-radar .ring,.dq-radar .axis{fill:none;stroke:var(--border);stroke-width:1}
+.dq-radar .shape{fill:color-mix(in srgb,var(--primary) 12%,transparent);stroke:var(--primary);stroke-width:1.5}.dq-radar .rlbl{fill:var(--muted-foreground);font-size:12px;font-family:var(--font-sans)}
+.dq-radar .hit{fill:transparent}.dq-radar .rdot{cursor:pointer;outline:none}.dq-radar .dotfill{stroke:var(--card);stroke-width:2}
+.dq-radar .lv-low .dotfill{fill:var(--success)}.dq-radar .lv-medium .dotfill{fill:var(--warning)}.dq-radar .lv-high .dotfill{fill:var(--destructive)}.dq-radar .rdot.on .dotfill,.dq-radar .rdot:focus-visible .dotfill{stroke:var(--foreground);stroke-width:2.5}
+.dq-rec{display:flex;flex-direction:column;gap:3px;font-size:13px;border-left:3px solid var(--primary);padding:6px 10px;background:color-mix(in srgb,var(--foreground) 4%,transparent);border-radius:4px}.dq-rec b{font-size:15px}
+.dq-rec.rec-approve{border-left-color:var(--success)}.dq-rec.rec-reject{border-left-color:var(--destructive)}.dq-rec.rec-modify{border-left-color:var(--warning)}.dq-rec-why{color:var(--muted-foreground)}
+.dq-risk-note{font-size:13px;line-height:1.45;color:var(--muted-foreground)}.dq-risk-list summary{cursor:pointer;font-size:12px;color:var(--muted-foreground)}.dq-risk-list ul{margin:6px 0 0;padding-left:18px;font-size:12.5px;display:flex;flex-direction:column;gap:4px}
+.dq-risk-list .lvl{font-family:var(--font-mono);font-size:11px}.dq-risk-list .lv-high .lvl{color:var(--destructive)}.dq-risk-list .lv-medium .lvl{color:var(--warning)}.dq-risk-list .lv-low .lvl{color:var(--success)}.dq-risk-list .why{display:block}
+.dq-trade{overflow-x:auto}.dq-trade table{border-collapse:collapse;font-size:12.5px;min-width:100%}.dq-trade th,.dq-trade td{padding:5px 6px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+.dq-trade thead th{font-family:var(--font-mono);font-size:10.5px;color:var(--muted-foreground);font-weight:500;white-space:nowrap}.dq-trade tbody th{font-weight:600;min-width:7em}.dq-trade td{white-space:nowrap;font-family:var(--font-mono);font-size:11.5px}
+@media(max-width:520px){.dq-trade thead th{white-space:normal}.dq-trade .tw{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}}
+.dq-trade .tv-high{color:var(--success)}.dq-trade .tv-medium{color:var(--warning)}.dq-trade .tv-low{color:var(--muted-foreground)}.dq-trade .rec-row th{color:var(--primary)}.dq-trade .dq-tag{display:inline-block;margin-top:2px}
 .dq-msg{font-size:13px}.dq-expired{color:var(--warning);font-weight:600}.dq-ok{color:var(--success)}.dq-bad{color:var(--destructive)}.dq-empty{color:var(--muted-foreground);font-size:14px;padding:12px 0}.dq-away{color:var(--muted-foreground)}`;
 	const healthCss = `.dq-health{padding:0;border:1px solid var(--border);border-radius:10px;background:var(--card);font-size:13px;--health-tone:var(--success)}
 .dq-health-summary{list-style:none;cursor:pointer;padding:10px 12px;display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:6px 10px}.dq-health-summary::-webkit-details-marker{display:none}.dq-health-summary:focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:10px}.dq-health-chevron{font-size:14px;color:var(--muted-foreground);transition:transform .15s}.dq-health[open]>.dq-health-summary .dq-health-chevron{transform:rotate(90deg)}.dq-health[open]>.dq-health-summary{border-bottom:1px solid var(--border)}
@@ -472,9 +486,13 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 		});
 		const own = threadLink(it);
 		row.append(...acts, ...(own ? [own] : []));
-		// The offer sits between the choices and the answer button: it is ticked before the tap that sends it.
+		// The tradeoff table sits under the options, as on the full page; the offer sits between them and the answer button: it is ticked before
+		// the tap that sends it.
 		const [choices, go] = pick ? pick.nodes : [];
-		return settles ? [...(choices ? [choices] : []), ...(offer ? [offer.node] : []), ...(go ? [go] : []), msg, row, more, dir] : [msg, row, more];
+		const trade = pick ? tradeoffTable(it) : null;
+		return settles
+			? [...(choices ? [choices] : []), ...(trade ? [trade] : []), ...(offer ? [offer.node] : []), ...(go ? [go] : []), msg, row, more, dir]
+			: [msg, row, more];
 	}
 
 	// How long ago a question was asked, worded as the full page words it (app.js agoLong).
@@ -515,6 +533,92 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 			}
 			box.append(l);
 		}
+		return box;
+	}
+
+	// A question's risk radar (src/core/items/risk.ts), as the full page draws it (app.js radarSvg, riskHtml): seven axes, one dot each, low ok, medium
+	// warn, high danger, and no overall score. The server sends the axes with their level words. A tap on a dot, or the keyboard's focus, reads it into
+	// the note under the radar; every line is also in the list under it, so nothing is only on hover.
+	const SVG = "http://www.w3.org/2000/svg";
+	const svg = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, String(v)); return e; };
+	// The radar from the server's geometry (src/risk/radar.ts), as the full page draws it (app.js radarSvg); a dot reads into the note.
+	function radar(r, note) {
+		const g = r.radar, byKey = Object.fromEntries(r.axes.map((x) => [x.key, x]));
+		const s = svg("svg", { class: "dq-radar", viewBox: g.viewBox, role: "group", "aria-label": "Risk radar: seven dimensions, one dot each" });
+		for (const p of g.rings) s.append(svg("polygon", { class: "ring", points: p }));
+		for (const sp of g.spokes) {
+			s.append(svg("line", { class: "axis", x1: g.center.x, y1: g.center.y, x2: sp.end.x, y2: sp.end.y }));
+			const t = svg("text", { class: "rlbl", x: sp.label.x, y: sp.label.y, "text-anchor": sp.label.anchor });
+			t.textContent = sp.label.text;
+			s.append(t);
+		}
+		s.append(svg("polygon", { class: "shape", points: g.shape }));
+		const dots = [];
+		for (const d of g.dots) {
+			const x = byKey[d.key];
+			if (!x) continue;
+			const dot = svg("g", { class: `rdot lv-${x.level}`, tabindex: "0", role: "button", "aria-label": `${x.label}: ${x.level}, ${x.words}. ${x.why}` });
+			dot.append(svg("circle", { class: "hit", cx: d.x, cy: d.y, r: 15 }), svg("circle", { class: "dotfill", cx: d.x, cy: d.y, r: 6.5 }));
+			const read = () => { note.replaceChildren(el("b", "", `${x.label}: ${x.level}`), el("span", "", ` (${x.words}). ${x.why}`)); for (const o of dots) o.classList.toggle("on", o === dot); };
+			dot.addEventListener("click", read); dot.addEventListener("focus", read);
+			dot.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault?.(); read(); } });
+			s.append(dot);
+			dots.push(dot);
+		}
+		return s;
+	}
+	// The asker's recommendation beside the radar, as the full page shows it (app.js recommendationHtml).
+	const REC_WORD = { approve: "Approve", reject: "Reject", modify: "Modify" };
+	function recommendation(it) {
+		const x = it.recommendation;
+		if (!x?.action) return null;
+		const box = el("div", `dq-rec rec-${x.action}`);
+		box.append(el("div", "dq-meta", "RECOMMENDATION"), el("b", "", REC_WORD[x.action] || x.action));
+		if (x.modify) box.append(el("div", "", `Change: ${x.modify}`));
+		box.append(el("div", "dq-rec-why", x.why));
+		return box;
+	}
+	function riskBlock(it) {
+		const r = it.riskView;
+		const rec = recommendation(it);
+		if (!r?.axes?.length) return rec;
+		const box = el("div", `dq-risk${r.flagged ? " flagged" : ""}`);
+		box.append(el("div", "dq-meta", "RISK, AS THE THREAD DECLARED IT"));
+		if (rec) box.append(rec);
+		const note = el("div", "dq-risk-note", "Tap a dot to read it.");
+		note.setAttribute("aria-live", "polite");
+		const list = el("details", "dq-risk-list");
+		const ul = el("ul");
+		for (const x of r.axes) {
+			const li = el("li", `lv-${x.level}`);
+			li.append(el("b", "", x.label), el("span", "lvl", ` ${x.level} `), el("span", "", `(${x.words})`), el("span", "why", x.why));
+			ul.append(li);
+		}
+		list.append(el("summary", "", "All seven in words"), ul);
+		box.append(radar(r, note), note, list);
+		return box;
+	}
+	// The options' tradeoff rows as the full page shows them (app.js tradeoffHtml): rows are options, columns the concerns (high = serves it best).
+	const PIPS = { high: "●●●", medium: "●●○", low: "●○○" };
+	function tradeoffTable(it) {
+		const opts = it.options || [];
+		const first = opts.find((o) => o.tradeoffs);
+		if (!first) return null;
+		const concerns = Object.keys(first.tradeoffs);
+		const box = el("div", "dq-trade");
+		box.append(el("div", "dq-meta", "TRADEOFFS · how well each option serves each concern"));
+		const table = el("table"), head = el("tr"), body = el("tbody"), thead = el("thead");
+		head.append(el("th", "", "Option"), ...concerns.map((c) => el("th", "", c)));
+		thead.append(head);
+		opts.forEach((o, k) => {
+			const tr = el("tr", k === it.recommended ? "rec-row" : "");
+			const th = inlineText(el("th"), o.label);
+			if (k === it.recommended) th.append(el("span", "dq-tag", "Recommended"));
+			tr.append(th, ...concerns.map((c) => { const lvl = o.tradeoffs?.[c] || ""; const td = el("td", `tv-${lvl}`); td.append(el("span", "pips", PIPS[lvl] || ""), el("span", "tw", ` ${lvl}`)); return td; }));
+			body.append(tr);
+		});
+		table.append(thead, body);
+		box.append(table);
 		return box;
 	}
 
@@ -582,11 +686,14 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 
 	function card(it) {
 		const c = el("div", "dq-card");
-		c.append(el("div", `dq-kind ${it.kind}`, `${KIND[it.kind] || it.kind}${it.urgent === false && !it.secret && !it.cardRequest && !/^\s*(approval|secret)\s*$/i.test(it.tag || "") ? " · NOT URGENT" : ""}`));
+		c.append(el("div", `dq-kind ${it.kind}`, `${KIND[it.kind] || it.kind}${it.urgent === false && !it.secret && !it.cardRequest && !it.riskView?.flagged && !/^\s*(approval|secret)\s*$/i.test(it.tag || "") ? " · NOT URGENT" : ""}`));
+		if (it.riskView?.flagged) c.append(el("div", "dq-risk-chip", it.riskView.chip));
 		if (!it.mirrored) c.append(metaOf(it));
 		c.append(el("div", "dq-title", it.title));
 		if (it.context) c.append(context(it.context));
 		if (!it.secret && it.details) c.append(technicalDetails(it.details));
+		const risk = it.mirrored || it.secret ? null : riskBlock(it);
+		if (risk) c.append(risk);
 		const ev = it.mirrored ? null : evidence(it);
 		if (ev) c.append(ev);
 		if (it.secret) {
@@ -726,11 +833,20 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 			for (const it of items) {
 				const old = cards.get(it.id);
 				const back = old?.dataset.answered === "snoozed";
-				if (old && !back && (old.dataset.answered || !it.mirrored || old.dataset.sig === it.mirrored.sig)) continue;
+				// A question card is redrawn only when its declaration was replaced (asked again by its id); a mirrored one when its card changed.
+				const sig = it.mirrored ? it.mirrored.sig : JSON.stringify([it.riskView, it.recommendation]);
+				if (old && !back && (old.dataset.answered || old.dataset.sig === sig)) continue;
 				const c = card(it);
-				if (it.mirrored) c.dataset.sig = it.mirrored.sig;
+				c.dataset.sig = sig;
 				cards.set(it.id, c);
-				if (old) old.replaceWith(c); else panes[it.kind === "idea" ? "Ideas" : "Waiting"].append(c);
+				if (old && (back || it.mirrored)) old.replaceWith(c);
+				else {
+					old?.remove();
+					// A new card goes where the server ranked it (a flagged one first in its kind), before the next card already showing.
+					const pane = panes[it.kind === "idea" ? "Ideas" : "Waiting"];
+					const next = items.slice(items.indexOf(it) + 1).map((x) => cards.get(x.id)).find((n) => n?.parentNode === pane);
+					if (next) pane.insertBefore(c, next); else pane.append(c);
+				}
 			}
 			for (const [n, message] of [["Waiting", "Nothing waiting. The queue is clear."], ["Ideas", "No ideas waiting."]]) {
 				panes[n].querySelector(".dq-empty")?.remove();

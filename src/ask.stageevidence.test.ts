@@ -9,6 +9,7 @@ import { questionStates } from "./core/items/questions.ts";
 import { openStore } from "./core/store/sqlite-store.ts";
 import { dbPath } from "./core/store/store.ts";
 import { base, ID, mk } from "./testing/ask-fixtures.ts";
+import { RISK_LOW } from "./testing/risk-fixtures.ts";
 
 describe("stageEvidence", () => {
 	const dir = () => mkdtempSync(`${tmpdir()}/chamberlain-stage-`);
@@ -118,7 +119,14 @@ describe("queueBase", () => {
 });
 
 describe("main: the inline view's key", () => {
-	const urgent = { ...base, kind: "product", tag: "Approval", proposedRuling: undefined, notSettled: "test" };
+	const urgent = {
+		...base,
+		kind: "product",
+		tag: "Approval",
+		risk: RISK_LOW,
+		proposedRuling: undefined,
+		notSettled: "test",
+	};
 	function scratch(web: { host: string; port: number } | undefined, token?: { text: string; mode: number }) {
 		const d = mkdtempSync(`${tmpdir()}/chamberlain-askmain-`);
 		mkdirSync(`${d}/state`);

@@ -1,6 +1,6 @@
 {
 	"$schema": "https://unpkg.com/knip@6/schema.json",
-	"entry": ["src/*.ts", "scripts/*.ts", "src/**/*.test.ts", "src/testing/mode-probe.ts"],
+	"entry": ["src/*.ts", "scripts/*.ts", "src/**/*.test.ts", "src/testing/mode-probe.ts", "src/risk/index.ts"],
 	"project": ["src/**/*.ts", "scripts/**/*.ts"],
 	"ignoreDependencies": ["lefthook"]
 }

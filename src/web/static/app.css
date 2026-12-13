@@ -282,3 +282,48 @@ a.mini { color: var(--text); }
 .brow .rule label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .batch .btns { display: flex; gap: 10px; flex-wrap: wrap; }
 @media (max-width: 760px) { .batch-back { padding: 0; } .batch { border-radius: 0; min-height: 100%; } .scope { flex-wrap: wrap; } .scope select { min-height: 44px; } }
+
+/* ---- risk radar and tradeoff table (#177): no overall score, seven dots; readable at phone width ---- */
+.t-risk { color: var(--red); font-family: var(--mono); font-weight: 600; }
+.crumbs .t-risk { padding: 2px 8px; border-radius: 4px; background: #3a2230; }
+.risk { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise); }
+.risk.flagged { border-color: var(--red); }
+.risk .lbl, .tradeoffs .lbl { font-family: var(--mono); font-size: 11px; letter-spacing: .06em; color: var(--muted); }
+.risk-body { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.radar { width: 100%; max-width: 300px; height: auto; flex: 0 1 300px; overflow: visible; }
+.radar .ring { fill: none; stroke: var(--line); stroke-width: 1; }
+.radar .axis { stroke: var(--line); stroke-width: 1; }
+.radar .shape { fill: rgba(122, 162, 247, .12); stroke: var(--blue); stroke-width: 1.5; }
+.radar .rlbl { fill: var(--text2); font-size: 12px; font-family: Inter, system-ui, sans-serif; }
+.radar .hit { fill: transparent; }
+.radar .rdot { cursor: pointer; outline: none; }
+.radar .rdot .dotfill { stroke: var(--bg); stroke-width: 2; }
+.radar .rdot.lv-low .dotfill { fill: var(--green); } .radar .rdot.lv-medium .dotfill { fill: var(--yellow); } .radar .rdot.lv-high .dotfill { fill: var(--red); }
+.radar .rdot:focus-visible .dotfill, .radar .rdot.on .dotfill { stroke: var(--text); stroke-width: 2.5; }
+.risk-side { flex: 1 1 180px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.risk-rec { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-left: 3px solid var(--blue); background: var(--panel); border-radius: 4px; font-size: 13px; }
+.risk-rec b { font-size: 15px; } .risk-rec.rec-approve { border-left-color: var(--green); } .risk-rec.rec-reject { border-left-color: var(--red); } .risk-rec.rec-modify { border-left-color: var(--yellow); }
+.risk-rec .rec-modify { color: var(--text); } .risk-rec .rec-why { color: var(--text2); }
+.risk-note { flex: none; margin: 0; font-size: 13px; line-height: 1.45; color: var(--text2); }
+.risk-note.lv-high b { color: var(--red); } .risk-note.lv-medium b { color: var(--yellow); } .risk-note.lv-low b { color: var(--green); }
+.risk-list summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.risk-list ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.risk-list .lvl { font-family: var(--mono); font-size: 11px; } .risk-list .words { color: var(--muted); }
+.risk-list .why { display: block; color: var(--text2); }
+.risk-list li.lv-high .lvl { color: var(--red); } .risk-list li.lv-medium .lvl { color: var(--yellow); } .risk-list li.lv-low .lvl { color: var(--green); }
+.tradeoffs { display: flex; flex-direction: column; gap: 6px; }
+.tscroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.ttable { border-collapse: collapse; font-size: 13px; min-width: 100%; }
+.ttable th, .ttable td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.ttable thead th { font-family: var(--mono); font-size: 11px; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.ttable tbody th { font-weight: 600; min-width: 8em; }
+.ttable td { white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+.ttable .pips { letter-spacing: 1px; }
+.ttable td.tv-high { color: var(--green); } .ttable td.tv-medium { color: var(--yellow); } .ttable td.tv-low { color: var(--muted); }
+.ttable tr.rec-row th { color: var(--blue); }
+.ttable .rec { display: block; margin: 2px 0 0; font-family: var(--mono); font-size: 10px; color: var(--blue); }
+/* A phone keeps every column in view: the pips and their colour carry the level, and the word stays for screen readers. */
+@media (max-width: 760px) {
+	.radar { max-width: 100%; flex-basis: 100%; } .ttable th, .ttable td { padding: 6px 5px; } .ttable thead th { white-space: normal; }
+	.ttable .tw { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}

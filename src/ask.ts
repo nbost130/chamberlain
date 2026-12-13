@@ -6,8 +6,22 @@
  *   bun src/ask.ts '<json>'        or   bun src/ask.ts - < item.json
  *
  * JSON: {kind: "only-you"|"product"|"ruling"|"idea", title, context, details?, options: [{label, detail, route?: "thread"|"steward",
- *        relay?}], recommended?: index, proposedRuling?, proposedExpires?, evidence?: [{type: "image"|"video"|"link", path|url, caption}],
- *        thread, server, threadId?, repo?, route?: "thread"|"steward", blocks?, tag?, secret?, urgent?, notSettled?}
+ *        relay?, tradeoffs?: {"<concern>": "high"|"medium"|"low"}}], recommended?: index, proposedRuling?, proposedExpires?,
+ *        evidence?: [{type: "image"|"video"|"link", path|url, caption}], thread, server, threadId?, repo?, route?: "thread"|"steward",
+ *        blocks?, tag?, secret?, urgent?, notSettled?, risk?: {blast, behavior, undo, evidence, sensitivity, novelty, deps},
+ *        recommendation?: {action: "approve"|"reject"|"modify", why, modify?}, id?: "<an open question's id>"}
+ * `id` asks that open question again: it replaces its `risk` and `recommendation` and nothing else, so send the same kind, tag, title,
+ * context, details and options (changed ones are refused); evidence and the rest stay as first filed.
+ * An approval (tag Approval, Release, Deploy or Review, an ask that points at a pull request, or one whose title or context question asks
+ * to merge, approve, release or deploy a PR or ref) must carry `risk`: all seven
+ * dimensions, each {level: "low"|"medium"|"high", why: one line of at most 100 characters} (the level words: RISK_WORDS in
+ * src/core/items/risk.ts, docs/CONFIGURATION.md "Risk radar"). There is no overall score. An idea or a secret may not carry one. When
+ * undo, sensitivity or evidence is high, or two or more are high, the item is flagged: always urgent, chipped, and first in its kind,
+ * and it must carry `recommendation` (why: 1-200 characters; `modify`, what to change, is required when the action is modify).
+ * Every option must be one the principal would seriously consider: it gets something the others do not and gives something up; its
+ * label or its tradeoff row says both. Ask only for their part (what they want, a consent, a sign-in): what the crew already decided
+ * is a fact in context, never a button. `tradeoffs`, when any option has them, must be on every option with the same 2-5 concerns;
+ * identical rows, and two options with one label, are refused.
  * `urgent: false` marks a question that can wait: it is recorded and listed on the queue page below the urgent ones, but
  * nothing is posted where the operator reads, so no notification goes out. Leave it off and the question is urgent.
  * An approval (tag "Approval") or a secret (`secret: true` or tag "Secret") is ALWAYS urgent: `urgent: false` on one is
@@ -50,6 +64,7 @@ import {
 	isUrgent,
 	newItemId,
 	type Question,
+	reviseDeclaration,
 } from "./core/items/questions.ts";
 import { findSettled, refusalLines } from "./core/items/settled.ts";
 import { readViewKey } from "./core/ops/capability.ts";
@@ -144,7 +159,7 @@ function settledProblem(store: Store, q: Question, ideaDeclineDays?: number, now
 	);
 }
 
-type Filing = { item: Question } | { error: string };
+type Filing = { item: Question; raised?: boolean } | { error: string };
 
 function recordQuestion(store: Store, q: Question, now: number): Filing {
 	const item = stageEvidence(q);
@@ -152,8 +167,12 @@ function recordQuestion(store: Store, q: Question, now: number): Filing {
 	return { item };
 }
 
-/** Records a question. An idea's caps, its lookup and its insert share one write lock, so two asks cannot both take the last slot. */
-export function fileQuestion(store: Store, q: Question): Filing {
+/**
+ * Records a question, or with `revising` replaces the declaration on the open one with its id. An idea's caps, its lookup and its insert
+ * share one write lock, so two asks cannot both take the last slot.
+ */
+export function fileQuestion(store: Store, q: Question, revising = false): Filing {
+	if (revising) return reviseDeclaration(store, q);
 	if (q.kind !== "idea") {
 		const error = settledProblem(store, q);
 		return error ? { error } : recordQuestion(store, q, Date.parse(q.createdAt));
@@ -226,15 +245,22 @@ export async function main(argv: string[] = process.argv.slice(2)) {
 		process.exit(2);
 	}
 	const raw = JSON.parse(arg === "-" ? await Bun.stdin.text() : arg);
-	const parsed = parseAsk(raw, newItemId());
+	// An "id" asks an open question again; parseAsk checks the whole of it as it would a new one.
+	const id: unknown = raw?.id ?? undefined;
+	if (id !== undefined && typeof id !== "string") throw Error('ask: "id" must be the id of an open question');
+	const parsed = parseAsk(raw, id ?? newItemId());
 	warnReadability(parsed, console.error);
 	const store = defaultStore();
-	const filed = fileQuestion(store, parsed);
+	const filed = fileQuestion(store, parsed, id !== undefined);
 	if ("error" in filed) {
 		console.error(filed.error);
 		process.exit(2);
 	}
 	const { item } = filed;
+	if (id !== undefined && !filed.raised) {
+		console.log(`${item.id} (risk declaration and recommendation replaced; no new notification)`);
+		return;
+	}
 	if (item.secret) {
 		console.log(`${item.id} (secret: on the page as a link to its thread; no card)`);
 		return;

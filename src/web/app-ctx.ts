@@ -8,6 +8,7 @@ import type { Capability } from "../core/ops/capability.ts";
 import { type Heard, hearWords } from "../core/ops/ruling-offer.ts";
 import type { Clock } from "../core/ops/rulings.ts";
 import type { Store } from "../core/store/store.ts";
+import { riskView } from "../risk/index.ts";
 import { createItemActions } from "./queue-actions.ts";
 import type { Linker } from "./thread-links.ts";
 import type { SendToThread, Waiting } from "./waiting.ts";
@@ -111,10 +112,19 @@ const secretOf = (d: AppDeps, i: QuestionState) => {
 	const s = d.mirror?.secretRequest?.(i);
 	return s ? { secretRequest: s } : {};
 };
+/**
+ * The radar both views draw for an item's risk declaration, with its flag and chip (src/core/items/risk.ts). Never an overall score. The
+ * recommendation rides on the item itself, and redactSecretFields drops both from a secret.
+ */
+const riskOf = (i: QuestionState) => {
+	const r = i.secret ? undefined : riskView(i.risk);
+	return r ? { riskView: r } : {};
+};
 export const view = (d: AppDeps, i: QuestionState) => ({
 	...redactSecretFields(i),
 	...linkOf(d, i.server, i.threadId),
 	...secretOf(d, i),
+	...riskOf(i),
 	batchable: batchable(i),
 });
 /** A card read from a thread keeps the link its adapter gave; the page adds the path that opens it from a frame, and the app link. */

@@ -1,4 +1,6 @@
 /** Ordering the queue, which items a batch may answer, and the wake an answer becomes. */
+
+import { riskFlag } from "../../risk/index.ts";
 import { principal } from "../config/config.ts";
 import { fenced } from "../fence.ts";
 import { answerWakeText, dismissedWakeText } from "../messages.ts";
@@ -20,7 +22,8 @@ const blockWeight = (blocks?: string) => (blocks ? Number(blocks.match(/\d+/)?.[
 
 /**
  * Pure: the active queue, ranked. A snoozed item is not in it (see `snoozed`). Non-urgent questions sit below every urgent one;
- * within each of the two, "not now" sinks to the end, then only-you first, then what blocks the most, then the oldest.
+ * within each of the two, "not now" sinks to the end, then only-you first, then, within a kind, an item whose risk declaration is
+ * flagged (./risk.ts) above every unflagged one, then what blocks the most, then the oldest. The flag only ever moves an item up.
  */
 export function ranked(items: Iterable<QuestionState>): QuestionState[] {
 	return [...items]
@@ -30,6 +33,7 @@ export function ranked(items: Iterable<QuestionState>): QuestionState[] {
 				Number(!isUrgent(a)) - Number(!isUrgent(b)) ||
 				Number(Boolean(a.notNowAt)) - Number(Boolean(b.notNowAt)) ||
 				KIND_RANK[a.kind] - KIND_RANK[b.kind] ||
+				Number(!riskFlag(a.risk).flagged) - Number(!riskFlag(b.risk).flagged) ||
 				blockWeight(b.blocks) - blockWeight(a.blocks) ||
 				a.createdAt.localeCompare(b.createdAt),
 		);
@@ -56,6 +60,7 @@ export function batchable(i: QuestionState): boolean {
 		!i.snooze?.active &&
 		i.kind !== "only-you" &&
 		!i.secret &&
+		!riskFlag(i.risk).flagged &&
 		i.recommended !== undefined &&
 		i.recommended >= 0 &&
 		i.recommended < i.options.length

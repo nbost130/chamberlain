@@ -7,6 +7,7 @@ import { openStore } from "./core/store/sqlite-store.ts";
 import { dbPath } from "./core/store/store.ts";
 import { base, mk, refuses } from "./testing/ask-fixtures.ts";
 import { useCoreMigrateFixtures } from "./testing/core-migrate-fixtures.ts";
+import { RISK_LOW } from "./testing/risk-fixtures.ts";
 
 const { world } = useCoreMigrateFixtures();
 const RUN = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
@@ -67,7 +68,7 @@ test("ordinary short bullets and references stay quiet, as do secret asks", () =
 	const warnings: string[] = [];
 	const warn = (line: string) => warnings.push(line);
 	for (const value of ["Q-abc12def", "PR #125 and issue 7", "2026-11-24", "ordinary prose", "defaced", "1a2b3c4"]) {
-		warnReadability(mk({ title: value, context: `- ${value}`, details: `${RUN} ${SHA}` }), warn);
+		warnReadability(mk({ title: value, context: `- ${value}`, details: `${RUN} ${SHA}`, risk: RISK_LOW }), warn);
 	}
 	warnReadability(mk({ context: `- a\n- b\n- c\n- ${"x".repeat(160)}` }), warn);
 	warnReadability(mk({ title: RUN, context: `- ${SHA}`, tag: "Secret", threadId: "thread-1", options: [] }), warn);

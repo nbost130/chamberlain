@@ -1,5 +1,7 @@
 /** A batch answer: every listed item with its recommendation, and the save-as-a-ruling offer each item may carry (#178). */
+import type { QuestionState } from "../core/items/questions.ts";
 import { batchable } from "../core/items/questions-wake.ts";
+import { riskFlag } from "../risk/index.ts";
 import { answer } from "./app-answer.ts";
 import type { Ctx } from "./app-ctx.ts";
 
@@ -26,13 +28,22 @@ function batchRulingOf(rulings: unknown, id: string): BatchRuling | undefined {
 	return { ...(wording !== undefined ? { wording } : {}), ...(scope !== undefined ? { scope } : {}) };
 }
 
+/** Pure: why Accept all skips an item it may not answer: a secret, one already answered, a flagged risk declaration, or no recommendation. */
+const skipReason = (i: QuestionState): string =>
+	i.secret
+		? "a secret"
+		: i.status !== "open"
+			? "already answered"
+			: riskFlag(i.risk).flagged
+				? "a flagged risk declaration: answer it on its own"
+				: "no recommendation";
+
 /** One item of a batch, answered with its recommendation and, when the batch ticked it, its ruling. Undefined when answered, else why it was skipped. */
 async function acceptOne(ctx: Ctx, id: string, ruling: BatchRuling | undefined): Promise<string | undefined> {
 	const i = ctx.state().get(id);
 	if (!i) return "no such item";
 	if (i.kind === "only-you") return "only you can answer this one";
-	if (!batchable(i) || i.recommended === undefined)
-		return i.secret ? "a secret" : i.status !== "open" ? "already answered" : "no recommendation";
+	if (!batchable(i) || i.recommended === undefined) return skipReason(i);
 	const save = ruling
 		? {
 				saveRuling: true,
