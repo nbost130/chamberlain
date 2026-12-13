@@ -193,7 +193,14 @@ describe("opening the database", () => {
 		expect(after.query("SELECT version FROM migrations WHERE version = 11").get()).toEqual({ version: 11 });
 		// Every old column is as it was; the new ones are NULL.
 		const rows = after.query("SELECT * FROM rulings ORDER BY seq").all() as Record<string, unknown>[];
-		expect(rows.map((r) => Object.fromEntries(Object.keys(before[0]!).map((k) => [k, r[k]])))).toEqual(before);
+		// history too, but for the one line migration 23 appends (src/core/store/sqlite-store.migration-23.test.ts)
+		const cut = (r: Record<string, unknown>): Record<string, unknown> => ({
+			...r,
+			history: JSON.stringify(
+				JSON.parse(String(r.history)).filter((h: { what: string }) => !h.what.includes("migration 23")),
+			),
+		});
+		expect(rows.map((r) => cut(Object.fromEntries(Object.keys(before[0]!).map((k) => [k, r[k]]))))).toEqual(before);
 		for (const r of rows)
 			for (const k of ["retired_why", "superseded_by", "supersedes", "expires", "until_event"]) expect(r[k]).toBeNull();
 		after.close();

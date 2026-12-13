@@ -2,6 +2,7 @@
 import { afterEach } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import type { AutoOfferMode } from "../core/config/rulings-config.ts";
 import { askQuestion, type Question } from "../core/items/questions.ts";
 import { newToken, TOKEN_HEADER } from "../core/ops/capability.ts";
 import { createApp } from "../web/app.ts";
@@ -33,7 +34,7 @@ export function useRulingOfferFixtures() {
 	afterEach(() => {
 		for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 	});
-	function setup() {
+	function setup(autoOffer: AutoOfferMode = "off") {
 		const root = mkdtempSync(`${tmpdir()}/chamberlain-offer-`);
 		dirs.push(root);
 		for (const f of ["index.html", "app.js", "app.css", "inline.js"]) writeFileSync(`${root}/${f}`, `/* ${f} */`);
@@ -53,6 +54,7 @@ export function useRulingOfferFixtures() {
 			staticDir: root,
 			now: () => NOW,
 			mirror: { list: () => [], answer: async () => ({ status: 200, body: { ok: true } }) },
+			autoOffer: () => autoOffer,
 		});
 		return { app, store, page, view };
 	}
