@@ -473,7 +473,9 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 		});
 		const own = threadLink(it);
 		row.append(...acts, ...(own ? [own] : []));
-		return settles ? [...(pick ? pick.nodes : []), ...(offer ? [offer.node] : []), msg, row, more, dir] : [msg, row, more];
+		// The offer sits between the choices and the answer button: it is ticked before the tap that sends it.
+		const [choices, go] = pick ? pick.nodes : [];
+		return settles ? [...(choices ? [choices] : []), ...(offer ? [offer.node] : []), ...(go ? [go] : []), msg, row, more, dir] : [msg, row, more];
 	}
 
 	// How long ago a question was asked, worded as the full page words it (app.js agoLong).
