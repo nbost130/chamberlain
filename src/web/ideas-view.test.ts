@@ -51,9 +51,8 @@ test("the page and the view key read a legacy idea as silent and can record its 
 	});
 	expect(s.app.openCount()).toBe(1);
 	const route = "/api/items/Q-idea/answer";
-	expect((await s.call("POST", route, { origin: "null", key, body: { choice: 0, saveRuling: true } })).status).toBe(
-		403,
-	);
+	const everywhere = { choice: 0, saveRuling: true, rulingWording: "x", rulingScope: "everywhere" };
+	expect((await s.call("POST", route, { origin: "null", key, body: everywhere })).status).toBe(403);
 	expect((await s.call("POST", route, { origin: "null", key, body: { choice: 0 } })).status).toBe(200);
 	expect(getQuestion(s.store, idea.id)?.answer).toMatchObject({ label: "Approve", key: "view" });
 	expect(sent).toEqual([]);

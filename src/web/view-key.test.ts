@@ -107,7 +107,8 @@ for (const [label, origin] of [
 			{ note: null },
 			{ note: "  " },
 			{ note: "x", saveRuling: false },
-			{ rulingWording: "x" },
+			// A ruling the view key saves may not reach everywhere (#178).
+			{ saveRuling: true, rulingWording: "x", rulingScope: "everywhere" },
 			{ by: "batch" },
 			{ key: "page" },
 			{ id: "Q-other" },
@@ -187,11 +188,10 @@ for (const [label, origin] of [
 				{ id: "Q-card", key: "view" },
 			]);
 		});
-		test("the answer's ledger row says the view key too, and a ruling field is still refused", async () => {
+		test("the answer's ledger row says the view key too, and a ruling reaching everywhere is still refused", async () => {
 			const s = setup();
-			expect((await s.send("POST", "/api/items/Q-efgh/answer", h(s), { choice: 0, saveRuling: true })).status).toBe(
-				403,
-			);
+			const everywhere = { choice: 0, saveRuling: true, rulingWording: "x", rulingScope: "everywhere" };
+			expect((await s.send("POST", "/api/items/Q-efgh/answer", h(s), everywhere)).status).toBe(403);
 			expect((await s.send("POST", "/api/items/Q-efgh/answer", h(s), { choice: 0 })).status).toBe(200);
 			await s.app.idle();
 			expect(dataOf(obsFor(s.store), "question.answered")).toMatchObject([{ key: "view", by: "page" }]);

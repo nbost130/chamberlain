@@ -11,31 +11,20 @@ import {
 import { type KeyUsed, notNow, type QuestionState } from "../core/items/questions.ts";
 import { ranked, snoozed, splitIdeas } from "../core/items/questions-wake.ts";
 import { readRulings } from "../core/ops/rulings.ts";
-import { confirmRuling, editRuling, retireRuling } from "../core/ops/rulings-change.ts";
-import { isExpired } from "../core/ops/rulings-expiry.ts";
-import { citations, inForceNow } from "../core/ops/rulings-read.ts";
+import { inForceNow } from "../core/ops/rulings-read.ts";
 import { overheadView } from "../core/overhead/format.ts";
 import { readOverheadState } from "../core/overhead/trigger.ts";
 import { readHealth } from "../core/steward/steward-health.ts";
 import { HEALTH_CONFIG } from "../core/steward/steward-health-config.ts";
-import { type AnswerIn, acceptAll, answer } from "./app-answer.ts";
+import { type AnswerIn, answer } from "./app-answer.ts";
+import { acceptAll } from "./app-batch.ts";
 import { type Ctx, cardView, view } from "./app-ctx.ts";
 import { fail, json } from "./app-http.ts";
+import { rulingRoute, rulingsView } from "./app-rulings.ts";
 import { ITEM_ACTIONS } from "./queue-actions.ts";
 import { type Authority, keyUsed, mayDo } from "./view-key.ts";
 import { viewKeyCardAnswer } from "./view-key-cards.ts";
 import { checkCard, needsConfirmation, UNCONFIRMED_CARD_TYPES } from "./waiting.ts";
-
-function rulingsView(ctx: Ctx) {
-	const list = readRulings(ctx.d.store);
-	const cites = citations(ctx.d.store.decisions.list());
-	return list.map((r) => ({
-		...r,
-		expired: r.status === "in-force" && isExpired(r, ctx.clock()),
-		cited: cites.get(r.id)?.length ?? 0,
-		recent: (cites.get(r.id) ?? []).slice(0, 3),
-	}));
-}
 
 /** The answered and dismissed questions /api/recent shows: the newest twenty. */
 function recentStates(states: QuestionState[]): (QuestionState & { at: string })[] {
@@ -228,29 +217,6 @@ function itemActionRoute(ctx: Ctx, id: string, action: string, { body, authority
 	return ctx.items.run(id, action, body, keyUsed(authority)).then((r) => json(r.body, r.status));
 }
 
-/** The change a ruling action makes. Undefined for an action that is not one. */
-function changeRuling(ctx: Ctx, id: string, action: string, decides: string | undefined) {
-	const { store } = ctx.d;
-	if (action === "confirm") return confirmRuling(store, id, decides, ctx.clock);
-	if (action === "edit") return editRuling(store, id, decides ?? "", ctx.clock);
-	if (action === "once") return retireRuling(store, id, { how: "only this once" }, ctx.clock);
-	if (action === "retire") return retireRuling(store, id, { how: "retired" }, ctx.clock);
-	return undefined;
-}
-
-function rulingRoute(ctx: Ctx, id: string, action: string, body: Record<string, unknown>): Response {
-	const decides = typeof body.decides === "string" ? body.decides : undefined;
-	try {
-		const r = changeRuling(ctx, id, action, decides);
-		if (!r) return fail(404, "unknown action");
-		// Only the full page gets here (apiPost), so the key is the page's own.
-		ctx.d.log("ruling-changed", { id, action, key: "page" });
-		return json({ ok: true, ruling: r });
-	} catch (e) {
-		return fail(400, String((e as Error).message));
-	}
-}
-
 const pathParts = (pathname: string) =>
 	pathname
 		.split("/")
@@ -288,7 +254,7 @@ async function apiPost(ctx: Ctx, call: Call): Promise<Response> {
 		return fail(403, "refused: this needs the page's own link, not the key an inline view holds");
 	if (parts[1] === "items" && parts[2] && parts[3] === "not-now") return notNowRoute(ctx, parts[2], "page");
 	if (url.pathname === "/api/accept-all") {
-		const r = await acceptAll(ctx, body.ids);
+		const r = await acceptAll(ctx, body.ids, body.rulings);
 		return json(r.body, r.status);
 	}
 	if (parts[1] === "rulings" && parts[2] && parts[3]) return rulingRoute(ctx, parts[2], parts[3], body);

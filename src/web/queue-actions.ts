@@ -17,6 +17,7 @@ import { claimWake, enqueueClaim, PAGE, pageClaim, wokenBy } from "../core/items
 import { plainAnswer } from "../core/items/questions-wake.ts";
 import { clearSnooze, parseSnoozeUntil, snoozeQuestionAs, unsnoozeQuestion } from "../core/items/snooze.ts";
 import { closeHeldForItem } from "../core/ops/afk-held.ts";
+import type { Heard } from "../core/ops/ruling-offer.ts";
 import type { Store } from "../core/store/store.ts";
 
 /** A reply the page's API sends: its status and JSON body. */
@@ -77,7 +78,18 @@ export type ItemActionDeps = {
 	log: (event: string, data?: Record<string, unknown>) => void;
 	/** The app's one-change-at-a-time queue: two requests for the same item must not both see it open. */
 	serial: <T>(fn: () => T) => Promise<T>;
+	/** A Direction's text, kept for the ruling auto-offer when it is on (src/core/ops/ruling-offer.ts). */
+	hear?: (h: Omit<Heard, "t">) => void;
 };
+
+/** Where heard words were said: the item, its repository and its thread. */
+export const heardOn = (i: QuestionState) => ({
+	item: i.id,
+	...(i.repo ? { repo: i.repo } : {}),
+	thread: i.thread,
+	server: i.server,
+	...(i.threadId ? { threadId: i.threadId } : {}),
+});
 
 const stateOf = (d: ItemActionDeps, id: string) => questionStates(d.store, d.clock()).get(id);
 
@@ -111,6 +123,8 @@ function claimSettled(d: ItemActionDeps, i: QuestionState, answer: Answer): Repl
 	crashPoint("committed");
 	d.log(kind === "direction" ? "directed" : "dismissed", { id: i.id, key: answer.key });
 	closeHolds(d, i.id, kind);
+	// A Direction is the principal's own words; a dismissal settles nothing, so it is never heard.
+	if (kind === "direction" && answer.note) d.hear?.({ words: answer.note, from: "direction", ...heardOn(i) });
 	return { status: 200, body: { ok: true, id: i.id, kind, recorded: true, to: "steward", wake: "queued" } };
 }
 

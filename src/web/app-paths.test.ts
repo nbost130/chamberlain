@@ -186,17 +186,18 @@ describe("answering", () => {
 		expect(readRulings(s.real).map((r) => r.decides)).toEqual(["Always do this"]);
 	});
 
-	test("an inline frame may not carry a ruling field or a note that is not text", async () => {
+	test("an inline frame may not carry a field outside the answer's list, a ruling reaching everywhere, or a note that is not text", async () => {
 		const s = setup();
 		s.asked(question("Q-abcd", { proposedRuling: "Always do this" }));
 		const inline = (body: unknown) => s.call("POST", "/api/items/Q-abcd/answer", body, { origin: "null" }).then(read);
-		expect(await inline({ choice: 0, saveRuling: true, rulingWording: "x" })).toEqual({
+		expect(await inline({ choice: 0, proposedRuling: "x" })).toEqual({
 			status: 403,
 			body: {
 				error:
-					'an inline frame may only choose an option and add a note, not "saveRuling", "rulingWording": answer on the full page',
+					'an inline frame may only choose an option, add a note and save it as a ruling, not "proposedRuling": answer on the full page',
 			},
 		});
+		expect((await inline({ choice: 0, saveRuling: true, rulingScope: "everywhere" })).status).toBe(403);
 		expect(await inline({ choice: 0, note: 5 })).toEqual({ status: 400, body: { error: "note must be text" } });
 		expect((await inline({ choice: 0, note: "fine" })).status).toBe(200);
 	});

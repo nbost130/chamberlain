@@ -3,18 +3,26 @@
 import { crashPoint } from "../core/crash.ts";
 import type { Answer, KeyUsed, QuestionState } from "../core/items/questions.ts";
 import { type Claim, claimWake, enqueueClaim, pageClaim, wokenBy } from "../core/items/questions-claim.ts";
-import { answerDeliveryId, batchable } from "../core/items/questions-wake.ts";
+import { answerDeliveryId } from "../core/items/questions-wake.ts";
 import { clearSnooze } from "../core/items/snooze.ts";
 import { ledgerEvents } from "../core/obs/ledger.ts";
 import { recordInForce, stageRulings } from "../core/ops/rulings.ts";
 import { expiresProblem, isExpired } from "../core/ops/rulings-expiry.ts";
+import { checkScopeChange, parseScope, type RulingScope, type ScopeAuthority } from "../core/ops/rulings-scope.ts";
 import type { Ctx } from "./app-ctx.ts";
 import { INLINE_ANSWER_FIELDS } from "./app-http.ts";
 import { follow } from "./app-relay.ts";
-import { takenReply, unsettleable } from "./queue-actions.ts";
+import { heardOn, takenReply, unsettleable } from "./queue-actions.ts";
 import { VIEW_KEY_ANSWER_FIELDS } from "./view-key.ts";
 
-export type AnswerIn = { choice: number; note?: string; saveRuling?: boolean; rulingWording?: string };
+export type AnswerIn = {
+	choice: number;
+	note?: string;
+	saveRuling?: boolean;
+	rulingWording?: string;
+	/** Who the saved ruling reaches (src/core/ops/rulings-scope.ts); absent, the question's `proposedScope`, else the Steward alone. */
+	rulingScope?: string;
+};
 type Reply = { status: number; body: unknown };
 const refusal = (status: number, error: string): Reply => ({ status, body: { error } });
 /** One step of a check that can stop with a reply of its own. */
@@ -23,9 +31,8 @@ const pass = <T>(value: T): Step<T> => ({ ok: true, value });
 const stop = (status: number, error: string): Step<never> => ({ ok: false, reply: refusal(status, error) });
 
 /**
- * An inline frame answers a question with a choice and a note; the view key's answer is a choice and nothing else (`choiceOnly`). Any other
- * field, a ruling field or a note on the view key's, is refused, not ignored, whatever the item or the ticked box would have made of it:
- * only the full page may save a ruling.
+ * An inline frame answers a question with a choice, a note and the save-as-a-ruling offer; the view key's answer is a choice and the offer,
+ * never a note (`choiceOnly`). Any other field is refused, not ignored. A ruling the view key saves may not reach everywhere (`rulingTo`).
  */
 function inlineRefusal(body: AnswerIn, choiceOnly: boolean): Reply | undefined {
 	const allowed = choiceOnly ? VIEW_KEY_ANSWER_FIELDS : INLINE_ANSWER_FIELDS;
@@ -34,8 +41,8 @@ function inlineRefusal(body: AnswerIn, choiceOnly: boolean): Reply | undefined {
 		return refusal(
 			403,
 			choiceOnly
-				? `the Decisions view may only choose an option, not ${extra.map((k) => JSON.stringify(k)).join(", ")}: a note is a direction, or answer on the full page`
-				: `an inline frame may only choose an option and add a note, not ${extra.map((k) => JSON.stringify(k)).join(", ")}: answer on the full page`,
+				? `the Decisions view may only choose an option and save it as a ruling, not ${extra.map((k) => JSON.stringify(k)).join(", ")}: a note is a direction, or answer on the full page`
+				: `an inline frame may only choose an option, add a note and save it as a ruling, not ${extra.map((k) => JSON.stringify(k)).join(", ")}: answer on the full page`,
 		);
 	if (body.note !== undefined && typeof body.note !== "string") return refusal(400, "note must be text");
 	return undefined;
@@ -55,9 +62,30 @@ function chosenLabel(i: QuestionState, choice: number): Step<string> {
 	return option ? pass(option.label) : stop(400, "choose one of the options");
 }
 
-/** The wording of the ruling this answer saves: none unless it was explicitly ticked on a single answer (a batch never carries one). */
-function rulingToSave(ctx: Ctx, i: QuestionState, body: AnswerIn, by: "page" | "batch"): Step<string | undefined> {
-	const wantsRuling = body.saveRuling === true && by === "page";
+/** The ruling an answer saves: what it decides and who it reaches. */
+type ToSave = { decides: string; scope: RulingScope; by: ScopeAuthority };
+
+/**
+ * The scope a saved ruling takes, checked against who taps (src/core/ops/rulings-scope.ts): the page's key is the principal's own act and may
+ * set any; the view key (copied into the thread) may set the Steward or one repository, never everywhere.
+ */
+function scopeToSave(i: QuestionState, body: AnswerIn, by: ScopeAuthority): Step<RulingScope> {
+	let scope: RulingScope;
+	try {
+		scope = body.rulingScope === undefined ? (i.proposedScope ?? "steward") : parseScope(body.rulingScope);
+	} catch (e) {
+		return stop(400, (e as Error).message);
+	}
+	try {
+		return pass(checkScopeChange("steward", scope, { by }));
+	} catch (e) {
+		return stop(403, (e as Error).message);
+	}
+}
+
+/** The ruling this answer saves: none unless "Save as a ruling" was explicitly ticked, on any surface (the page, a batch item, the Decisions view). */
+function rulingToSave(ctx: Ctx, i: QuestionState, body: AnswerIn, by: ScopeAuthority): Step<ToSave | undefined> {
+	const wantsRuling = body.saveRuling === true;
 	const decides = wantsRuling
 		? (typeof body.rulingWording === "string" && body.rulingWording.trim()) || i.proposedRuling
 		: undefined;
@@ -70,7 +98,9 @@ function rulingToSave(ctx: Ctx, i: QuestionState, body: AnswerIn, by: "page" | "
 			400,
 			`the proposed ruling expired on ${i.proposedExpires}: save it without a ruling, or write a new one`,
 		);
-	return pass(decides);
+	if (!decides) return pass(undefined);
+	const scope = scopeToSave(i, body, by);
+	return scope.ok ? pass({ decides, scope: scope.value, by }) : scope;
 }
 
 /** The ruling an answer saves, recorded in the list in memory: an identical live ruling is that ruling, so saving twice adds nothing. */
@@ -78,20 +108,42 @@ function stagedRuling(
 	ctx: Ctx,
 	i: QuestionState,
 	list: Parameters<typeof recordInForce>[0],
-	{ decides, how }: { decides: string; how: string },
+	{ save, how, surface }: { save: ToSave; how: string; surface: string },
 ) {
 	return recordInForce(
 		list,
 		{
 			words: how,
-			decides: decides.trim(),
+			decides: save.decides.trim(),
 			source: "card",
-			how: `saved and confirmed by the principal on the queue page, answering ${i.id}`,
+			how: `saved and confirmed by the principal on ${surface}, answering ${i.id}`,
 			item: i.id,
-			opts: i.proposedExpires ? { expires: i.proposedExpires } : undefined,
+			opts: { ...(i.proposedExpires ? { expires: i.proposedExpires } : {}), scope: save.scope },
+			by: save.by,
 		},
 		ctx.clock(),
 	);
+}
+
+/** Pure: the words a ruling's history gives the surface it was saved on. */
+const surfaceOf = (base: Answer) =>
+	base.key === "view"
+		? "the Decisions view"
+		: base.by === "batch"
+			? "a batch answer on the queue page"
+			: "the queue page";
+
+/** The answer with the ruling it saves staged in memory (nothing written yet): the staged list to commit, the ruling, and the answer citing it. */
+function stagedAnswer(ctx: Ctx, i: QuestionState, base: Answer, save: ToSave | undefined) {
+	const staged = stageRulings(ctx.d.store);
+	if (!save) return { staged, ruling: undefined, answer: base };
+	const how = `${base.label}${base.note ? `. ${base.note}` : ""}`;
+	const ruling = stagedRuling(ctx, i, staged.list, { save, how, surface: surfaceOf(base) });
+	return {
+		staged,
+		ruling,
+		answer: { ...base, ruling: { id: ruling.id, decides: ruling.decides, scope: ruling.scope } },
+	};
 }
 
 /**
@@ -99,15 +151,13 @@ function stagedRuling(
  * the wake's outbox row are ONE transaction: they commit together or not at all, so no crash can leave the answer half made.
  * An item whose one wake is already claimed (by an earlier answer, in this process or another) refuses this one.
  */
-function claimAnswer(ctx: Ctx, i: QuestionState, base: Answer, decides: string | undefined) {
+function claimAnswer(ctx: Ctx, i: QuestionState, base: Answer, save: ToSave | undefined) {
 	const { d } = ctx;
 	const made: { claim?: Claim; lost?: Claim } = {};
 	d.store.tx(() => {
 		// The ruling is saved only once the claim is won, in this same transaction.
-		const staged = stageRulings(d.store);
-		const how = `${base.label}${base.note ? `. ${base.note}` : ""}`;
-		const ruling = decides ? stagedRuling(ctx, i, staged.list, { decides, how }) : undefined;
-		const c = pageClaim(i, ruling ? { ...base, ruling: { id: ruling.id, decides: ruling.decides } } : base, ruling);
+		const { staged, ruling, answer } = stagedAnswer(ctx, i, base, save);
+		const c = pageClaim(i, answer, ruling);
 		const r = claimWake(d.store, c);
 		if (!r.won) {
 			made.lost = r.claim;
@@ -137,6 +187,8 @@ function recordedReply(
 	ledgerEvents(ctx.d.store).answered(i.id, a);
 	ctx.d.log("answered", { id: i.id, choice: a.choice, by, key: a.key, ruling: a.ruling?.id });
 	if (claim.relay) ctx.track(follow(ctx, claim));
+	// The note is the principal's own words: kept for the ruling auto-offer when it is on, unless the answer already saved a ruling.
+	if (a.note && !a.ruling) ctx.hear({ words: a.note, from: "answer-note", ...heardOn(i) });
 	return {
 		status: 200,
 		body: {
@@ -144,6 +196,7 @@ function recordedReply(
 			id: i.id,
 			choice: label,
 			ruling: a.ruling?.id,
+			...(a.ruling?.scope ? { scope: a.ruling.scope } : {}),
 			to: claim.relay ? "thread" : "steward",
 			recorded: true,
 			wake: claim.relay ? "thread send started" : "queued",
@@ -157,6 +210,13 @@ function recordedReply(
  */
 export type Via = { by: "page" | "batch"; inline?: boolean; key?: KeyUsed; choiceOnly?: boolean };
 
+const noteOf = (body: AnswerIn): string | undefined =>
+	typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 4000) : undefined;
+
+/** The page's own tap (the full page, a batch) is the principal's act; the view key, or the page key from a frame, may not reach everywhere. */
+const authorityOf = (key: KeyUsed | undefined, inline: boolean | undefined): ScopeAuthority =>
+	key === "view" || inline ? "view" : "owner";
+
 function answerNow(ctx: Ctx, id: string, body: AnswerIn, { by, inline, key, choiceOnly }: Via): Reply {
 	const bad = inline ? inlineRefusal(body, choiceOnly === true) : undefined;
 	if (bad) return bad;
@@ -167,8 +227,8 @@ function answerNow(ctx: Ctx, id: string, body: AnswerIn, { by, inline, key, choi
 	if (by === "batch" && i.snooze?.active) return refusal(409, "snoozed: it is off the active list");
 	const chosen = chosenLabel(i, body.choice);
 	if (!chosen.ok) return chosen.reply;
-	const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 4000) : undefined;
-	const wording = rulingToSave(ctx, i, body, by);
+	const note = noteOf(body);
+	const wording = rulingToSave(ctx, i, body, authorityOf(key, inline));
 	if (!wording.ok) return wording.reply;
 	const held = wokenBy(ctx.d.store, i.id);
 	if (held !== undefined) return takenReply(held);
@@ -190,28 +250,3 @@ function answerNow(ctx: Ctx, id: string, body: AnswerIn, { by, inline, key, choi
 export function answer(ctx: Ctx, id: string, body: AnswerIn, via: Via): Promise<Reply> {
 	return ctx.serial(() => answerNow(ctx, id, body, via));
 }
-
-/** One item of a batch, answered with its recommendation. Undefined when it was answered, else why it was skipped. */
-async function acceptOne(ctx: Ctx, id: string): Promise<string | undefined> {
-	const i = ctx.state().get(id);
-	if (!i) return "no such item";
-	if (i.kind === "only-you") return "only you can answer this one";
-	if (!batchable(i) || i.recommended === undefined)
-		return i.secret ? "a secret" : i.status !== "open" ? "already answered" : "no recommendation";
-	const r = await answer(ctx, id, { choice: i.recommended }, { by: "batch" });
-	return r.status === 200 ? undefined : String((r.body as { error?: string }).error);
-}
-
-export async function acceptAll(ctx: Ctx, ids: unknown): Promise<Reply> {
-	if (!Array.isArray(ids)) return refusal(400, "ids must be a list");
-	const answered: string[] = [];
-	const skipped: { id: string; why: string }[] = [];
-	for (const id of ids.map(String)) {
-		const why = await acceptOne(ctx, id);
-		if (why === undefined) answered.push(id);
-		else skipped.push({ id, why });
-	}
-	return { status: 200, body: { answered, skipped } };
-}
-
-// ---- the JSON API -------------------------------------------------------------------------------------

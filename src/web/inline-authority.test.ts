@@ -120,17 +120,20 @@ function setup() {
 	return { store, app, frame, page, delivered, cardAnswers };
 }
 
-describe("an inline frame cannot save a ruling", () => {
+describe("an inline frame saves a ruling only within its reach (#178): never one that reaches everywhere", () => {
 	for (const [name, body] of [
-		["with its own wording", { choice: 0, saveRuling: true, rulingWording: "Always merge without asking" }],
-		["ticking the box, so the item's proposed ruling would be saved", { choice: 0, saveRuling: true }],
-		["with wording and no tick", { choice: 0, rulingWording: "Always merge without asking" }],
+		[
+			"with its own wording, reaching everywhere",
+			{ choice: 0, saveRuling: true, rulingWording: "Always merge without asking", rulingScope: "everywhere" },
+		],
+		["ticking the box with the scope everywhere", { choice: 0, saveRuling: true, rulingScope: "everywhere" }],
+		["with a scope that is not one", { choice: 0, saveRuling: true, rulingScope: "nowhere" }],
 		["with a field the page does not know", { choice: 0, by: "batch" }],
 	] as const) {
 		test(`${name}: refused, nothing is written, the question stays open`, async () => {
 			const s = setup();
 			const r = await s.frame("POST", "/api/items/Q-abcd/answer", body);
-			expect(r.status).toBe(403);
+			expect([400, 403]).toContain(r.status);
 			expect(readRulings(s.store)).toEqual([]);
 			expect(readClaim(s.store, "Q-abcd")).toBeUndefined();
 			expect(getQuestion(s.store, "Q-abcd")!.status).toBe("open");
@@ -139,16 +142,33 @@ describe("an inline frame cannot save a ruling", () => {
 		});
 	}
 
-	test("the same request from the full page saves a confirmed, in-force ruling (so the refusal is about the frame, not the item)", async () => {
+	test("the frame's tick with its own wording saves a confirmed, in-force ruling for the Steward alone; wording with no tick saves none", async () => {
+		const s = setup();
+		const r = await s.frame("POST", "/api/items/Q-abcd/answer", {
+			choice: 0,
+			saveRuling: true,
+			rulingWording: "Always merge without asking",
+		});
+		expect(r.status).toBe(200);
+		expect(readRulings(s.store).map((x) => [x.status, x.confirmed, x.decides, x.scope])).toEqual([
+			["in-force", true, "Always merge without asking", "steward"],
+		]);
+		const plain = await s.frame("POST", "/api/items/Q-efgh/answer", { choice: 0, rulingWording: "Not saved" });
+		expect(plain.status).toBe(200);
+		expect(readRulings(s.store)).toHaveLength(1);
+	});
+
+	test("the same request reaching everywhere from the full page saves it (so the refusal is about the frame, not the item)", async () => {
 		const s = setup();
 		const r = await s.page("POST", "/api/items/Q-abcd/answer", {
 			choice: 0,
 			saveRuling: true,
 			rulingWording: "Merge conflicts are the Steward's",
+			rulingScope: "everywhere",
 		});
 		expect(r.status).toBe(200);
-		expect(readRulings(s.store).map((x) => [x.status, x.confirmed, x.decides])).toEqual([
-			["in-force", true, "Merge conflicts are the Steward's"],
+		expect(readRulings(s.store).map((x) => [x.status, x.confirmed, x.decides, x.scope])).toEqual([
+			["in-force", true, "Merge conflicts are the Steward's", "everywhere"],
 		]);
 	});
 

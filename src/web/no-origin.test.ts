@@ -152,13 +152,14 @@ describe("full authority is still there for what earns it", () => {
 		);
 		expect(viaCookie.status).toBe(200);
 	});
-	test("a null-origin frame with the page key behaves exactly as before: three reads and a plain answer, a ruling field refused", async () => {
+	test("a null-origin frame with the page key: three reads, a plain answer, and no ruling that reaches everywhere", async () => {
 		const s = setup();
 		const h = { ...tok(s.page), origin: "null" };
 		for (const path of ["/api/queue", "/api/recent", "/api/rulings"])
 			expect([path, (await s.send("GET", path, h)).status]).toEqual([path, 200]);
 		expect((await s.send("GET", "/api/items/Q-abcd", h)).status).toBe(403);
-		expect((await s.send("POST", "/api/items/Q-abcd/answer", h, { choice: 0, saveRuling: true })).status).toBe(403);
+		const everywhere = { choice: 0, saveRuling: true, rulingWording: "x", rulingScope: "everywhere" };
+		expect((await s.send("POST", "/api/items/Q-abcd/answer", h, everywhere)).status).toBe(403);
 		expect((await s.send("POST", "/api/cards/C-0123456789ab/answer", h, { choice: 0, sig: "s1" })).status).toBe(403);
 		expect((await s.send("POST", "/api/items/Q-qrst/answer", h, { choice: 1, note: "n" })).status).toBe(200);
 	});
