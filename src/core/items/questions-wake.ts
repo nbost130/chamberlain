@@ -60,6 +60,7 @@ export function batchable(i: QuestionState): boolean {
 		!i.snooze?.active &&
 		i.kind !== "only-you" &&
 		!i.secret &&
+		!riskFlag(i.risk).flagged &&
 		i.recommended !== undefined &&
 		i.recommended >= 0 &&
 		i.recommended < i.options.length

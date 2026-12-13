@@ -59,6 +59,10 @@ export class El {
 			},
 		};
 	}
+	/** As the real DOM names it. */
+	get parentNode() {
+		return this.parent;
+	}
 	append(...xs: El[]) {
 		for (const x of xs) {
 			x.parent = this;

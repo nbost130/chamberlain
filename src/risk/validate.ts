@@ -29,7 +29,7 @@ function parseRating(d: RiskDimension, x: unknown): RiskRating {
 	if (!RISK_LEVELS.includes(r.level as RiskLevel))
 		throw Error(`risk.${d}.level must be "low", "medium" or "high" (${RISK_WORDS[d].label}: ${levelLegend(d)})`);
 	const why = typeof r.why === "string" ? r.why.trim() : "";
-	if (!why || why.length > RISK_WHY_MAX || /[\r\n]/.test(why))
+	if (!why || why.length > RISK_WHY_MAX || /[\r\n\u2028\u2029]/.test(why))
 		throw Error(`risk.${d}.why must be one line of 1-${RISK_WHY_MAX} characters saying why it is ${r.level}`);
 	return { level: r.level as RiskLevel, why };
 }

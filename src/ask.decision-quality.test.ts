@@ -31,6 +31,10 @@ describe("ask: an approval needs a complete risk declaration", () => {
 				`ask: this is an approval (${why}), so it needs a "risk" declaration: rate all seven (blast, behavior, undo, evidence, sensitivity, novelty, deps)`,
 			);
 	});
+	test("an idea cannot be an approval: an idea tagged Approval, Release, Deploy or Review is refused", () => {
+		for (const tag of ["Approval", "review", " Deploy "])
+			refuses({ ...idea, tag }, /ask: an idea cannot be an approval \(its tag is \w+\); drop the tag/);
+	});
 	test("a partial or off-scale one is refused like any other ask refusal", () => {
 		const { deps: _d, ...partial } = declaration();
 		refuses({ tag: "Approval", risk: partial }, /ask: "risk" is missing deps/);
@@ -104,6 +108,20 @@ describe("ask: tradeoff rows on options", () => {
 		expect(mk({ options: [opt("A", five), opt("B", { ...five, a: "low", b: "high" })] }).options[0]!.tradeoffs).toEqual(
 			five,
 		);
+	});
+	test("a concern is data: even one named __proto__ is kept as an ordinary concern", () => {
+		const row = (a: string, b: string) => JSON.parse(`{"speed": "${a}", "__proto__": "${b}"}`);
+		const q = mk({ options: [opt("A", row("high", "low")), opt("B", row("low", "high"))] });
+		expect(q.options.map((o) => Object.entries(o.tradeoffs ?? {}))).toEqual([
+			[
+				["speed", "high"],
+				["__proto__", "low"],
+			],
+			[
+				["speed", "low"],
+				["__proto__", "high"],
+			],
+		]);
 	});
 	test("each malformed shape is refused, naming the fix", () => {
 		const cases: [unknown[], string | RegExp][] = [

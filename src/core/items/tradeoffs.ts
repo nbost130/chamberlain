@@ -17,7 +17,8 @@ export function parseTradeoffRow(raw: unknown, n: number): Tradeoffs | undefined
 	if (raw === undefined || raw === null) return undefined;
 	if (typeof raw !== "object" || Array.isArray(raw))
 		throw Error(`ask: option ${n} tradeoffs must be an object of concern to "high"|"medium"|"low"`);
-	const row: Tradeoffs = {};
+	// No prototype: a concern is data, so even "__proto__" is an ordinary key.
+	const row: Tradeoffs = Object.create(null);
 	for (const [key, level] of Object.entries(raw as Record<string, unknown>)) {
 		const concern = key.trim();
 		if (!concern || concern.length > MAX_CONCERN)

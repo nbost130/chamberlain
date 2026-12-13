@@ -125,6 +125,23 @@ describe("the inline Decisions view", () => {
 	});
 });
 
+describe("a flagged item that arrives on a refresh", () => {
+	test("takes its ranked place above the cards already showing, not the bottom of the list", async () => {
+		const plain = (id: string) => ({ ...q, id, title: `Plain ${id}`, risk: undefined, riskView: undefined });
+		let items: unknown[] = [plain("Q-p1"), plain("Q-p2")];
+		const dq = run(() => ({ items }), { src: "http://queue.test/inline.js?view=decisions&k=k" });
+		await settle();
+		items = [{ ...shown, id: "Q-new", title: "Flagged arrival" }, ...items];
+		for (const fn of dq.all((e) => e.tag === "button" && e.textContent === "Refresh")[0]!.listeners.click ?? [])
+			await fn();
+		await settle();
+		const titles = dq
+			.all((e) => e.className === "dq-card")
+			.map((c) => ["Flagged arrival", "Plain Q-p1", "Plain Q-p2"].find((t) => c.textContent.includes(t)));
+		expect(titles).toEqual(["Flagged arrival", "Plain Q-p1", "Plain Q-p2"]);
+	});
+});
+
 describe("the recommendation beside the radar (#177)", () => {
 	const rec = {
 		...shown,

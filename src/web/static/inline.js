@@ -805,7 +805,13 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 				const c = card(it);
 				if (it.mirrored) c.dataset.sig = it.mirrored.sig;
 				cards.set(it.id, c);
-				if (old) old.replaceWith(c); else panes[it.kind === "idea" ? "Ideas" : "Waiting"].append(c);
+				if (old) old.replaceWith(c);
+				else {
+					// A new card goes where the server ranked it (a flagged one first in its kind), before the next card already showing.
+					const pane = panes[it.kind === "idea" ? "Ideas" : "Waiting"];
+					const next = items.slice(items.indexOf(it) + 1).map((x) => cards.get(x.id)).find((n) => n?.parentNode === pane);
+					if (next) pane.insertBefore(c, next); else pane.append(c);
+				}
 			}
 			for (const [n, message] of [["Waiting", "Nothing waiting. The queue is clear."], ["Ideas", "No ideas waiting."]]) {
 				panes[n].querySelector(".dq-empty")?.remove();

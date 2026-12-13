@@ -91,11 +91,16 @@ describe("never reroutes, never takes the item off the owner's queue", () => {
 		for (const risk of [FLAGGED, RISK_LOW, declaration({ sensitivity: "high", undo: "high" })])
 			for (const a of answers) expect(answerRoute({ ...q, risk }, a)).toEqual(answerRoute(q, a));
 	});
-	test("a flagged item stays on the owner's Waiting list and batches as it would", () => {
+	test("a flagged item stays on the owner's Waiting list, and is never answered in a batch: it is answered on its own", () => {
 		for (const kind of ["only-you", "product", "ruling"] as const) {
-			const q = state(item("Q-st1", { kind, risk: FLAGGED }));
+			const q = state(item("Q-st1", { kind, risk: FLAGGED, recommended: 0 }));
 			expect(ids(splitIdeas(ranked([q])).items)).toEqual(["Q-st1"]);
-			expect(batchable(q)).toBe(batchable(state(item("Q-st1", { kind }))));
+			expect(batchable(q)).toBe(false);
+		}
+		// An unflagged declaration batches exactly as no declaration does.
+		for (const kind of ["product", "ruling"] as const) {
+			const plain = state(item("Q-st2", { kind, recommended: 0 }));
+			expect(batchable(state(item("Q-st2", { kind, recommended: 0, risk: RISK_LOW })))).toBe(batchable(plain));
 		}
 	});
 	test("only the ask, the urgency rule, the ranking and the page's view read a declaration (the brief takes only the level words): nothing that routes or lets the Steward decide", () => {
@@ -111,6 +116,7 @@ describe("never reroutes, never takes the item off the owner's queue", () => {
 				"core/items/questions.ts",
 				"core/items/risk.ts",
 				"core/steward/brief.ts",
+				"web/app-answer.ts",
 				"web/app-ctx.ts",
 			].sort(),
 		);

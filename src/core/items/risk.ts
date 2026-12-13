@@ -61,6 +61,10 @@ export function parseAskRisk(
 	const given = raw !== undefined && raw !== null;
 	if (q.kind === "idea") {
 		if (given) throw Error('ask: an idea carries no "risk" declaration (that is for approvals); drop "risk"');
+		if (APPROVAL_TAG.test(q.tag ?? ""))
+			throw Error(
+				`ask: an idea cannot be an approval (its tag is ${q.tag?.trim()}); drop the tag, or file it as a question with a "risk" declaration`,
+			);
 		return undefined;
 	}
 	if (q.secret) {

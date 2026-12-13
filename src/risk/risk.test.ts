@@ -81,6 +81,8 @@ describe("parseRisk: exactly seven dimensions, each a level on the scale and one
 		["an empty why", raw({ novelty: { level: "low", why: "   " } }), /risk.novelty.why must be one line/],
 		["a why over 100 characters", raw({ novelty: { level: "low", why: "x".repeat(101) } }), /1-100/],
 		["a why on two lines", raw({ novelty: { level: "low", why: "one\ntwo" } }), /risk.novelty.why must be one line/],
+		["a Unicode line break", raw({ novelty: { level: "low", why: "one\u2028two" } }), /must be one line/],
+		["a Unicode paragraph break", raw({ novelty: { level: "low", why: "one\u2029two" } }), /must be one line/],
 	];
 	for (const [name, input, err] of refusals)
 		test(`refuses ${name}, naming the fix`, () => expect(() => parseRisk(input)).toThrow(err));
