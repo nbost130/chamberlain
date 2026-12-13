@@ -22,6 +22,7 @@ const LOAD: Record<CommandName, () => Promise<Tool>> = {
 	loops: () => import("./core/ops/loops-cli.ts"),
 	decided: () => import("./core/ops/decided.ts"),
 	ruling: () => import("./core/ops/ruling.ts"),
+	rulings: () => import("./core/ops/rulings-cli.ts"),
 	butler: () => import("./core/ops/butler.ts"),
 	migrate: () => import("./core/config/migrate.ts"),
 	config: () => import("./core/config/config-cmd.ts"),
@@ -60,7 +61,9 @@ const ABOUT: Record<CommandName, string> = {
 	loops:
 		"Steward open-loops ledger: list [--json]|set <key> <summary> [--rounds <n>] [--owner <who>]|close <key> [how]|cutover",
 	decided: "log a self-answer, or list the last ones",
-	ruling: "propose a ruling, record one stated in chat, or list them",
+	ruling: "propose a ruling, record one stated in chat, change its scope, or list them",
+	rulings:
+		'rulings --for <owner/name|everywhere> --render|--json: the rulings a builder brief carries; rulings heard "<words>": relayed words for the auto-offer',
 	butler: "start, stop or list butler threads",
 	migrate: "check every config and state file, and upgrade the old ones",
 	config:

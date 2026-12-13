@@ -3,6 +3,7 @@
 import type { Store } from "../store/store.ts";
 import { type Clock, type Ruling, readRulings } from "./rulings.ts";
 import { isExpired } from "./rulings-expiry.ts";
+import { reaches, scopeMark } from "./rulings-scope.ts";
 
 // ---- reading ------------------------------------------------------------------------------------
 
@@ -14,9 +15,23 @@ export const inForceNow = (list: Ruling[], nowMs: number = Date.now()) =>
 export const expiredNow = (list: Ruling[], nowMs: number = Date.now()) =>
 	list.filter((r) => r.status === "in-force" && isExpired(r, nowMs));
 
-/** Pure: one wake/brief cite line for a ruling: ID + decides (no quoted words). Markers for expires/until/unconfirmed stay. */
+/** Pure: one wake/brief cite line for a ruling: ID + decides (no quoted words). Markers for scope/expires/until/untilClosed/unconfirmed stay. */
 function renderCiteLine(r: Ruling): string {
-	return `- ${r.id}: ${r.decides}${r.expires ? ` [expires ${r.expires}]` : ""}${r.until ? ` [until ${r.until}]` : ""}${r.confirmed ? "" : " [unconfirmed: began as a card answer]"}`;
+	return `- ${r.id}: ${r.decides}${scopeMark(r.scope)}${r.expires ? ` [expires ${r.expires}]` : ""}${r.until ? ` [until ${r.until}]` : ""}${r.untilClosed ? ` [until ${r.untilClosed} closes]` : ""}${r.confirmed ? "" : " [unconfirmed: began as a card answer]"}`;
+}
+
+/**
+ * Pure: the rulings in force now that reach a builder working on `target` (an owner/name repository, or `everywhere`): every `everywhere`
+ * ruling, and for a repository the ones scoped to it. A `steward` ruling never leaves the Steward.
+ */
+export const rulingsFor = (list: Ruling[], target: string, nowMs: number = Date.now()) =>
+	inForceNow(list, nowMs).filter((r) => reaches(r.scope ?? "steward", target));
+
+/** Pure: the rulings that reach `target`, as a builder's brief carries them: a heading and one cite line each, or a line saying none do. */
+export function renderFor(list: Ruling[], target: string, nowMs: number = Date.now()): string {
+	const reach = rulingsFor(list, target, nowMs);
+	const head = `Standing rulings for ${target === "everywhere" ? "every thread" : target} (from the principal; cite each by its ID):`;
+	return reach.length ? [head, ...reach.map(renderCiteLine)].join("\n") : `No standing rulings reach ${target}.`;
 }
 
 /** Pure: the in-force rulings as the hand-off and every wake carry them, each with its ID. An expired one is left out. */

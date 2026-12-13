@@ -74,7 +74,7 @@ describe("ruling.ts as a command", () => {
 		};
 	};
 	const USAGE =
-		'usage: ruling.ts [--stated-in-chat] [--expires <ISO>] [--until "<event>"] [--supersedes R32,R16] [--] "<their exact words>" "<what it decides>" | list';
+		'usage: ruling.ts [--stated-in-chat] [--expires <ISO>] [--until "<event>"] [--supersedes R32,R16] [--scope <scope>] [--until-closed <owner/repo#n>] [--] "<their exact words>" "<what it decides>" | list | scope <id> <scope> [--stated-in-chat "<their exact words>"]';
 
 	test("a proposal is recorded, and the same words again add nothing", () => {
 		const run = scratch();

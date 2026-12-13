@@ -1,7 +1,7 @@
 /** Every event the daemon logs: its level, its fields and the legacy line it replaces. */
 import { PREFLIGHT_DETAILS, PREPARE_REASONS } from "../delivery/preflight.ts";
 import { ERR_TYPE, T } from "./fields.ts";
-import { FRESH_EVENTS } from "./registry-events-fresh.ts";
+import { SPLIT_EVENTS } from "./registry-events-split.ts";
 import {
 	ATTEMPT,
 	bool,
@@ -68,7 +68,7 @@ export const EVENTS = {
 	"rights-first-waiting": e("info"),
 	"rights-first-obsolete": e("info"),
 	"rights-inlined": e("info"),
-	...FRESH_EVENTS,
+	...SPLIT_EVENTS,
 	"news-carried": e("info"),
 	"rights-inline-oversized": e("info"),
 	"rights-unreadable": e("warn"),

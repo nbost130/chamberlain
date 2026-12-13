@@ -11,6 +11,7 @@
 
 import type { Store } from "../store/store.ts";
 import { checkOpts, iso, today } from "./rulings-expiry.ts";
+import { checkScopeChange, type RulingScope, type ScopeAuthority } from "./rulings-scope.ts";
 import {
 	adopt,
 	applySupersedes,
@@ -25,13 +26,16 @@ import {
 
 type RulingStatus = "in-force" | "proposed" | "retired";
 type RulingSource = "chat" | "card";
-export type RetiredHow = "retired" | "only this once" | "superseded" | "duplicate" | "expired" | "repeat";
-/** The housekeeping reasons a ruling can leave force for. The database keeps them apart from the page's two (retired_reason, migration 11). */
+export type RetiredHow = "retired" | "only this once" | "superseded" | "duplicate" | "expired" | "until-closed";
+/**
+ * The housekeeping reasons a ruling can leave force for. The database keeps them apart from the page's two (retired_reason, migration 11).
+ * `repeat` (a restatement of decision-rights.md) was declared and never produced; migration 23 took it out (#178).
+ */
 export const HOUSEKEEPING: ReadonlySet<RetiredHow> = new Set<RetiredHow>([
 	"superseded",
 	"duplicate",
 	"expired",
-	"repeat",
+	"until-closed",
 ]);
 /** What a new ruling may carry beyond its words and what it decides. */
 /** A ruling as it is put in force: what it says and decides, where it came from, how it was stated, and what it is about. */
@@ -42,8 +46,19 @@ type RulingInput = {
 	how: string;
 	item?: string;
 	opts?: RulingOpts;
+	/** Who asks for the scope in `opts.scope`, and the principal's quoted words when it is their act from chat (rulings-scope.ts). */
+	by?: ScopeAuthority;
+	quoted?: string;
 };
-export type RulingOpts = { expires?: string; until?: string; supersedes?: string[] };
+export type RulingOpts = {
+	expires?: string;
+	until?: string;
+	supersedes?: string[];
+	/** Who the ruling reaches (rulings-scope.ts). Absent: `steward`. */
+	scope?: RulingScope;
+	/** An issue or PR, `<owner>/<repo>#<n>`: the ruling retires as `until-closed` once it is closed or merged. */
+	untilClosed?: string;
+};
 /**
  * What recording returns: the ruling, flagged `duplicate` when it was already held (no new ruling was written), and on a repeat
  * the ids it named in `supersedes` that the held ruling did not yet replace (`supersedesAdded`): they were added to it.
@@ -71,8 +86,8 @@ export type Ruling = {
 	retiredAt?: string;
 	/**
 	 * How it left force: "retired" by the principal, "only this once" when it settled one case and stands for nothing more,
-	 * "superseded" by a newer ruling, "duplicate" of one that is held, "expired" past its time, or "repeat" of a rule the
-	 * decision rights already state. The last four are housekeeping and carry retiredWhy (and supersededBy).
+	 * "superseded" by a newer ruling, "duplicate" of one that is held, "expired" past its time, or "until-closed" when the issue or
+	 * PR it lasted until closed or merged. The last four are housekeeping and carry retiredWhy (and supersededBy).
 	 */
 	retiredHow?: RetiredHow;
 	/** One line on why it left force, for the rulings page. */
@@ -88,6 +103,10 @@ export type Ruling = {
 	expires?: string;
 	/** A time bound only a person can judge ("until the V2 launch"): shown with the ruling, never enforced. */
 	until?: string;
+	/** Who it reaches: the Steward alone, builders in one repository too, or every builder (rulings-scope.ts). */
+	scope: RulingScope;
+	/** The issue or PR it lasts until (`<owner>/<repo>#<n>`): the daemon retires it as `until-closed` when that is confirmed closed or merged. */
+	untilClosed?: string;
 	/** The queue item it came from, when it was saved while answering one. */
 	item?: string;
 	history?: RulingChange[];
@@ -169,6 +188,8 @@ export function propose(
 			confirmed: false,
 			...(item ? { item } : {}),
 			...o,
+			// A proposal may carry any scope: it reaches no one until the principal confirms it, and that is their act.
+			scope: o.scope ?? "steward",
 			history: [{ t: iso(nowMs), what: "proposed by the Steward" }],
 		};
 		list.push(r);
@@ -179,10 +200,13 @@ export function propose(
 /** Pure: an in-force ruling, confirmed now, under the next free id of `list`. It is not saved and nothing is checked against `list`. */
 export function inForceRuling(
 	list: Ruling[],
-	{ words, decides, source, how, item, opts }: RulingInput,
+	{ words, decides, source, how, item, opts, by = "steward", quoted }: RulingInput,
 	nowMs: number = Date.now(),
 ): Ruling {
 	const t = iso(nowMs);
+	const o = checkOpts(opts, nowMs);
+	// A new ruling in force starts from the Steward alone: reaching further is a widening, held to who asks.
+	const scope = checkScopeChange("steward", o.scope ?? "steward", { by, ...(quoted !== undefined ? { quoted } : {}) });
 	return {
 		id: nextId(list),
 		date: today(nowMs),
@@ -193,8 +217,9 @@ export function inForceRuling(
 		confirmed: true,
 		confirmedAt: t,
 		...(item ? { item } : {}),
-		...checkOpts(opts, nowMs),
-		history: [{ t, what: how }],
+		...o,
+		scope,
+		history: [{ t, what: scope === "steward" ? how : `${how}; scope ${scope}` }],
 	};
 }
 
@@ -206,7 +231,7 @@ export function inForceRuling(
  */
 export function recordInForce(
 	list: Ruling[],
-	{ words, decides, source, how, item, opts }: RulingInput,
+	{ words, decides, source, how, item, opts, by = "steward", quoted }: RulingInput,
 	nowMs: number = Date.now(),
 ): Recorded {
 	const o = checkOpts(opts, nowMs);
@@ -214,11 +239,17 @@ export function recordInForce(
 	const held = findHeld(list, words, decides, nowMs);
 	if (held) {
 		checkNoCycle(list, held, newSupersedes(held, o));
+		// A restatement that names a scope moves the held ruling to it, held to the same rule as any change of scope.
+		if (o.scope) rescope(held, o.scope, { by, ...(quoted !== undefined ? { quoted } : {}) }, nowMs);
 		promote(list, held, `${how} (was not yet confirmed)`, nowMs);
 		adopt(held, o, nowMs);
 		return repeated(held, mergeSupersedes(list, held, o, nowMs));
 	}
-	const r = inForceRuling(list, { words, decides, source, how, item, opts: o }, nowMs);
+	const r = inForceRuling(
+		list,
+		{ words, decides, source, how, item, opts: o, by, ...(quoted !== undefined ? { quoted } : {}) },
+		nowMs,
+	);
 	list.push(r);
 	applySupersedes(list, r, nowMs);
 	return r;
@@ -230,11 +261,25 @@ export function recordInForce(
  * is put in force instead of being recorded a second time. `opts.supersedes` takes the rulings it replaces out of force in
  * the same write.
  */
-export function addInForce(
-	store: Store,
-	{ words, decides, source, how, item, opts }: RulingInput,
-	clock: Clock = Date.now,
-): Recorded {
+export function addInForce(store: Store, input: RulingInput, clock: Clock = Date.now): Recorded {
 	const nowMs = clock();
-	return updateRulings(store, (list) => recordInForce(list, { words, decides, source, how, item, opts }, nowMs));
+	return updateRulings(store, (list) => recordInForce(list, input, nowMs));
+}
+
+/**
+ * In place: `r` moves to scope `to` when `by` may move it there (rulings-scope.ts `checkScopeChange`), with a history line. Throws, changing
+ * nothing, when it may not. The same scope changes nothing and writes no line.
+ */
+export function rescope(
+	r: Ruling,
+	to: RulingScope,
+	who: { by: ScopeAuthority; quoted?: string },
+	nowMs: number = Date.now(),
+): void {
+	const from = r.scope ?? "steward";
+	checkScopeChange(from, to, who);
+	if (from === to) return;
+	const said = who.quoted ? ` (their words: "${who.quoted.trim().slice(0, 200)}")` : "";
+	r.history = [...(r.history ?? []), { t: iso(nowMs), what: `scope ${from} -> ${to}, by ${who.by}${said}`, from }];
+	r.scope = to;
 }

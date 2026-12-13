@@ -18,6 +18,7 @@ const reachFields = (r: Row): Partial<Ruling> => ({
 	...(r.supersedes ? { supersedes: parse<string[]>(r.supersedes) } : {}),
 	...(r.expires ? { expires: r.expires as string } : {}),
 	...(r.until_event ? { until: r.until_event as string } : {}),
+	...(r.until_closed ? { untilClosed: r.until_closed as string } : {}),
 	...(r.item ? { item: r.item as string } : {}),
 });
 const toRuling = (r: Row): Ruling => ({
@@ -28,15 +29,18 @@ const toRuling = (r: Row): Ruling => ({
 	source: r.source as Ruling["source"],
 	status: r.status as Ruling["status"],
 	confirmed: r.confirmed === 1,
+	// Migration 23 gave every row a scope (steward for every ruling before it); NOT NULL, so this never falls back in practice.
+	scope: ((r.scope as string | null) ?? "steward") as Ruling["scope"],
 	...retirementFields(r),
 	...reachFields(r),
 	history: parse<Ruling["history"]>(r.history) ?? [],
 });
 
-const SAVE_RULING = `INSERT INTO rulings (id, seq, date, words, decides, source, status, confirmed, confirmed_at, retired_at, retired_how, retired_reason, retired_why, superseded_by, supersedes, expires, until_event, item, history) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+const SAVE_RULING = `INSERT INTO rulings (id, seq, date, words, decides, source, status, confirmed, confirmed_at, retired_at, retired_how, retired_reason, retired_why, superseded_by, supersedes, expires, until_event, item, history, scope, until_closed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT (id) DO UPDATE SET date = excluded.date, words = excluded.words, decides = excluded.decides, source = excluded.source, status = excluded.status, confirmed = excluded.confirmed,
 				 confirmed_at = excluded.confirmed_at, retired_at = excluded.retired_at, retired_how = excluded.retired_how, retired_reason = excluded.retired_reason, retired_why = excluded.retired_why, superseded_by = excluded.superseded_by,
-				 supersedes = excluded.supersedes, expires = excluded.expires, until_event = excluded.until_event, item = excluded.item, history = excluded.history`;
+				 supersedes = excluded.supersedes, expires = excluded.expires, until_event = excluded.until_event, item = excluded.item, history = excluded.history,
+				 scope = excluded.scope, until_closed = excluded.until_closed`;
 
 /** The columns of a saved ruling, in the order of SAVE_RULING's placeholders. */
 function rulingParams(r: Ruling): unknown[] {
@@ -57,13 +61,20 @@ function rulingParams(r: Ruling): unknown[] {
 		reason,
 		r.retiredWhy ?? null,
 		r.supersededBy ?? null,
-		r.supersedes?.length ? JSON.stringify(r.supersedes) : null,
-		r.expires ?? null,
-		r.until ?? null,
-		r.item ?? null,
-		JSON.stringify(r.history ?? []),
+		...reachParams(r),
 	];
 }
+
+/** The reach columns, in SAVE_RULING's order after superseded_by: supersedes, expires, until, item, history, scope, until_closed. */
+const reachParams = (r: Ruling): unknown[] => [
+	r.supersedes?.length ? JSON.stringify(r.supersedes) : null,
+	r.expires ?? null,
+	r.until ?? null,
+	r.item ?? null,
+	JSON.stringify(r.history ?? []),
+	r.scope ?? "steward",
+	r.untilClosed ?? null,
+];
 
 export const makeRulings = (c: Db): Store["rulings"] => ({
 	list: () => c.all("SELECT * FROM rulings ORDER BY seq").map(toRuling),

@@ -75,6 +75,7 @@ describe("recording is idempotent, in the store", () => {
 			words: "w",
 			decides: "d",
 			source: "card",
+			scope: "steward",
 			status: "in-force",
 			confirmed: false,
 			history: [],

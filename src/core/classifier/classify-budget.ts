@@ -1,12 +1,14 @@
 /** The classifier's daily budget: how many calls and dollars it has spent today and what is left. */
 
-import type { Run } from "./classify.ts";
+import type { ClassifyDeps, Run } from "./classify.ts";
 import { DAY_MS, short } from "./classify-shared.ts";
 import { SENDS_TEXT } from "./config.ts";
 
 /** The state-table key of the day's attempt count: every call to a provider that sends text, and what they cost. */
 export const USAGE_KEY = "classifier-usage";
 type DailyUsage = { day: string; calls: number; usd: number };
+/** What the daily count reads and writes: whether the provider sends text, the UTC day, and the store, log and clock. Any classifier run. */
+export type UsageRun = Pick<Run, "sends" | "day"> & { d: Pick<ClassifyDeps, "store" | "log" | "now"> };
 
 /** Pure: the start of `now`'s UTC day, in ms. The daily budget resets there. */
 export const utcDayStart = (now: number) => now - (now % DAY_MS);
@@ -15,7 +17,7 @@ export const utcDayStart = (now: number) => now - (now % DAY_MS);
  * The day's usage so far, for a provider that sends text. Every attempt is counted in the state table as it is made (a retry of a failed
  * call counts again, though it replaces its one disposition row), and the count is never taken as less than the dispositions' own sum for the day.
  */
-export function readDailyUsage(run: Run): { calls: number; usd: number } {
+export function readDailyUsage(run: UsageRun): { calls: number; usd: number } {
 	try {
 		if (!run.sends) return { calls: 0, usd: 0 };
 		const rows = run.d.store.dispositions.usage(utcDayStart(run.d.now), SENDS_TEXT);
@@ -29,7 +31,7 @@ export function readDailyUsage(run: Run): { calls: number; usd: number } {
 }
 
 /** Adds calls and spend to the day's count in the state table. Only a provider that sends text is counted; a failure is logged, not thrown. */
-export function countUsage(run: Run, calls: number, usd: number) {
+export function countUsage(run: UsageRun, calls: number, usd: number) {
 	if (!run.sends || (!calls && !usd)) return;
 	try {
 		run.d.store.state.update<DailyUsage>(USAGE_KEY, (prior) => {

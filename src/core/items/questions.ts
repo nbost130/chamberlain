@@ -7,6 +7,7 @@
 
 import { randomBytes } from "node:crypto";
 import { ledgerEvents } from "../obs/ledger.ts";
+import type { RulingScope } from "../ops/rulings-scope.ts";
 import type { ClaimRecord, EvidenceRow, Item, RelayRecord, Store } from "../store/store.ts";
 
 export type Kind = "only-you" | "product" | "ruling" | "idea";
@@ -29,6 +30,8 @@ export type Question = {
 	proposedRuling?: string;
 	/** An ISO date or date-time the proposed ruling stops being in force; omitted for a standing one. */
 	proposedExpires?: string;
+	/** Who the proposed ruling should reach, as the asker guesses it (src/core/ops/rulings-scope.ts); the page's scope picker starts there. */
+	proposedScope?: RulingScope;
 	evidence?: Evidence[];
 	thread: string;
 	server: string;
@@ -70,7 +73,7 @@ export type Answer = {
 	choice: number;
 	label: string;
 	note?: string;
-	ruling?: { id: string; decides: string };
+	ruling?: { id: string; decides: string; scope?: RulingScope };
 	by: "page" | "batch";
 	/** The key the answer was made with (a batch is the page's). */
 	key?: KeyUsed;

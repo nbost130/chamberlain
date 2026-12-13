@@ -227,6 +227,7 @@ describe("opening the database", () => {
 			words: "w",
 			decides: "d",
 			source: "chat",
+			scope: "steward",
 			status: "in-force",
 			confirmed: true,
 			history: [],

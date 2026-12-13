@@ -3,7 +3,7 @@
 import type { Recorded, Ruling, RulingChange, RulingOpts } from "./rulings.ts";
 import { isExpired, iso } from "./rulings-expiry.ts";
 
-const sameText = (a: string, b: string) =>
+export const sameText = (a: string, b: string) =>
 	a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
@@ -57,9 +57,9 @@ export function promote(list: Ruling[], r: Ruling, how: string, nowMs: number) {
 	applySupersedes(list, r, nowMs);
 }
 
-/** In place: a restatement's expiry or until is added to the held ruling when it has none; one it already has is kept. */
+/** In place: a restatement's expiry, until or untilClosed is added to the held ruling when it has none; one it already has is kept. */
 export function adopt(r: Ruling, o: RulingOpts, nowMs: number) {
-	const added = (["expires", "until"] as const).filter((k) => o[k] && !r[k]);
+	const added = (["expires", "until", "untilClosed"] as const).filter((k) => o[k] && !r[k]);
 	for (const k of added) r[k] = o[k];
 	if (added.length) logChange(r, { t: iso(nowMs), what: `${added.join(" and ")} added on a restatement` });
 }
