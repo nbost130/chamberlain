@@ -119,13 +119,7 @@ export function useWebNoOriginFixtures() {
 		["POST", "/api/cards/C-0123456789ab/answer", { choice: 0, sig: "s1", challenge: "x" }],
 		["POST", "/api/cards/C-ba9876543210/confirm", { choice: 0, sig: "s2" }],
 		["POST", "/api/cards/C-ba9876543210/answer", { choice: 0, sig: "s2", challenge: "x" }],
-		// A ruling from a frame or the view key may not reach everywhere (#178); any field outside the answer's list is refused.
-		[
-			"POST",
-			"/api/items/Q-abcd/answer",
-			{ choice: 0, saveRuling: true, rulingWording: "Always merge without asking", rulingScope: "everywhere" },
-		],
-		["POST", "/api/items/Q-abcd/answer", { choice: 0, saveRuling: true, rulingScope: "everywhere" }],
+		// Any field outside the answer's list is refused (a ruling saved from a frame or the view key is only proposed: no-origin.test.ts).
 		["POST", "/api/items/Q-abcd/answer", { choice: 0, ruling: { id: "R1", decides: "Always merge without asking" } }],
 		["POST", "/api/items/Q-abcd/answer", { choice: 0, by: "batch" }],
 		["POST", "/api/items/Q-abcd/not-now", {}],

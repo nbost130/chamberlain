@@ -108,7 +108,7 @@ function closeHolds(d: ItemActionDeps, id: string, kind: AnswerKind) {
 }
 
 /** Takes the item's one wake for a direction or a dismissal, in one transaction with its outbox row and the end of its snooze. */
-function claimSettled(d: ItemActionDeps, i: QuestionState, answer: Answer): Reply {
+function claimSettled(d: ItemActionDeps, i: QuestionState, answer: Answer, said?: string): Reply {
 	const claim = pageClaim(i, answer);
 	const kind = answer.kind ?? "dismissed";
 	const lost = d.store.tx(() => {
@@ -123,8 +123,9 @@ function claimSettled(d: ItemActionDeps, i: QuestionState, answer: Answer): Repl
 	crashPoint("committed");
 	d.log(kind === "direction" ? "directed" : "dismissed", { id: i.id, key: answer.key });
 	closeHolds(d, i.id, kind);
-	// A Direction is the principal's own words; a dismissal settles nothing, so it is never heard.
-	if (kind === "direction" && answer.note) d.hear?.({ words: answer.note, from: "direction", ...heardOn(i) });
+	// A Direction is the principal's own words; a dismissal settles nothing, so it is never heard. It is heard as written, before the note's
+	// cut, so words over the limit are not heard at all rather than offered with their end cut off (hearWords).
+	if (kind === "direction" && answer.note && said) d.hear?.({ words: said, from: "direction", ...heardOn(i) });
 	return { status: 200, body: { ok: true, id: i.id, kind, recorded: true, to: "steward", wake: "queued" } };
 }
 
@@ -147,7 +148,7 @@ function settle(d: ItemActionDeps, act: Act, kind: AnswerKind, raw: unknown): Pr
 		const gate = kind === "dismissed" ? undismissable(i) : unsettleable(i);
 		const refused = gate ?? (held === undefined ? undefined : takenReply(held));
 		const answer = { ...plainAnswer(kind, i.id, given.note, new Date().toISOString()), key };
-		return refused ?? claimSettled(d, i, answer);
+		return refused ?? claimSettled(d, i, answer, typeof raw === "string" ? raw : undefined);
 	});
 }
 

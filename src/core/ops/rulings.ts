@@ -157,45 +157,63 @@ export const nextId = (list: Ruling[]) => `R${list.reduce((m, r) => Math.max(m, 
  */
 export function propose(
 	store: Store,
-	{ words, decides, item, opts }: Pick<RulingInput, "words" | "decides" | "item" | "opts">,
+	input: Pick<RulingInput, "words" | "decides" | "item" | "opts">,
 	clock: Clock = Date.now,
 ): Recorded {
 	const nowMs = clock();
+	return updateRulings(store, (list) => recordProposal(list, input, nowMs));
+}
+
+/**
+ * In place on `list`: `propose`'s change, saved by the caller inside its own transaction (stageRulings and commit). `how` is the history line of
+ * a new proposal: the Steward's by default, or the Decisions view's save (its key is copied into the thread, so its save only proposes).
+ */
+export function recordProposal(
+	list: Ruling[],
+	{
+		words,
+		decides,
+		item,
+		opts,
+		how = "proposed by the Steward",
+	}: Pick<RulingInput, "words" | "decides" | "item" | "opts"> & {
+		how?: string;
+	},
+	nowMs: number,
+): Recorded {
 	const o = checkOpts(opts, nowMs);
-	return updateRulings(store, (list) => {
-		checkSupersedes(list, o);
-		const held = findHeld(list, words, decides, nowMs);
-		if (held?.status === "in-force") {
-			const notAdded = newSupersedes(held, o);
-			return {
-				...held,
-				duplicate: true as const,
-				alreadyInForce: true as const,
-				...(notAdded.length ? { supersedesNotAdded: notAdded } : {}),
-			};
-		}
-		if (held) {
-			checkNoCycle(list, held, newSupersedes(held, o));
-			adopt(held, o, nowMs);
-			return repeated(held, mergeSupersedes(list, held, o, nowMs));
-		}
-		const r: Ruling = {
-			id: nextId(list),
-			date: today(nowMs),
-			words,
-			decides,
-			source: "card",
-			status: "proposed",
-			confirmed: false,
-			...(item ? { item } : {}),
-			...o,
-			// A proposal may carry any scope: it reaches no one until the principal confirms it, and that is their act.
-			scope: o.scope ?? "steward",
-			history: [{ t: iso(nowMs), what: "proposed by the Steward" }],
+	checkSupersedes(list, o);
+	const held = findHeld(list, words, decides, nowMs);
+	if (held?.status === "in-force") {
+		const notAdded = newSupersedes(held, o);
+		return {
+			...held,
+			duplicate: true as const,
+			alreadyInForce: true as const,
+			...(notAdded.length ? { supersedesNotAdded: notAdded } : {}),
 		};
-		list.push(r);
-		return r;
-	});
+	}
+	if (held) {
+		checkNoCycle(list, held, newSupersedes(held, o));
+		adopt(held, o, nowMs);
+		return repeated(held, mergeSupersedes(list, held, o, nowMs));
+	}
+	const r: Ruling = {
+		id: nextId(list),
+		date: today(nowMs),
+		words,
+		decides,
+		source: "card",
+		status: "proposed",
+		confirmed: false,
+		...(item ? { item } : {}),
+		...o,
+		// A proposal may carry any scope: it reaches no one until the principal confirms it, and that is their act.
+		scope: o.scope ?? "steward",
+		history: [{ t: iso(nowMs), what: how }],
+	};
+	list.push(r);
+	return r;
 }
 
 /** Pure: an in-force ruling, confirmed now, under the next free id of `list`. It is not saved and nothing is checked against `list`. */
@@ -225,6 +243,18 @@ export function inForceRuling(
 }
 
 /**
+ * Throws when `who` may not put the unconfirmed `held` in force at `scope` (or, with none named, at the scope it was proposed for). A
+ * proposal's scope is only a guess: the scope it lands at is a widening from the Steward like any other, whatever the guess was, and from
+ * chat it must be said again (their words for the rule are not words for its reach).
+ */
+function checkPromotion(held: Ruling, scope: RulingScope | undefined, who: { by: ScopeAuthority; quoted?: string }) {
+	const to = scope ?? held.scope ?? "steward";
+	if (!scope && who.quoted !== undefined && widens("steward", to))
+		throw Error(`${held.id} was proposed for ${to}, a scope the Steward guessed: give --scope as their words set it`);
+	checkScopeChange("steward", to, who);
+}
+
+/**
  * In place on `list`: the ruling these words and this decision are, in force. A live ruling already holding them is that
  * ruling (a held proposal or unconfirmed card answer is put in force and confirmed, a missing expiry is added, anything the
  * restatement supersedes leaves force); otherwise a new one is added. Throws, changing nothing, on a bad option. It saves
@@ -240,17 +270,10 @@ export function recordInForce(
 	const held = findHeldIn(list, { words, decides, scope: o.scope }, nowMs);
 	if (held) {
 		checkNoCycle(list, held, newSupersedes(held, o));
-		// A proposal's scope is only the Steward's guess: put in force, it is a widening from the Steward like any other, and from chat it
-		// must be said again (their words for the rule are not words for its reach).
-		if (!o.scope && !held.confirmed && widens("steward", held.scope ?? "steward")) {
-			if (quoted !== undefined)
-				throw Error(
-					`${held.id} was proposed for ${held.scope}, a scope the Steward guessed: give --scope as their words set it`,
-				);
-			checkScopeChange("steward", held.scope ?? "steward", { by });
-		}
+		const who = { by, ...(quoted !== undefined ? { quoted } : {}) };
+		if (!held.confirmed) checkPromotion(held, o.scope, who);
 		// A restatement that names a scope moves the held ruling to it, held to the same rule as any change of scope.
-		if (o.scope) rescope(held, o.scope, { by, ...(quoted !== undefined ? { quoted } : {}) }, nowMs);
+		if (o.scope) rescope(held, o.scope, who, nowMs);
 		promote(list, held, `${how} (was not yet confirmed)`, nowMs);
 		adopt(held, o, nowMs);
 		return repeated(held, mergeSupersedes(list, held, o, nowMs));
@@ -288,7 +311,8 @@ export function rescope(
 ): void {
 	const from = r.scope ?? "steward";
 	checkScopeChange(from, to, who);
-	if (from === to) return;
+	// A repository's owner/name is matched whatever its capitals: a case-only change is the same scope, kept in the form it was saved in.
+	if (from.toLowerCase() === to.toLowerCase()) return;
 	const said = who.quoted ? ` (their words: "${who.quoted.trim().slice(0, 200)}")` : "";
 	r.history = [...(r.history ?? []), { t: iso(nowMs), what: `scope ${from} -> ${to}, by ${who.by}${said}`, from }];
 	r.scope = to;

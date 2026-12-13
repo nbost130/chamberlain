@@ -7,10 +7,11 @@
  * else widens: steward to a repository, one repository to another, or anything to everywhere. Who may widen:
  *   - `owner`: the principal's own act, a tap with the page's key (the full page or a batch answer), or words they said in chat, quoted
  *     (`--stated-in-chat`). May set any scope.
- *   - `view`: a tap in the pinned Decisions view, made with the VIEW key. That key rides in a post that is copied into the thread, so anyone
- *     who reads the thread holds it: it may narrow and may reach one repository, never everywhere.
  *   - `steward`: the Steward's own reading. It may propose a scope (a proposal is not in force until the principal confirms it) and may
  *     narrow one, never widen one.
+ *   - `view`: a tap in the pinned Decisions view, made with the VIEW key (or the page's key from a null-origin frame). That key rides in a post
+ *     that is copied into the thread, so anyone who reads the thread holds it, builders included. For anything in force it is the Steward:
+ *     its save is only a proposal, at any scope (src/web/app-answer.ts), and only the full page's Confirm puts that in force.
  */
 
 export type RulingScope = "steward" | "everywhere" | `repo:${string}`;
@@ -56,11 +57,8 @@ export function checkScopeChange(
 			throw Error(`widening to ${to} from chat needs the principal's own words, quoted`);
 		return to;
 	}
-	if (by === "view" && to !== "everywhere") return to;
 	throw Error(
-		by === "view"
-			? `widening to everywhere needs the full page (the Decisions view's key is copied into the thread): ${from} stays`
-			: `the Steward may propose a scope but not widen one (${from} to ${to}): the principal widens it on the page, or with --stated-in-chat and their quoted words`,
+		`the ${by === "view" ? "Decisions view's key" : "Steward"} may propose a scope but not widen one (${from} to ${to}): the principal widens it on the page, or with --stated-in-chat and their quoted words`,
 	);
 }
 

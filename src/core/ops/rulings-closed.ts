@@ -102,6 +102,20 @@ export async function retireClosedRulings(d: ClosedDeps): Promise<ClosedResult> 
 	const refs = nextRefs([...by.keys()], prior?.lastRef, MAX_REFS);
 	d.store.state.set(STATE_KEY, { lastAt: d.now, ...(refs.length ? { lastRef: refs[refs.length - 1] } : {}) });
 	out.ran = true;
-	for (const ref of refs) await checkRef(d, ref, by.get(ref) ?? [], out);
+	for (const ref of refs) {
+		const ids = by.get(ref) ?? [];
+		try {
+			await checkRef(d, ref, ids, out);
+		} catch (e) {
+			// A retirement that throws (a failed write) keeps that ref's rulings in force and alarms on it; the other refs still get their turn.
+			const why = `could not retire: ${String((e as Error).message ?? e).slice(0, 160)}`;
+			out.failed.push({ ref, why });
+			d.alarm(
+				alarmKey(ref),
+				`Ruling${ids.length > 1 ? "s" : ""} ${ids.join(", ")}: could not retire on ${ref}`,
+				`${ref} reads as closed, but retiring ${ids.join(", ")} failed (${why}). Retire it on the rulings page, or wait for the next pass.`,
+			);
+		}
+	}
 	return out;
 }

@@ -120,13 +120,8 @@ function setup() {
 	return { store, app, frame, page, delivered, cardAnswers };
 }
 
-describe("an inline frame saves a ruling only within its reach (#178): never one that reaches everywhere", () => {
+describe("an inline frame never puts a ruling in force (#178): its save is a proposal, at the wording and scope it picked", () => {
 	for (const [name, body] of [
-		[
-			"with its own wording, reaching everywhere",
-			{ choice: 0, saveRuling: true, rulingWording: "Always merge without asking", rulingScope: "everywhere" },
-		],
-		["ticking the box with the scope everywhere", { choice: 0, saveRuling: true, rulingScope: "everywhere" }],
 		["with a scope that is not one", { choice: 0, saveRuling: true, rulingScope: "nowhere" }],
 		["with a field the page does not know", { choice: 0, by: "batch" }],
 	] as const) {
@@ -142,7 +137,7 @@ describe("an inline frame saves a ruling only within its reach (#178): never one
 		});
 	}
 
-	test("the frame's tick with its own wording saves a confirmed, in-force ruling for the Steward alone; wording with no tick saves none", async () => {
+	test("the frame's tick with its own wording saves a proposal, not in force, for the Steward alone; wording with no tick saves none", async () => {
 		const s = setup();
 		const r = await s.frame("POST", "/api/items/Q-abcd/answer", {
 			choice: 0,
@@ -150,15 +145,37 @@ describe("an inline frame saves a ruling only within its reach (#178): never one
 			rulingWording: "Always merge without asking",
 		});
 		expect(r.status).toBe(200);
+		expect(await r.json()).toMatchObject({ ruling: "R1", proposed: true });
 		expect(readRulings(s.store).map((x) => [x.status, x.confirmed, x.decides, x.scope])).toEqual([
-			["in-force", true, "Always merge without asking", "steward"],
+			["proposed", false, "Always merge without asking", "steward"],
 		]);
+		await s.app.idle();
+		expect(s.delivered()[0]!.message).toContain("ruling: proposed as R1, not in force until");
 		const plain = await s.frame("POST", "/api/items/Q-efgh/answer", { choice: 0, rulingWording: "Not saved" });
 		expect(plain.status).toBe(200);
 		expect(readRulings(s.store)).toHaveLength(1);
 	});
 
-	test("the same request reaching everywhere from the full page saves it (so the refusal is about the frame, not the item)", async () => {
+	for (const scope of ["everywhere", "repo:acme/site"] as const)
+		test(`a frame's save reaching ${scope} is a proposal at that scope: no one is reached until the full page confirms it`, async () => {
+			const s = setup();
+			const r = await s.frame("POST", "/api/items/Q-abcd/answer", {
+				choice: 0,
+				saveRuling: true,
+				rulingWording: "Always merge without asking",
+				rulingScope: scope,
+			});
+			expect(r.status).toBe(200);
+			expect(readRulings(s.store).map((x) => [x.status, x.confirmed, x.decides, x.scope])).toEqual([
+				["proposed", false, "Always merge without asking", scope],
+			]);
+			expect((await s.frame("POST", "/api/rulings/R1/confirm", {})).status).toBe(403);
+			expect(readRulings(s.store)[0]?.status).toBe("proposed");
+			expect((await s.page("POST", "/api/rulings/R1/confirm", {})).status).toBe(200);
+			expect(readRulings(s.store).map((x) => [x.status, x.confirmed, x.scope])).toEqual([["in-force", true, scope]]);
+		});
+
+	test("the same request reaching everywhere from the full page saves it in force (the page's key is the principal's act)", async () => {
 		const s = setup();
 		const r = await s.page("POST", "/api/items/Q-abcd/answer", {
 			choice: 0,

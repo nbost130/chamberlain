@@ -12,12 +12,12 @@ import { oneLine } from "./settled-text.ts";
 function queueAnswerText(q: QuestionState): string {
 	if (q.status === "answered-on-card") return "answered on its question card";
 	const note = q.answer?.note ? ` (${oneLine(q.answer.note, 70)})` : "";
-	const ruling = q.answer?.ruling ? `, saved ${q.answer.ruling.id}` : "";
+	const ruling = q.answer?.ruling ? `, ${q.answer.ruling.proposed ? "proposed" : "saved"} ${q.answer.ruling.id}` : "";
 	return `answered "${q.answer?.label ?? "?"}"${note}${ruling}`;
 }
 
 /** A decline is an option convention; dismissal is a separate queue action. */
-function isDecline(q: QuestionState): boolean {
+export function isDecline(q: QuestionState): boolean {
 	return (
 		q.answer?.kind === undefined &&
 		/^(?:no(?:$|[,.!])|decline\b|reject\b|drop\b|pass$)/i.test(q.answer?.label.trim() ?? "")

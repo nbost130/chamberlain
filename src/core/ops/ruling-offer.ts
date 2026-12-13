@@ -10,8 +10,9 @@
  *   - It adds no inference path: the provider, the text-leaves-the-machine switch, the redaction and the daily budget are the idle-thread
  *     classifier's own (`sweep.idleParents.classifier`, src/core/classifier/).
  *   - `shadow` records each verdict (a log event and a short list in the state table: the probability, never the words) and files nothing.
- *   - Before filing, the existing hygiene: words already held as a live ruling, or already offered on an open ruling question (the weekly
- *     distillation's proposals, #122, are those), are skipped; then the settled check, as ask.ts runs it.
+ *   - Before filing, the existing hygiene: words already held as a live ruling, already offered on an open ruling question (the weekly
+ *     distillation's proposals, #122, are those), or offered before and declined or dismissed, are skipped; then the settled check, as
+ *     ask.ts runs it.
  *
  * The page hears in the web process, which only writes the words to the state table; the daemon's housekeeping pass does the asking.
  */
@@ -26,6 +27,7 @@ import { buildState, type HookRunner, runRedactHook, type SentState } from "../c
 import type { AutoOfferMode } from "../config/rulings-config.ts";
 import { askQuestion, newItemId, type Question, questionStates } from "../items/questions.ts";
 import { findSettled } from "../items/settled.ts";
+import { isDecline } from "../items/settled-records.ts";
 import type { Log } from "../log.ts";
 import type { Store } from "../store/store.ts";
 import { readRulings } from "./rulings.ts";
@@ -172,9 +174,13 @@ function offerProblem(store: Store, q: Question, now: number): string | undefine
 		(r) => r.status !== "retired" && (sameText(r.words, words) || sameText(r.decides, words)),
 	);
 	if (held) return `already held as ${held.id}`;
-	for (const o of questionStates(store).values())
-		if (o.status === "open" && o.proposedRuling && sameText(o.proposedRuling, words))
-			return `already offered on ${o.id}`;
+	for (const o of questionStates(store).values()) {
+		if (!o.proposedRuling || !sameText(o.proposedRuling, words)) continue;
+		if (o.status === "open") return `already offered on ${o.id}`;
+		// The same rule's words, offered before and turned down: the principal's No (or dismissal) stands, so it is not put to them again.
+		if (o.status === "dismissed") return `already dismissed on ${o.id}`;
+		if (isDecline(o)) return `already declined on ${o.id}`;
+	}
 	// Matched on the rule's own words: the offer's title and context are the same boilerplate for every offer.
 	const { matches } = findSettled(store, { title: words }, undefined, () => now);
 	const m = matches[0];

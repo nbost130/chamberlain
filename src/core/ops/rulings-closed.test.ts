@@ -135,6 +135,38 @@ describe("untilClosed", () => {
 		expect(readRulings(store).find((r) => r.untilClosed === ref(21))?.status).toBe("retired");
 	});
 
+	test("a retirement that throws raises that reference's alarm and the pass goes on to the next", async () => {
+		const s = setup("acme/site#12");
+		const other = addInForce(
+			s.store,
+			{
+				words: "freeze",
+				decides: "Freeze",
+				source: "chat",
+				how: "stated in chat",
+				opts: { untilClosed: "acme/site#13" },
+			},
+			() => NOW,
+		);
+		const save = s.store.rulings.save.bind(s.store.rulings);
+		s.store.rulings.save = (r) => {
+			if (r.id === s.id) throw Error("disk full");
+			save(r);
+		};
+		const { gh } = fakeGh({
+			"repos/acme/site/issues/12": issue("closed", CLOSED),
+			"repos/acme/site/issues/13": issue("closed", CLOSED),
+		});
+		const out = await retireClosedRulings({ ...s.deps, gh });
+		expect(out.retired).toEqual([other.id]);
+		expect(out.failed.map((f) => f.ref)).toEqual(["acme/site#12"]);
+		expect(Object.keys(s.alarms)).toEqual([alarmKey("acme/site#12")]);
+		expect(readRulings(s.store).map((r) => [r.id, r.status])).toEqual([
+			[s.id, "in-force"],
+			[other.id, "retired"],
+		]);
+	});
+
 	test("nextRefs wraps round after the last one read", () => {
 		expect(nextRefs(["c", "a", "b"], undefined, 2)).toEqual(["a", "b"]);
 		expect(nextRefs(["c", "a", "b"], "b", 2)).toEqual(["c", "a"]);

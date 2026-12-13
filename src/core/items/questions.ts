@@ -73,7 +73,8 @@ export type Answer = {
 	choice: number;
 	label: string;
 	note?: string;
-	ruling?: { id: string; decides: string; scope?: RulingScope };
+	/** The ruling the answer saved; `proposed` when it was only proposed (the Decisions view's save) and waits for the full page's confirm. */
+	ruling?: { id: string; decides: string; scope?: RulingScope; proposed?: true };
 	by: "page" | "batch";
 	/** The key the answer was made with (a batch is the page's). */
 	key?: KeyUsed;

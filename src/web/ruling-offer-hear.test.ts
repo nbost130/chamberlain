@@ -2,7 +2,7 @@
  * The page hears the principal's own words for the ruling auto-offer (#178): an answer's note (when no ruling was saved with it) and a
  * Direction's text. Off, nothing is kept. Hearing only writes the words for the daemon's pass; it never files a question or saves a ruling.
  */
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { TOKEN_HEADER } from "../core/ops/capability.ts";
 import { HEARD_KEY, type Heard } from "../core/ops/ruling-offer.ts";
 import { readRulings } from "../core/ops/rulings.ts";
@@ -54,4 +54,21 @@ test("off (the default): no note or Direction is kept", async () => {
 	await post(s, "/api/items/Q-repo1/answer", { choice: 0, note: "From now on always squash" });
 	await post(s, "/api/items/Q-plain/direction", { note: "Never deploy on Fridays" });
 	expect(s.store.state.get(HEARD_KEY)).toBeUndefined();
+});
+
+describe("the words are heard whole or not at all, on both paths (the note's own limit)", () => {
+	const NOTE_MAX = 4000;
+	const words = (n: number) => `From now on always ${"squash ".repeat(n)}`.slice(0, n);
+	for (const [path, from, body] of [
+		["/api/items/Q-repo1/answer", "answer-note", (note: string) => ({ choice: 0, note })],
+		["/api/items/Q-repo1/direction", "direction", (note: string) => ({ note })],
+	] as const)
+		for (const n of [NOTE_MAX, NOTE_MAX + 1, NOTE_MAX + 32])
+			test(`${from}, ${n} characters: ${n <= NOTE_MAX ? "heard whole" : "not heard at all, never cut"}`, async () => {
+				const s = setup("live");
+				const note = words(n);
+				expect(note).toHaveLength(n);
+				expect((await post(s, path, body(note))).status).toBe(200);
+				expect(heard(s).map(([f, w]) => [f, w])).toEqual(n <= NOTE_MAX ? [[from, note]] : []);
+			});
 });

@@ -6,7 +6,7 @@ import { type Claim, claimWake, enqueueClaim, pageClaim, wokenBy } from "../core
 import { answerDeliveryId } from "../core/items/questions-wake.ts";
 import { clearSnooze } from "../core/items/snooze.ts";
 import { ledgerEvents } from "../core/obs/ledger.ts";
-import { recordInForce, stageRulings } from "../core/ops/rulings.ts";
+import { recordInForce, recordProposal, stageRulings } from "../core/ops/rulings.ts";
 import { expiresProblem, isExpired } from "../core/ops/rulings-expiry.ts";
 import { checkScopeChange, parseScope, type RulingScope, type ScopeAuthority } from "../core/ops/rulings-scope.ts";
 import type { Ctx } from "./app-ctx.ts";
@@ -32,7 +32,7 @@ const stop = (status: number, error: string): Step<never> => ({ ok: false, reply
 
 /**
  * An inline frame answers a question with a choice, a note and the save-as-a-ruling offer; the view key's answer is a choice and the offer,
- * never a note (`choiceOnly`). Any other field is refused, not ignored. A ruling the view key saves may not reach everywhere (`rulingTo`).
+ * never a note (`choiceOnly`). Any other field is refused, not ignored. A ruling either saves is only proposed (`stagedRuling`).
  */
 function inlineRefusal(body: AnswerIn, choiceOnly: boolean): Reply | undefined {
 	const allowed = choiceOnly ? VIEW_KEY_ANSWER_FIELDS : INLINE_ANSWER_FIELDS;
@@ -67,7 +67,7 @@ type ToSave = { decides: string; scope: RulingScope; by: ScopeAuthority };
 
 /**
  * The scope a saved ruling takes, checked against who taps (src/core/ops/rulings-scope.ts): the page's key is the principal's own act and may
- * set any; the view key (copied into the thread) may set the Steward or one repository, never everywhere.
+ * set any; the view key (copied into the thread) may pick any too, because its save is only a proposal that reaches no one until confirmed.
  */
 function scopeToSave(i: QuestionState, body: AnswerIn, by: ScopeAuthority): Step<RulingScope> {
 	let scope: RulingScope;
@@ -76,6 +76,7 @@ function scopeToSave(i: QuestionState, body: AnswerIn, by: ScopeAuthority): Step
 	} catch (e) {
 		return stop(400, (e as Error).message);
 	}
+	if (by === "view") return pass(scope);
 	try {
 		return pass(checkScopeChange("steward", scope, { by }));
 	} catch (e) {
@@ -103,13 +104,30 @@ function rulingToSave(ctx: Ctx, i: QuestionState, body: AnswerIn, by: ScopeAutho
 	return scope.ok ? pass({ decides, scope: scope.value, by }) : scope;
 }
 
-/** The ruling an answer saves, recorded in the list in memory: an identical live ruling is that ruling, so saving twice adds nothing. */
+/**
+ * The ruling an answer saves, recorded in the list in memory: an identical live ruling is that ruling, so saving twice adds nothing. The view
+ * key (or the page's key from a frame) is copied into the thread, so its save is a proposal at the wording and scope it picked: never in force
+ * until the principal confirms it on the full page with the page's own key.
+ */
 function stagedRuling(
 	ctx: Ctx,
 	i: QuestionState,
 	list: Parameters<typeof recordInForce>[0],
 	{ save, how, surface }: { save: ToSave; how: string; surface: string },
 ) {
+	const opts = { ...(i.proposedExpires ? { expires: i.proposedExpires } : {}), scope: save.scope };
+	if (save.by === "view")
+		return recordProposal(
+			list,
+			{
+				words: how,
+				decides: save.decides.trim(),
+				item: i.id,
+				opts,
+				how: `proposed by the principal on ${surface}, answering ${i.id}: not in force until confirmed on the full page`,
+			},
+			ctx.clock(),
+		);
 	return recordInForce(
 		list,
 		{
@@ -118,7 +136,7 @@ function stagedRuling(
 			source: "card",
 			how: `saved and confirmed by the principal on ${surface}, answering ${i.id}`,
 			item: i.id,
-			opts: { ...(i.proposedExpires ? { expires: i.proposedExpires } : {}), scope: save.scope },
+			opts,
 			by: save.by,
 		},
 		ctx.clock(),
@@ -142,7 +160,15 @@ function stagedAnswer(ctx: Ctx, i: QuestionState, base: Answer, save: ToSave | u
 	return {
 		staged,
 		ruling,
-		answer: { ...base, ruling: { id: ruling.id, decides: ruling.decides, scope: ruling.scope } },
+		answer: {
+			...base,
+			ruling: {
+				id: ruling.id,
+				decides: ruling.decides,
+				scope: ruling.scope,
+				...(ruling.status === "proposed" ? { proposed: true as const } : {}),
+			},
+		},
 	};
 }
 
@@ -179,7 +205,7 @@ function recordedReply(
 	ctx: Ctx,
 	i: QuestionState,
 	claim: Claim,
-	{ by, label }: { by: "page" | "batch"; label: string },
+	{ by, label, said }: { by: "page" | "batch"; label: string; said?: string | undefined },
 ): Reply {
 	crashPoint("committed");
 	const a = claim.answer;
@@ -187,8 +213,9 @@ function recordedReply(
 	ledgerEvents(ctx.d.store).answered(i.id, a);
 	ctx.d.log("answered", { id: i.id, choice: a.choice, by, key: a.key, ruling: a.ruling?.id });
 	if (claim.relay) ctx.track(follow(ctx, claim));
-	// The note is the principal's own words: kept for the ruling auto-offer when it is on, unless the answer already saved a ruling.
-	if (a.note && !a.ruling) ctx.hear({ words: a.note, from: "answer-note", ...heardOn(i) });
+	// The note is the principal's own words: kept for the ruling auto-offer when it is on, unless the answer already saved a ruling. It is
+	// heard as it was written, before the note's own cut, so words over the limit are not heard at all rather than offered with their end cut off.
+	if (a.note && !a.ruling && said) ctx.hear({ words: said, from: "answer-note", ...heardOn(i) });
 	return {
 		status: 200,
 		body: {
@@ -197,6 +224,7 @@ function recordedReply(
 			choice: label,
 			ruling: a.ruling?.id,
 			...(a.ruling?.scope ? { scope: a.ruling.scope } : {}),
+			...(a.ruling?.proposed ? { proposed: true } : {}),
 			to: claim.relay ? "thread" : "steward",
 			recorded: true,
 			wake: claim.relay ? "thread send started" : "queued",
@@ -213,7 +241,7 @@ export type Via = { by: "page" | "batch"; inline?: boolean; key?: KeyUsed; choic
 const noteOf = (body: AnswerIn): string | undefined =>
 	typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 4000) : undefined;
 
-/** The page's own tap (the full page, a batch) is the principal's act; the view key, or the page key from a frame, may not reach everywhere. */
+/** The page's own tap (the full page, a batch) is the principal's act; the view key, or the page key from a frame, only proposes a ruling. */
 const authorityOf = (key: KeyUsed | undefined, inline: boolean | undefined): ScopeAuthority =>
 	key === "view" || inline ? "view" : "owner";
 
@@ -243,7 +271,11 @@ function answerNow(ctx: Ctx, id: string, body: AnswerIn, { by, inline, key, choi
 	};
 	const made = claimAnswer(ctx, i, base, wording.value);
 	if (!made.claim) return takenReply(made.lost?.owner ?? "");
-	return recordedReply(ctx, i, made.claim, { by, label: chosen.value });
+	return recordedReply(ctx, i, made.claim, {
+		by,
+		label: chosen.value,
+		said: typeof body.note === "string" ? body.note : undefined,
+	});
 }
 
 /** Records the principal's answer once. A second answer to the same item is refused, so it can never send a second wake. */

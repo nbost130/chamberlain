@@ -9,7 +9,9 @@ import { memStore } from "../../testing/store.ts";
 import { classifyIdle } from "../classifier/classify.ts";
 import { USAGE_KEY } from "../classifier/classify-budget.ts";
 import { ProviderError } from "../classifier/providers.ts";
-import { questionStates } from "../items/questions.ts";
+import { askQuestion, questionStates } from "../items/questions.ts";
+import { claimWake, pageClaim } from "../items/questions-claim.ts";
+import { plainAnswer } from "../items/questions-wake.ts";
 import type { Store } from "../store/store.ts";
 import { type Heard, hearWords, offerQuestion, offerRulingsPass } from "./ruling-offer.ts";
 
@@ -38,6 +40,32 @@ describe("the settled check", () => {
 		expect(out.verdicts[0]?.outcome).toBe("filed");
 		expect(offers(store).map((q) => q.proposedRuling)).toEqual(["Prefer tabs"]);
 	});
+
+	/** A real offer of `words`, filed and then declined (its No) or dismissed. */
+	function closedOffer(store: Store, words: string, how: "declined" | "dismissed") {
+		const o = offerQuestion(heard(words), NOW, "Q-old1");
+		if (how === "declined") return answered(store, o.id, o.title, { ...o, label: "No, only that case" });
+		askQuestion(store, o, NOW);
+		claimWake(store, pageClaim(o, plainAnswer("dismissed", o.id, undefined, new Date(NOW).toISOString())));
+	}
+
+	for (const how of ["declined", "dismissed"] as const)
+		test(`a ${how} offer stays ${how}: the same rule's words are not offered again, and an unrelated short rule still is`, async () => {
+			const store = memStore();
+			closedOffer(store, "Use Bun", how);
+			hearWords(store, "live", heard("use  bun"));
+			hearWords(store, "live", heard("Prefer tabs"));
+			const out = await live(store);
+			expect(out.verdicts.map((v) => [v.outcome, v.why])).toEqual([
+				["skipped", `already ${how} on Q-old1`],
+				["filed", undefined],
+			]);
+			expect(
+				offers(store)
+					.filter((q) => q.status === "open")
+					.map((q) => q.proposedRuling),
+			).toEqual(["Prefer tabs"]);
+		});
 });
 
 describe("long words", () => {

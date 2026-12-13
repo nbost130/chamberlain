@@ -44,7 +44,7 @@ describe("the inline Decisions view (the view key)", () => {
 		return dq;
 	};
 
-	test("tick, edit the wording, pick this repo, answer: the ruling is stored with that wording and scope", async () => {
+	test("tick, edit the wording, pick this repo, answer: a proposal is stored with that wording and scope, not in force", async () => {
 		const s = setup();
 		const card = cardOf(await open(s), "Q-repo1");
 		expect(card.textContent).toContain("Save as a ruling: “Proposed for Q-repo1”");
@@ -57,26 +57,27 @@ describe("the inline Decisions view (the view key)", () => {
 		expect(scope.children.map((o) => [o.value, o.disabled])).toEqual([
 			["steward", false],
 			["repo:acme/site", false],
-			["everywhere", true],
+			["everywhere", false],
 		]);
 		await fire(card.all((e) => e.className.split(" ").includes("dq-confirm"))[0]!, "click");
 		await settle();
-		expect(card.textContent).toContain("Saved ruling");
-		expect(stored(s)).toEqual([["in-force", "Lead with a photo in acme/site", "repo:acme/site"]]);
+		expect(card.textContent).toContain("Proposed ruling");
+		expect(card.textContent).toContain("confirm it on the full page");
+		expect(stored(s)).toEqual([["proposed", "Lead with a photo in acme/site", "repo:acme/site"]]);
 		expect(await listed(s)).toEqual([["Lead with a photo in acme/site", "repo:acme/site"]]);
 	});
 
-	test("a question proposed for everywhere starts at Steward only here, and says to widen it on the full page", async () => {
+	test("a question proposed for everywhere starts at Everywhere here, saved as a proposal the full page confirms", async () => {
 		const s = setup();
 		const card = cardOf(await open(s), "Q-wide");
-		expect(card.all((e) => e.className === "dq-scope")[0]!.value).toBe("steward");
-		expect(card.textContent).toContain("widen it on the full page");
+		expect(card.all((e) => e.className === "dq-scope")[0]!.value).toBe("everywhere");
+		expect(card.textContent).toContain("confirm it on the full page");
 		const tick = card.all((e) => e.className === "dq-tick")[0]!;
 		tick.checked = true;
 		await fire(tick, "change");
 		await fire(card.all((e) => e.className.split(" ").includes("dq-confirm"))[0]!, "click");
 		await settle();
-		expect(stored(s)).toEqual([["in-force", "Proposed for Q-wide", "steward"]]);
+		expect(stored(s)).toEqual([["proposed", "Proposed for Q-wide", "everywhere"]]);
 	});
 
 	test("Recent shows a ruling that retired by itself when its issue closed, with a link to that issue", async () => {

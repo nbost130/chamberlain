@@ -105,11 +105,12 @@ nobody is woken. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the layers, an
 
 A ruling is a standing decision of yours that the Steward cites by its ID instead of asking you again. Nothing becomes one until you
 confirm it: the Steward may only propose, and a question can carry a `proposedRuling` you save with one tick as you answer, on the full
-page, in the Decisions view or on each item of Accept all. One table holds them (`chamberlain ruling list`, the rulings page).
+page or on each item of Accept all. A tick in the Decisions view only proposes it, at the wording and scope you picked there (that view's
+key is copied into the thread, where builders can read it): it is in force once you Confirm it on the full page. One table holds them (`chamberlain ruling list`, the rulings page).
 
 - **Scope** says who a ruling binds: the Steward alone (the default), one repository's builders and butlers too, or every agent
   (`everywhere`). Widening is your act only (a tap, or your quoted words in chat); the Steward may propose or narrow a scope, never widen
-  one, and the Decisions view may not reach `everywhere`. A builder's brief carries `chamberlain rulings --for <owner/repo> --render`,
+  one, and the Decisions view only proposes, at any scope. A builder's brief carries `chamberlain rulings --for <owner/repo> --render`,
   read from the same table, so nothing is copied into another file.
 - **Lifetime**: `expires` (a date), `until` (a note only a person can judge), and `untilClosed` (`owner/repo#n`): the daemon retires the
   ruling once that issue closes or that PR merges, and keeps it in force, with an alarm, when GitHub cannot be read.

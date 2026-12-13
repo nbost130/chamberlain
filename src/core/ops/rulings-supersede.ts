@@ -27,7 +27,8 @@ export function findHeld(
 }
 
 /**
- * findHeld for a save that may name a scope: a ruling held at that scope comes first, then one not yet confirmed (the save confirms it at
+ * findHeld for a save that may name a scope: a ruling held at that scope (a repository's owner/name in any capitals) comes first, then one
+ * not yet confirmed (the save confirms it at
  * that scope). A confirmed ruling at another scope is not this one, so saving for one repository never moves a ruling out of another (only
  * `ruling scope <id>` moves one). With no scope, findHeld.
  */
@@ -38,7 +39,8 @@ export function findHeldIn(
 ): Ruling | undefined {
 	const live = liveWith(list, words, decides, nowMs);
 	if (!scope) return live[0];
-	return live.find((r) => (r.scope ?? "steward") === scope) ?? live.find((r) => !r.confirmed);
+	const at = scope.toLowerCase();
+	return live.find((r) => (r.scope ?? "steward").toLowerCase() === at) ?? live.find((r) => !r.confirmed);
 }
 
 /** In place: one more line in the ruling's history, which is started if it has none. */

@@ -677,8 +677,10 @@ every writer (the Steward's `ruling.ts`, the page, the one-time importer) gets t
 - **Scope is widened only by the principal** (#178, `src/core/ops/rulings-scope.ts`). `scope` is `steward` (the default, and every ruling
   before migration 23), `repo:<owner>/<name>` or `everywhere`, ordered by reach. Every write that sets a scope on a ruling in force names
   who asks (`ScopeAuthority`: `owner`, `view` or `steward`) and goes through one check, `checkScopeChange`: the owner may set any scope
-  (from chat only with their quoted words, which the history keeps), the Decisions view's key a repository but not `everywhere` (that key
-  is copied into the thread), the Steward none wider than it was. Narrowing always passes. A new ruling in force starts from `steward`, so
+  (from chat only with their quoted words, which the history keeps); the Decisions view's key (copied into the thread, where builders read
+  it) and the Steward none wider than it was. A save from the Decisions view is only a proposal, at any scope (`stagedRuling` in
+  `src/web/app-answer.ts`), and only the full page's Confirm puts it in force. Promoting a proposal checks the scope it lands at as a
+  widening from `steward`, whatever the proposal guessed. Narrowing always passes. A new ruling in force starts from `steward`, so
   reaching further is a widening too; a proposal may carry any scope because it reaches no one until it is confirmed. Each change is a
   history line, `scope A -> B, by <who>`. `rulingsFor` (`chamberlain rulings --for`) is the one reader for builders: `everywhere`, plus
   the target's own repository; a `steward` ruling never leaves the Steward.

@@ -20,7 +20,7 @@
  *   - `authorityOf`: who a request is, as the second lock inside each write route sees it;
  *   - `mayDo`: whether that authority may do one of the write actions (the lock inside the route).
  * The answer is held to its field list too (`VIEW_KEY_ANSWER_FIELDS`, checked in ./app-answer.ts): the view key's answer is a choice and the
- * save-as-a-ruling offer (never one that reaches everywhere), and nothing else.
+ * save-as-a-ruling offer (which only proposes a ruling, never puts one in force), and nothing else.
  * `inlineVerdict` (./app.ts) is the OLD list, three reads and a plain answer, and still holds for the page key from a frame or with no Origin.
  */
 
@@ -34,8 +34,9 @@ type ViewKeyWrite = (typeof VIEW_KEY_WRITES)[number];
 
 /**
  * The fields a view-key answer may carry: the option chosen, and the save-as-a-ruling offer (#178: its tick, its wording and its scope). Not a
- * note (a note is a Direction, or written on the full page). A ruling saved with the view key is in force, but may not reach everywhere: the
- * key is copied into the thread, so widening that far stays the full page's (src/core/ops/rulings-scope.ts, checked in ./app-answer.ts).
+ * note (a note is a Direction, or written on the full page). A ruling saved with the view key is only a proposal, at the wording and scope it
+ * picked (any scope): the key is copied into the thread, where builders read it, so only the full page's Confirm, under the page's own key,
+ * puts it in force (./app-answer.ts `stagedRuling`; src/core/ops/rulings-scope.ts treats `view` as the Steward for anything in force).
  */
 export const VIEW_KEY_ANSWER_FIELDS: ReadonlySet<string> = new Set([
 	"choice",

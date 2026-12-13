@@ -56,12 +56,13 @@ describe("parsing and order", () => {
 });
 
 describe("who may widen", () => {
-	test("the matrix: the owner anything (quoted words must not be empty), the view key a repo only, the Steward nothing", () => {
+	test("the matrix: the owner anything (quoted words must not be empty), the view key and the Steward nothing", () => {
 		expect(checkScopeChange("steward", "everywhere", { by: "owner" })).toBe("everywhere");
 		expect(checkScopeChange("steward", "everywhere", { by: "owner", quoted: "always use bun" })).toBe("everywhere");
 		expect(() => checkScopeChange("steward", "everywhere", { by: "owner", quoted: "  " })).toThrow(/quoted/);
-		expect(checkScopeChange("steward", "repo:a/b", { by: "view" })).toBe("repo:a/b");
-		expect(() => checkScopeChange("steward", "everywhere", { by: "view" })).toThrow(/full page/);
+		// The view key is treated as the Steward for anything in force: it proposes (src/web/app-answer.ts), it never widens.
+		expect(() => checkScopeChange("steward", "repo:a/b", { by: "view" })).toThrow(/not widen/);
+		expect(() => checkScopeChange("steward", "everywhere", { by: "view" })).toThrow(/not widen/);
 		expect(() => checkScopeChange("steward", "repo:a/b", { by: "steward" })).toThrow(
 			/may propose a scope but not widen/,
 		);
@@ -127,7 +128,7 @@ describe("who may widen", () => {
 		const store = memStore();
 		const p = wideProposal(store);
 		expect(() => chat(store, "Rebase daily")).toThrow(/not widen/);
-		expect(() => chat(store, "Rebase daily", undefined, { by: "view" })).toThrow(/full page/);
+		expect(() => chat(store, "Rebase daily", undefined, { by: "view" })).toThrow(/not widen/);
 		expect(readRulings(store).map((r) => [r.id, r.status, r.scope])).toEqual([[p.id, "proposed", "everywhere"]]);
 	});
 
@@ -159,6 +160,29 @@ describe("who may widen", () => {
 			[b.id, "repo:acme/api"],
 		]);
 		expect(chat(store, "Photos first", "repo:acme/site", owner).id).toBe(a.id);
+	});
+
+	test("promotion authorizes the scope it puts in force: restating the proposal's own guessed scope is still a widening from the Steward", () => {
+		for (const guess of ["repo:acme/site", "everywhere"]) {
+			const store = memStore();
+			const p = propose(store, { words: "Squash", decides: "Squash", opts: { scope: parseScope(guess) } }, clock);
+			for (const by of ["steward", "view"] as const)
+				expect(() => chat(store, "Squash", guess, { by })).toThrow(/not widen/);
+			expect(readRulings(store).map((r) => [r.id, r.status, r.scope])).toEqual([[p.id, "proposed", guess]]);
+			const r = chat(store, "Squash", guess, { by: "owner" });
+			expect([r.id, r.status, r.scope]).toEqual([p.id, "in-force", guess]);
+		}
+	});
+
+	test("a repo scope matches whatever its capitals: a case-only restatement is the same ruling, and keeps its display form", () => {
+		const store = memStore();
+		const owner = { by: "owner" as const };
+		const a = chat(store, "Photos first", "repo:Acme/Site", owner);
+		const b = chat(store, "Photos first", "repo:acme/site", owner);
+		expect(b.id).toBe(a.id);
+		expect(readRulings(store).map((r) => [r.id, r.status, r.scope, r.history?.length])).toEqual([
+			[a.id, "in-force", "repo:Acme/Site", 1],
+		]);
 	});
 
 	test("an expired ruling keeps its scope: a change is refused", () => {
