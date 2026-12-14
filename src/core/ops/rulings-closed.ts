@@ -4,7 +4,8 @@
  * on the same GitHub reader (src/core/gh.ts) and the same lookup (src/core/decide/hold-lookup.ts). The record stays, with what was seen.
  *
  * Only positive evidence retires a ruling. A lookup that fails (an API error, a rate limit, a reference that is neither an issue nor a PR, an
- * answer that does not say) leaves the ruling in force and raises an alarm naming it, cleared once that reference reads again.
+ * answer that does not say) leaves the ruling in force and raises an alarm naming it, cleared once that reference reads again. A
+ * retirement that fails raises its own alarm, kept open until the retirement succeeds or the reference reads live.
  */
 import { type GhRead, lookup, type Seen } from "../decide/hold-lookup.ts";
 import type { Store } from "../store/store.ts";
@@ -16,6 +17,7 @@ export const CLOSED_PASS_MS = 10 * 60_000;
 const MAX_REFS = 20;
 const STATE_KEY = "rulings-until-closed";
 export const alarmKey = (ref: string) => `ruling-until-closed:${ref}`;
+export const retireAlarmKey = (ref: string) => `ruling-retire-failed:${ref}`;
 
 export type ClosedDeps = {
 	store: Store;
@@ -65,6 +67,7 @@ async function checkRef(d: ClosedDeps, ref: string, ids: string[], out: ClosedRe
 	}
 	d.clearAlarm(alarmKey(ref));
 	if (seen.state === "live") {
+		d.clearAlarm(retireAlarmKey(ref));
 		out.live.push(...ids);
 		return;
 	}
@@ -72,6 +75,8 @@ async function checkRef(d: ClosedDeps, ref: string, ids: string[], out: ClosedRe
 		retireRuling(d.store, id, { how: "until-closed", why: seen.saw }, () => d.now);
 		out.retired.push(id);
 	}
+	// Cleared only once they are all retired: clearing first would reopen it, and notify again, on every pass that fails.
+	d.clearAlarm(retireAlarmKey(ref));
 }
 
 /** Pure: the next `n` of `refs` (in sorted order) after `after`, wrapping round, so every reference gets its turn however many stay open. */
@@ -111,7 +116,7 @@ export async function retireClosedRulings(d: ClosedDeps): Promise<ClosedResult> 
 			const why = `could not retire: ${String((e as Error).message ?? e).slice(0, 160)}`;
 			out.failed.push({ ref, why });
 			d.alarm(
-				alarmKey(ref),
+				retireAlarmKey(ref),
 				`Ruling${ids.length > 1 ? "s" : ""} ${ids.join(", ")}: could not retire on ${ref}`,
 				`${ref} reads as closed, but retiring ${ids.join(", ")} failed (${why}). Retire it on the rulings page, or wait for the next pass.`,
 			);

@@ -139,8 +139,8 @@ function recordInChat(store: Store, a: Recording): string {
 
 /** Records the words as a proposal, and says what happened. */
 function recordProposal(store: Store, a: Recording): string {
-	const sup = a.opts.supersedes?.length ? a.opts.supersedes.join(", ") : undefined;
 	const r = propose(store, { words: a.words, decides: a.decides, opts: a.opts });
+	const sup = r.supersedes?.join(", ");
 	const added = r.supersedesAdded?.join(", ");
 	if (r.alreadyInForce)
 		return `already recorded as ${r.id} (in force); nothing new added${r.supersedesNotAdded?.length ? `. It does not supersede ${r.supersedesNotAdded.join(", ")}: a proposal cannot change a ruling in force; ${principal()} retires or replaces it on the rulings page` : ""}`;

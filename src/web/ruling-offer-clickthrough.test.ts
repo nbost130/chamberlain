@@ -80,6 +80,28 @@ describe("the inline Decisions view (the view key)", () => {
 		expect(stored(s)).toEqual([["proposed", "Proposed for Q-wide", "everywhere"]]);
 	});
 
+	test("Everywhere over identical wording the Steward already holds: filed as a proposal, and the card says so (#183)", async () => {
+		const s = setup();
+		addInForce(s.store, { words: "A", decides: "Proposed for Q-plain", source: "chat", how: "stated in chat" });
+		const card = cardOf(await open(s), "Q-plain");
+		const tick = card.all((e) => e.className === "dq-tick")[0]!;
+		tick.checked = true;
+		await fire(tick, "change");
+		card.all((e) => e.className === "dq-scope")[0]!.value = "everywhere";
+		await fire(card.all((e) => e.className.split(" ").includes("dq-confirm"))[0]!, "click");
+		await settle();
+		expect(card.textContent).toContain("Proposed ruling R2 (everywhere): confirm it on the full page");
+		expect(stored(s)).toEqual([
+			["in-force", "Proposed for Q-plain", "steward"],
+			["proposed", "Proposed for Q-plain", "everywhere"],
+		]);
+		// The history says which credential was used, never who tapped: the view key is copied into the thread.
+		const what = readRulings(s.store)[1]?.history?.[0]?.what;
+		expect(what).toBe(
+			"proposed from the Decisions view (shared key), answering Q-plain: not in force until confirmed on the full page; widens R1 to everywhere when confirmed",
+		);
+	});
+
 	test("Recent shows a ruling that retired by itself when its issue closed, with a link to that issue", async () => {
 		const s = setup();
 		const r = addInForce(s.store, {

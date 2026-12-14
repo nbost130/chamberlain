@@ -15,10 +15,11 @@ import { checkScopeChange, type RulingScope, type ScopeAuthority, widens } from 
 import {
 	adopt,
 	applySupersedes,
+	boundsOf,
 	checkNoCycle,
 	checkSupersedes,
-	findHeld,
 	findHeldIn,
+	findReaching,
 	mergeSupersedes,
 	newSupersedes,
 	promote,
@@ -63,8 +64,8 @@ export type RulingOpts = {
 /**
  * What recording returns: the ruling, flagged `duplicate` when it was already held (no new ruling was written), and on a repeat
  * the ids it named in `supersedes` that the held ruling did not yet replace (`supersedesAdded`): they were added to it.
- * A proposal that repeats a ruling already in force changes nothing (`alreadyInForce`): the ids it named that the ruling does not
- * replace are reported in `supersedesNotAdded`, because only the principal's word changes what is in force.
+ * A proposal that repeats a ruling already in force, at no wider a scope, changes nothing (`alreadyInForce`): the ids it named that the
+ * ruling does not replace are reported in `supersedesNotAdded`, because only the principal's word changes what is in force.
  */
 export type Recorded = Ruling & {
 	duplicate?: true;
@@ -153,7 +154,9 @@ export const nextId = (list: Ruling[]) => `R${list.reduce((m, r) => Math.max(m, 
  * Idempotent in the store: the same words and decision as a live ruling give that ruling back (flagged `duplicate`), never
  * a new id, whoever asks (ruling.ts or the page), because the check and the insert are one transaction. A repeat of a held
  * proposal adds what it names to it (it all waits for the confirm); a repeat of a ruling already in force changes nothing at all
- * (`alreadyInForce`): a proposal is never the principal's word, so it can neither retire a ruling nor change one in force.
+ * (`alreadyInForce`): a proposal is never the principal's word, so it can neither retire a ruling nor change one in force. A repeat
+ * that names a wider scope than any held one reaches is not a repeat: it is filed as a new proposal at that scope, which keeps the held
+ * one's time bounds and replaces what it covers once the principal confirms it (#183).
  */
 export function propose(
 	store: Store,
@@ -183,7 +186,8 @@ export function recordProposal(
 ): Recorded {
 	const o = checkOpts(opts, nowMs);
 	checkSupersedes(list, o);
-	const held = findHeld(list, words, decides, nowMs);
+	const scope = o.scope ?? "steward";
+	const { held, narrower } = findReaching(list, { words, decides, want: scope }, nowMs);
 	if (held?.status === "in-force") {
 		const notAdded = newSupersedes(held, o);
 		return {
@@ -198,6 +202,8 @@ export function recordProposal(
 		adopt(held, o, nowMs);
 		return repeated(held, mergeSupersedes(list, held, o, nowMs));
 	}
+	const widened = narrower.map((x) => x.id);
+	const supersedes = [...new Set([...(o.supersedes ?? []), ...widened])];
 	const r: Ruling = {
 		id: nextId(list),
 		date: today(nowMs),
@@ -207,10 +213,14 @@ export function recordProposal(
 		status: "proposed",
 		confirmed: false,
 		...(item ? { item } : {}),
+		...boundsOf(narrower[0]),
 		...o,
+		...(supersedes.length ? { supersedes } : {}),
 		// A proposal may carry any scope: it reaches no one until the principal confirms it, and that is their act.
-		scope: o.scope ?? "steward",
-		history: [{ t: iso(nowMs), what: how }],
+		scope,
+		history: [
+			{ t: iso(nowMs), what: widened.length ? `${how}; widens ${widened.join(", ")} to ${scope} when confirmed` : how },
+		],
 	};
 	list.push(r);
 	return r;
