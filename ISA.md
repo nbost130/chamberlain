@@ -238,8 +238,8 @@ Safety regressions cover stale recovered-source failures, unreadable source hold
 | Criterion | Falsifier and probe |
 | --- | --- |
 | PARK-1 | A one-way-door park that no open question or hold names is not told on the first tick past its age, or stops repeating. `bun test src/core/engine/engine-prepare-pr.quiet.test.ts` |
-| PARK-2 | A run that an open question (by run id or linked thread) or open hold (`--run`, or linked thread) covers is told again while its step, status and head are unchanged. Same test. |
-| PARK-3 | A covered run that changes step, status or head is not told, or one whose question and hold have closed while it stays parked is not told again; an idea, an answered or dismissed question, a hold on such a question, or a run id that only occurs inside a longer word counts as cover. Same test. |
+| PARK-2 | A run that an open question or hold covers (it names the run, or names no run and waits on a linked thread) is told again while its step, status and head are unchanged, its thread settling included. Same test. |
+| PARK-3 | A covered run that changes step, status or head is not told, or one whose question and hold have closed while it stays parked is not told again; an idea, an answered or dismissed question, a hold on such a question, a run id that only occurs inside a longer word, or a wait that names another run on the same thread counts as cover. Same test. |
 
 ## Fresh-context wakes (#151)
 

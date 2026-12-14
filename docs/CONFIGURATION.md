@@ -311,10 +311,11 @@ seconds parked. Wake policy (Nathan 2026-11-16):
 | `awaiting_approval` or `fix_review` on any step name containing `one-way-door` for **> 1m** | `check:prepare-pr` | `[URGENT]` text, `repeatIntervalMs` 1m |
 | `awaiting_approval` or `fix_review` on other steps for **> 15m** | `check:prepare-pr-other` | plain text, `repeatIntervalMs` 15m |
 
-**Runs you are already asked about.** A run is covered while an open queue question or open hold names it (`afk hold
---run <runId>`, or the run id written in the question or hold) or waits on a thread linked to it (below). A covered run is
-told once for each step, status and head instead of on every repeat. When the question and hold close and the run is still
-parked, it is told again and the repeats resume.
+**Runs you are already asked about.** An open queue question (with the open holds on it) or an open hold covers the runs
+it names (`afk hold --run <runId>`, or the run id written in the question, the hold or its notes). One that names no run
+covers the runs linked to its thread (below). A covered run is told once for each step, status and head instead of on every
+repeat, and gets no settled-thread finding. When the question and hold close and the run is still parked, it is told again
+and the repeats resume.
 
 **Discovery:** running run ids from `state.sqlite` for every checkout sharing the configured path's `upstream_url`
 (temp agent checkouts included), plus top-level `bun run no-mistakes axi`, plus open `prepare_pr_links` run ids. Detail from

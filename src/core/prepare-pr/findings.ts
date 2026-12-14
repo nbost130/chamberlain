@@ -14,6 +14,8 @@ export type PreparePrLink = {
 	clearedAt: number | null;
 };
 
+export const SETTLED_MISMATCH = "prepare-pr:settled-mismatch:";
+
 export type ParkedFindingKind = "one-way-urgent" | "other-gate" | null;
 
 /** Which findings a source emits: one-way urgent only, other gates + mismatches, or all. */
@@ -108,7 +110,7 @@ function mismatchFinding(o: {
 }): Finding | undefined {
 	if (o.link.clearedAt != null || !runStillOpen(o.run)) return undefined;
 	return {
-		dedupKey: `prepare-pr:settled-mismatch:${stateKey(o.run)}`,
+		dedupKey: `${SETTLED_MISMATCH}${stateKey(o.run)}`,
 		text: settledMismatchText(o.repo, o.run, o.link.threadId, parkedSeconds(o.run, o.nowMs, o.since)),
 		repeatIntervalMs: ONE_WAY_DOOR_URGENT_MS,
 		subject: { kind: "run", id: o.run.runId },
