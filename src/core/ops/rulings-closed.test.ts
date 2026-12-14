@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { fakeGh } from "../../testing/core-hold-reconcile-fixtures.ts";
 import { memStore } from "../../testing/store.ts";
 import { addInForce, readRulings } from "./rulings.ts";
+import { retireRuling } from "./rulings-change.ts";
 import { alarmKey, CLOSED_PASS_MS, nextRefs, retireAlarmKey, retireClosedRulings } from "./rulings-closed.ts";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
@@ -209,6 +210,24 @@ describe("untilClosed", () => {
 		s.store.rulings.save = save;
 		await retireClosedRulings({ ...s.deps, gh: fakeGh({ "repos/acme/site/issues/12": issue("open") }).gh });
 		expect(s.alarms).toEqual({});
+	});
+
+	test("a ruling retired by hand after a failure leaves no alarm open (#183)", async () => {
+		const down = fakeGh({}).gh;
+		const closed = fakeGh({ "repos/acme/site/issues/12": issue("closed", CLOSED) }).gh;
+		for (const gh of [down, closed]) {
+			const s = setup("acme/site#12");
+			const save = s.store.rulings.save.bind(s.store.rulings);
+			s.store.rulings.save = () => {
+				throw Error("disk full");
+			};
+			await retireClosedRulings({ ...s.deps, gh });
+			expect(Object.keys(s.alarms)).toHaveLength(1);
+			s.store.rulings.save = save;
+			retireRuling(s.store, s.id, { how: "retired" });
+			await retireClosedRulings({ ...s.deps, gh });
+			expect(s.alarms).toEqual({});
+		}
 	});
 
 	test("nextRefs wraps round after the last one read", () => {

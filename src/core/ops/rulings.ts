@@ -15,11 +15,11 @@ import { checkScopeChange, type RulingScope, type ScopeAuthority, widens } from 
 import {
 	adopt,
 	applySupersedes,
-	boundsOf,
 	checkNoCycle,
 	checkSupersedes,
 	findHeldIn,
 	findReaching,
+	inheritedBounds,
 	mergeSupersedes,
 	newSupersedes,
 	promote,
@@ -73,7 +73,8 @@ export type Recorded = Ruling & {
 	alreadyInForce?: true;
 	supersedesNotAdded?: string[];
 };
-export type RulingChange = { t: string; what: string; from?: string };
+/** `widened`: on a wider proposal's first line, the narrower rulings it replaces only if, once confirmed, it covers them. */
+export type RulingChange = { t: string; what: string; from?: string; widened?: string[] };
 /** The time every function here reads, in epoch milliseconds. Tests pass their own; nothing else changes how time is read. */
 export type Clock = () => number;
 export type Ruling = {
@@ -202,8 +203,12 @@ export function recordProposal(
 		adopt(held, o, nowMs);
 		return repeated(held, mergeSupersedes(list, held, o, nowMs));
 	}
-	const widened = narrower.map((x) => x.id);
-	const supersedes = [...new Set([...(o.supersedes ?? []), ...widened])];
+	// What is named outright, or by a pending proposal this one widens, is replaced whatever the scope confirmed.
+	const carried = narrower.filter((x) => x.status === "proposed").flatMap((x) => x.supersedes ?? []);
+	const named = [...(o.supersedes ?? []), ...carried];
+	const covered = narrower.map((x) => x.id);
+	const widened = covered.filter((id) => !named.includes(id));
+	const supersedes = [...new Set([...(o.supersedes ?? []), ...covered, ...carried])];
 	const r: Ruling = {
 		id: nextId(list),
 		date: today(nowMs),
@@ -213,13 +218,15 @@ export function recordProposal(
 		status: "proposed",
 		confirmed: false,
 		...(item ? { item } : {}),
-		...boundsOf(narrower[0]),
+		...inheritedBounds(narrower),
 		...o,
 		...(supersedes.length ? { supersedes } : {}),
 		// A proposal may carry any scope: it reaches no one until the principal confirms it, and that is their act.
 		scope,
 		history: [
-			{ t: iso(nowMs), what: widened.length ? `${how}; widens ${widened.join(", ")} to ${scope} when confirmed` : how },
+			widened.length
+				? { t: iso(nowMs), what: `${how}; widens ${widened.join(", ")} to ${scope} when confirmed`, widened }
+				: { t: iso(nowMs), what: how },
 		],
 	};
 	list.push(r);

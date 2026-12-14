@@ -16,6 +16,8 @@ import { retireRuling } from "./rulings-change.ts";
 export const CLOSED_PASS_MS = 10 * 60_000;
 const MAX_REFS = 20;
 const STATE_KEY = "rulings-until-closed";
+/** The references whose last read or retirement failed, so an alarm is still cleared when nothing waits on one any more. */
+const FAILING_KEY = "rulings-until-closed-failing";
 export const alarmKey = (ref: string) => `ruling-until-closed:${ref}`;
 export const retireAlarmKey = (ref: string) => `ruling-retire-failed:${ref}`;
 
@@ -79,6 +81,19 @@ async function checkRef(d: ClosedDeps, ref: string, ids: string[], out: ClosedRe
 	d.clearAlarm(retireAlarmKey(ref));
 }
 
+/** A reference whose rulings were retired by hand has nothing left to alarm about. Returns the failing ones still waited on. */
+function dropAbandoned(d: ClosedDeps, by: Map<string, string[]>): string[] {
+	const failing = d.store.state.get<string[]>(FAILING_KEY) ?? [];
+	const waited = failing.filter((ref) => by.has(ref));
+	if (waited.length === failing.length) return failing;
+	for (const ref of failing.filter((x) => !by.has(x))) {
+		d.clearAlarm(alarmKey(ref));
+		d.clearAlarm(retireAlarmKey(ref));
+	}
+	d.store.state.set(FAILING_KEY, waited);
+	return waited;
+}
+
 /** Pure: the next `n` of `refs` (in sorted order) after `after`, wrapping round, so every reference gets its turn however many stay open. */
 export function nextRefs(refs: string[], after: string | undefined, n: number): string[] {
 	const sorted = [...refs].sort();
@@ -100,6 +115,7 @@ export function nextRefs(refs: string[], after: string | undefined, n: number): 
 export async function retireClosedRulings(d: ClosedDeps): Promise<ClosedResult> {
 	const out: ClosedResult = { ran: false, retired: [], live: [], failed: [] };
 	const by = waiting(d.store);
+	const failing = dropAbandoned(d, by);
 	if (!by.size) return out;
 	const prior = d.store.state.get<{ lastAt: number; lastRef?: string }>(STATE_KEY);
 	const last = prior?.lastAt ?? 0;
@@ -122,5 +138,7 @@ export async function retireClosedRulings(d: ClosedDeps): Promise<ClosedResult> 
 			);
 		}
 	}
+	const unread = failing.filter((ref) => !refs.includes(ref));
+	d.store.state.set(FAILING_KEY, [...unread, ...out.failed.map((f) => f.ref)]);
 	return out;
 }
