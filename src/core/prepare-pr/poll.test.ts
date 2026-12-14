@@ -60,7 +60,7 @@ test("pollPreparePr routes a gate-less fix_review park to other only", async () 
 	};
 	expect(await pollPreparePr({ ...options, kinds: "one-way" })).toEqual([]);
 	const findings = await pollPreparePr({ ...options, kinds: "other" });
-	expect(findings.map((finding) => finding.dedupKey)).toEqual(["prepare-pr:01TESTCI"]);
+	expect(findings.map((finding) => finding.dedupKey)).toEqual(["prepare-pr:01TESTCI:ci:fix_review:deadbeef"]);
 	expect(findings[0]?.text).toContain("parked at ci fix_review for 1200s");
 });
 
@@ -85,7 +85,9 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 		});
 		// Overview only lists one-way run; lint fixture is not discovered unless in overview/db.
 		expect(findings).toHaveLength(1);
-		expect(findings[0]!.dedupKey).toBe("prepare-pr:01FIXTUREONEWAY0000000001");
+		expect(findings[0]!.dedupKey).toBe(
+			"prepare-pr:01FIXTUREONEWAY0000000001:gate.review.one-way-door:awaiting_approval:deadbeef",
+		);
 		expect(findings[0]!.text).toContain("[URGENT]");
 		expect(parseCheckOutput(JSON.stringify(findings))).toEqual(findings);
 	});
@@ -130,8 +132,8 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 			},
 		});
 		expect(findings.map((f) => f.dedupKey).sort()).toEqual([
-			"prepare-pr:01FIXTURELINT0000000000001",
-			"prepare-pr:01FIXTUREONEWAY0000000001",
+			"prepare-pr:01FIXTURELINT0000000000001:lint:awaiting_approval:cafebabe",
+			"prepare-pr:01FIXTUREONEWAY0000000001:gate.review.one-way-door:awaiting_approval:deadbeef",
 		]);
 	});
 
@@ -187,7 +189,9 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 				throw Error("no live");
 			},
 		});
-		expect(findings.map((f) => f.dedupKey)).toEqual(["prepare-pr:01FIXTURELINT0000000000001"]);
+		expect(findings.map((f) => f.dedupKey)).toEqual([
+			"prepare-pr:01FIXTURELINT0000000000001:lint:awaiting_approval:cafebabe",
+		]);
 	});
 
 	test("kinds one-way filters lint findings", async () => {
@@ -209,6 +213,8 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 				throw Error("no live");
 			},
 		});
-		expect(findings.map((f) => f.dedupKey)).toEqual(["prepare-pr:01FIXTUREONEWAY0000000001"]);
+		expect(findings.map((f) => f.dedupKey)).toEqual([
+			"prepare-pr:01FIXTUREONEWAY0000000001:gate.review.one-way-door:awaiting_approval:deadbeef",
+		]);
 	});
 });

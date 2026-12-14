@@ -8,6 +8,7 @@ import type { Outbox } from "../delivery/deliver.ts";
 import { type Evaluation, evaluateSource, recordEvaluation } from "../items/source.ts";
 import type { Log } from "../log.ts";
 import { type PreparePrConfig, parsePreparePr } from "../prepare-pr/config.ts";
+import { quietCovered } from "../prepare-pr/covered.ts";
 import type { PreparePrLink } from "../prepare-pr/findings.ts";
 import type { PollOptions } from "../prepare-pr/poll.ts";
 import { preparePrOneWaySource, preparePrOtherSource } from "../prepare-pr/source.ts";
@@ -20,7 +21,7 @@ type Clock = { lastAt: number };
 function applyPreparePrEvaluations(store: Store, evaluations: readonly Evaluation[], at: number) {
 	const notified = [];
 	const errors: string[] = [];
-	for (const evaluation of evaluations) {
+	for (const evaluation of quietCovered(store, evaluations)) {
 		const outcome = recordEvaluation(store, evaluation, { now: at });
 		notified.push(...outcome.notified);
 		if (!outcome.ok) errors.push(`${outcome.source}: ${outcome.error}`);
