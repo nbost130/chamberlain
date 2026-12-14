@@ -180,6 +180,7 @@ Evidence: a first review on 18ad6b7 found two senders with no check, stale drive
 | RULE-5 | The auto-offer saves a ruling; files a question that is urgent, a duplicate of a live ruling or open offer, or settled; files anything in shadow; or makes a model call when off (the default, or the classifier's provider `none`). `bun test src/core/ops/ruling-offer.test.ts src/web/ruling-offer-hear.test.ts` |
 | RULE-6 | `rulings --for` returns a `steward` ruling, another repository's, a proposal or an expired ruling, or misses an `everywhere` one; the Steward brief does not tell it to paste that output into builder and butler briefs. `bun test src/core/ops/rulings-scope.test.ts src/core/steward/brief.rulings-scope.test.ts` |
 | RULE-7 | CONFIGURATION, README, ARCHITECTURE, SECURITY or GLOSSARY still describe `repeat`, a view key that cannot save a ruling, or omit scope, until-closed or `rulings.autoOffer`. Source review and `bun run checks`. |
+| RULE-8 | A proposal at a wider scope than any live ruling with the same words reaches is dropped, retires or rewrites another ruling on filing or confirm, or turns a temporary ruling permanent; the view key's history names a person; or a persistent retirement failure clears and reopens its alarm (#183). `bun test src/core/ops/rulings-widening.test.ts src/core/ops/rulings-closed.test.ts src/web/ruling-offer-clickthrough.test.ts` |
 
 ## Decisions
 

@@ -124,7 +124,8 @@ function stagedRuling(
 				decides: save.decides.trim(),
 				item: i.id,
 				opts,
-				how: `proposed by the principal on ${surface}, answering ${i.id}: not in force until confirmed on the full page`,
+				// Which credential saved it, never who tapped: the view key is copied into the thread.
+				how: `proposed from ${surface}, answering ${i.id}: not in force until confirmed on the full page`,
 			},
 			ctx.clock(),
 		);
@@ -146,7 +147,7 @@ function stagedRuling(
 /** Pure: the words a ruling's history gives the surface it was saved on. */
 const surfaceOf = (base: Answer) =>
 	base.key === "view"
-		? "the Decisions view"
+		? "the Decisions view (shared key)"
 		: base.by === "batch"
 			? "a batch answer on the queue page"
 			: "the queue page";

@@ -6,7 +6,8 @@ import { describe, expect, test } from "bun:test";
 import { fakeGh } from "../../testing/core-hold-reconcile-fixtures.ts";
 import { memStore } from "../../testing/store.ts";
 import { addInForce, readRulings } from "./rulings.ts";
-import { alarmKey, CLOSED_PASS_MS, nextRefs, retireClosedRulings } from "./rulings-closed.ts";
+import { retireRuling } from "./rulings-change.ts";
+import { alarmKey, CLOSED_PASS_MS, nextRefs, retireAlarmKey, retireClosedRulings } from "./rulings-closed.ts";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
 const CLOSED = "2026-11-30T09:15:00Z";
@@ -54,7 +55,7 @@ describe("untilClosed", () => {
 			"until-closed",
 			"issue acme/site#12 closed 2026-11-30T09:15Z",
 		]);
-		expect(s.cleared).toEqual([alarmKey("acme/site#12")]);
+		expect(s.cleared).toEqual([alarmKey("acme/site#12"), retireAlarmKey("acme/site#12")]);
 	});
 
 	test("a merged PR retires it (the issue read says it is a PR, so the PR is read)", async () => {
@@ -160,11 +161,73 @@ describe("untilClosed", () => {
 		const out = await retireClosedRulings({ ...s.deps, gh });
 		expect(out.retired).toEqual([other.id]);
 		expect(out.failed.map((f) => f.ref)).toEqual(["acme/site#12"]);
-		expect(Object.keys(s.alarms)).toEqual([alarmKey("acme/site#12")]);
+		expect(Object.keys(s.alarms)).toEqual([retireAlarmKey("acme/site#12")]);
 		expect(readRulings(s.store).map((r) => [r.id, r.status])).toEqual([
 			[s.id, "in-force"],
 			[other.id, "retired"],
 		]);
+	});
+
+	test("a persistent retirement failure keeps one alarm open: it is not cleared and raised again on each pass (#183)", async () => {
+		const s = setup("acme/site#12");
+		// As the engine does it: an alarm already open is not notified again (inside the repeat interval).
+		const notified: string[] = [];
+		const d = {
+			...s.deps,
+			alarm: (key: string, title: string) => {
+				if (!(key in s.alarms)) notified.push(title);
+				s.alarms[key] = title;
+			},
+		};
+		const save = s.store.rulings.save.bind(s.store.rulings);
+		s.store.rulings.save = () => {
+			throw Error("disk full");
+		};
+		const { gh } = fakeGh({ "repos/acme/site/issues/12": issue("closed", CLOSED) });
+		await retireClosedRulings({ ...d, gh });
+		await retireClosedRulings({ ...d, gh, now: NOW + CLOSED_PASS_MS });
+		expect(notified).toEqual([`Ruling ${s.id}: could not retire on acme/site#12`]);
+		// A read that fails in between says so, and leaves the retirement's alarm open: nothing was retired.
+		await retireClosedRulings({ ...d, gh: fakeGh({}).gh });
+		await retireClosedRulings({ ...d, gh });
+		expect(notified).toEqual([
+			`Ruling ${s.id}: could not retire on acme/site#12`,
+			`Ruling ${s.id}: could not read acme/site#12`,
+		]);
+		expect(Object.keys(s.alarms)).toEqual([retireAlarmKey("acme/site#12")]);
+		s.store.rulings.save = save;
+		await retireClosedRulings({ ...d, gh });
+		expect(s.alarms).toEqual({});
+	});
+
+	test("a reference that reads live again clears the retirement's alarm: there is nothing left to retire", async () => {
+		const s = setup("acme/site#12");
+		const save = s.store.rulings.save.bind(s.store.rulings);
+		s.store.rulings.save = () => {
+			throw Error("disk full");
+		};
+		await retireClosedRulings({ ...s.deps, gh: fakeGh({ "repos/acme/site/issues/12": issue("closed", CLOSED) }).gh });
+		s.store.rulings.save = save;
+		await retireClosedRulings({ ...s.deps, gh: fakeGh({ "repos/acme/site/issues/12": issue("open") }).gh });
+		expect(s.alarms).toEqual({});
+	});
+
+	test("a ruling retired by hand after a failure leaves no alarm open (#183)", async () => {
+		const down = fakeGh({}).gh;
+		const closed = fakeGh({ "repos/acme/site/issues/12": issue("closed", CLOSED) }).gh;
+		for (const gh of [down, closed]) {
+			const s = setup("acme/site#12");
+			const save = s.store.rulings.save.bind(s.store.rulings);
+			s.store.rulings.save = () => {
+				throw Error("disk full");
+			};
+			await retireClosedRulings({ ...s.deps, gh });
+			expect(Object.keys(s.alarms)).toHaveLength(1);
+			s.store.rulings.save = save;
+			retireRuling(s.store, s.id, { how: "retired" });
+			await retireClosedRulings({ ...s.deps, gh });
+			expect(s.alarms).toEqual({});
+		}
 	});
 
 	test("nextRefs wraps round after the last one read", () => {

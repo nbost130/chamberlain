@@ -2,7 +2,7 @@
 
 import type { Recorded, Ruling, RulingChange, RulingOpts } from "./rulings.ts";
 import { isExpired, iso } from "./rulings-expiry.ts";
-import type { RulingScope } from "./rulings-scope.ts";
+import { type RulingScope, widens } from "./rulings-scope.ts";
 
 export const sameText = (a: string, b: string) =>
 	a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
@@ -14,23 +14,39 @@ const liveWith = (list: Ruling[], words: string, decides: string, nowMs: number)
 	);
 
 /**
- * The ruling already held with these exact words and this exact decision, if any: one that is still live (proposed or in
- * force, and not expired). A retired or expired ruling can be said again as a new one.
+ * For a proposal at scope `want`: the live ruling with these exact words and this exact decision that already reaches that far (one in
+ * force first). When none does, `narrower` holds the live ones `want` covers (in force first), which the new proposal stands beside; one
+ * for another repository is neither. A retired or expired ruling can be said again as a new one.
  */
-export function findHeld(
+export function findReaching(
 	list: Ruling[],
-	words: string,
-	decides: string,
-	nowMs: number = Date.now(),
-): Ruling | undefined {
-	return liveWith(list, words, decides, nowMs)[0];
+	{ words, decides, want }: { words: string; decides: string; want: RulingScope },
+	nowMs: number,
+): { held?: Ruling; narrower: Ruling[] } {
+	const inForceFirst = (r: Ruling) => (r.status === "in-force" ? 0 : 1);
+	const live = liveWith(list, words, decides, nowMs).sort((a, b) => inForceFirst(a) - inForceFirst(b));
+	const held = live.find((r) => !widens(r.scope ?? "steward", want));
+	return held ? { held, narrower: [] } : { narrower: live.filter((r) => !widens(want, r.scope ?? "steward")) };
+}
+
+const BOUNDS = ["expires", "until", "untilClosed"] as const;
+const boundsOf = (r: Ruling): RulingOpts => Object.fromEntries(BOUNDS.flatMap((k) => (r[k] ? [[k, r[k]]] : [])));
+
+/**
+ * The time bounds a wider proposal takes from the narrower ones, so widening never makes a temporary ruling permanent: none when one of
+ * them has none, else the first one's. Those in force decide; a pending proposal is only a guess and counts when nothing is in force.
+ */
+export function inheritedBounds(narrower: Ruling[]): RulingOpts {
+	const inForce = narrower.filter((r) => r.status === "in-force");
+	const basis = inForce.length ? inForce : narrower;
+	const bound = basis.map(boundsOf);
+	return bound.find((b) => !Object.keys(b).length) ?? bound[0] ?? {};
 }
 
 /**
- * findHeld for a save that may name a scope: a ruling held at that scope (a repository's owner/name in any capitals) comes first, then one
- * not yet confirmed (the save confirms it at
- * that scope). A confirmed ruling at another scope is not this one, so saving for one repository never moves a ruling out of another (only
- * `ruling scope <id>` moves one). With no scope, findHeld.
+ * The ruling already held, for a save in force that may name a scope: one at that scope (a repository's owner/name in any capitals) comes
+ * first, then one not yet confirmed (the save confirms it at that scope). A confirmed ruling at another scope is not this one, so saving for
+ * one repository never moves a ruling out of another (only `ruling scope <id>` moves one). With no scope, the first live one.
  */
 export function findHeldIn(
 	list: Ruling[],
