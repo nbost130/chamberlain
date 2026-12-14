@@ -73,8 +73,7 @@ export type Recorded = Ruling & {
 	alreadyInForce?: true;
 	supersedesNotAdded?: string[];
 };
-/** `widened`: on a wider proposal's first line, the narrower rulings it replaces only if, once confirmed, it covers them. */
-export type RulingChange = { t: string; what: string; from?: string; widened?: string[] };
+export type RulingChange = { t: string; what: string; from?: string };
 /** The time every function here reads, in epoch milliseconds. Tests pass their own; nothing else changes how time is read. */
 export type Clock = () => number;
 export type Ruling = {
@@ -156,8 +155,8 @@ export const nextId = (list: Ruling[]) => `R${list.reduce((m, r) => Math.max(m, 
  * a new id, whoever asks (ruling.ts or the page), because the check and the insert are one transaction. A repeat of a held
  * proposal adds what it names to it (it all waits for the confirm); a repeat of a ruling already in force changes nothing at all
  * (`alreadyInForce`): a proposal is never the principal's word, so it can neither retire a ruling nor change one in force. A repeat
- * that names a wider scope than any held one reaches is not a repeat: it is filed as a new proposal at that scope, which keeps the held
- * one's time bounds and replaces what it covers once the principal confirms it (#183).
+ * that names a wider scope than any held one reaches is not a repeat: it is filed as a new proposal at that scope, with the held one's
+ * time bounds (#183). It replaces none of the narrower ones: only `supersedes`, named outright, retires a ruling.
  */
 export function propose(
 	store: Store,
@@ -203,12 +202,7 @@ export function recordProposal(
 		adopt(held, o, nowMs);
 		return repeated(held, mergeSupersedes(list, held, o, nowMs));
 	}
-	// What is named outright, or by a pending proposal this one widens, is replaced whatever the scope confirmed.
-	const carried = narrower.filter((x) => x.status === "proposed").flatMap((x) => x.supersedes ?? []);
-	const named = [...(o.supersedes ?? []), ...carried];
-	const covered = narrower.map((x) => x.id);
-	const widened = covered.filter((id) => !named.includes(id));
-	const supersedes = [...new Set([...(o.supersedes ?? []), ...covered, ...carried])];
+	const wider = narrower.map((x) => x.id).join(", ");
 	const r: Ruling = {
 		id: nextId(list),
 		date: today(nowMs),
@@ -220,14 +214,9 @@ export function recordProposal(
 		...(item ? { item } : {}),
 		...inheritedBounds(narrower),
 		...o,
-		...(supersedes.length ? { supersedes } : {}),
 		// A proposal may carry any scope: it reaches no one until the principal confirms it, and that is their act.
 		scope,
-		history: [
-			widened.length
-				? { t: iso(nowMs), what: `${how}; widens ${widened.join(", ")} to ${scope} when confirmed`, widened }
-				: { t: iso(nowMs), what: how },
-		],
+		history: [{ t: iso(nowMs), what: wider ? `${how}; a wider scope than ${wider}, which stays as it is` : how }],
 	};
 	list.push(r);
 	return r;

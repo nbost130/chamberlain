@@ -15,8 +15,8 @@ const liveWith = (list: Ruling[], words: string, decides: string, nowMs: number)
 
 /**
  * For a proposal at scope `want`: the live ruling with these exact words and this exact decision that already reaches that far (one in
- * force first). When none does, `narrower` holds the live ones `want` covers (in force first), which the new proposal replaces once
- * confirmed; one for another repository is neither. A retired or expired ruling can be said again as a new one.
+ * force first). When none does, `narrower` holds the live ones `want` covers (in force first), which the new proposal stands beside; one
+ * for another repository is neither. A retired or expired ruling can be said again as a new one.
  */
 export function findReaching(
 	list: Ruling[],
@@ -33,8 +33,8 @@ const BOUNDS = ["expires", "until", "untilClosed"] as const;
 const boundsOf = (r: Ruling): RulingOpts => Object.fromEntries(BOUNDS.flatMap((k) => (r[k] ? [[k, r[k]]] : [])));
 
 /**
- * The time bounds a wider ruling takes from the ones it covers, so widening never makes a temporary ruling permanent: none when one of them
- * has none, else the first one's. Those in force decide; a pending proposal is only a guess and counts when nothing is in force.
+ * The time bounds a wider proposal takes from the narrower ones, so widening never makes a temporary ruling permanent: none when one of
+ * them has none, else the first one's. Those in force decide; a pending proposal is only a guess and counts when nothing is in force.
  */
 export function inheritedBounds(narrower: Ruling[]): RulingOpts {
 	const inForce = narrower.filter((r) => r.status === "in-force");
@@ -43,15 +43,10 @@ export function inheritedBounds(narrower: Ruling[]): RulingOpts {
 	return bound.find((b) => !Object.keys(b).length) ?? bound[0] ?? {};
 }
 
-/** Does `r` reach everyone `old` does, for at least as long? */
-const covers = (r: Ruling, old: Ruling) =>
-	!widens(r.scope ?? "steward", old.scope ?? "steward") && BOUNDS.every((k) => !r[k] || r[k] === old[k]);
-
 /**
- * The ruling already held for a save in force that may name a scope: a ruling held at that scope (a repository's owner/name in any capitals) comes first, then one
- * not yet confirmed (the save confirms it at
- * that scope). A confirmed ruling at another scope is not this one, so saving for one repository never moves a ruling out of another (only
- * `ruling scope <id>` moves one). With no scope, the first live one.
+ * The ruling already held, for a save in force that may name a scope: one at that scope (a repository's owner/name in any capitals) comes
+ * first, then one not yet confirmed (the save confirms it at that scope). A confirmed ruling at another scope is not this one, so saving for
+ * one repository never moves a ruling out of another (only `ruling scope <id>` moves one). With no scope, the first live one.
  */
 export function findHeldIn(
 	list: Ruling[],
@@ -71,23 +66,13 @@ export function logChange(r: Ruling, entry: RulingChange) {
 	r.history = history;
 }
 
-/**
- * In place: every ruling `r` supersedes leaves force, pointing at `r`. A missing id is an error; one already retired is left as it is. One
- * `r` was filed to widen (its history's `widened`) is replaced only if `r`, as confirmed, still covers it: otherwise it stays in force and
- * is taken out of `r.supersedes`.
- */
+/** In place: every ruling `r` supersedes leaves force, pointing at `r`. A missing id is an error; one already retired is left as it is. */
 export function applySupersedes(list: Ruling[], r: Ruling, nowMs: number) {
 	const t = iso(nowMs);
-	const widened = new Set((r.history ?? []).flatMap((h) => h.widened ?? []));
 	for (const id of r.supersedes ?? []) {
 		const old = list.find((x) => x.id === id);
 		if (!old) throw Error(`supersedes ${id}: no such ruling`);
 		if (old.id === r.id || old.status === "retired") continue;
-		if (widened.has(id) && !covers(r, old)) {
-			r.supersedes = r.supersedes?.filter((x) => x !== id);
-			logChange(r, { t, what: `${id} stays in force: this ruling does not reach as far or last as long` });
-			continue;
-		}
 		logChange(old, { t, what: `superseded by ${r.id}` });
 		old.status = "retired";
 		old.retiredAt = t;
@@ -126,8 +111,7 @@ export function mergeSupersedes(list: Ruling[], held: Ruling, o: RulingOpts, now
 	if (!added.length) return [];
 	held.supersedes = [...(held.supersedes ?? []), ...added];
 	logChange(held, { t: iso(nowMs), what: `supersedes ${added.join(", ")} added on a restatement` });
-	// Named outright, so each one is replaced: no history, which would hold a widened one to what `held` covers.
-	if (held.status === "in-force") applySupersedes(list, { ...held, supersedes: added, history: [] }, nowMs);
+	if (held.status === "in-force") applySupersedes(list, { ...held, supersedes: added }, nowMs);
 	return added;
 }
 

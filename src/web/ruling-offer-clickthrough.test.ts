@@ -98,7 +98,7 @@ describe("the inline Decisions view (the view key)", () => {
 		// The history says which credential was used, never who tapped: the view key is copied into the thread.
 		const what = readRulings(s.store)[1]?.history?.[0]?.what;
 		expect(what).toBe(
-			"proposed from the Decisions view (shared key), answering Q-plain: not in force until confirmed on the full page; widens R1 to everywhere when confirmed",
+			"proposed from the Decisions view (shared key), answering Q-plain: not in force until confirmed on the full page; a wider scope than R1, which stays as it is",
 		);
 	});
 

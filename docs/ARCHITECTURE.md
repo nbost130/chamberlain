@@ -669,11 +669,9 @@ every writer (the Steward's `ruling.ts`, the page, the one-time importer) gets t
   --stated-in-chat`, the page) of a ruling already in force retires them at once. A *proposal* that repeats a ruling already in force
   changes nothing at all, no `supersedes`, no expiry, no retirement, and says so (`alreadyInForce`, with the ids it did not add in
   `supersedesNotAdded`): "already recorded as R1 (in force); nothing new added". A proposal that names a wider scope than any live ruling
-  with those words reaches is not such a repeat (#183): it is filed as a new proposal at that scope that supersedes the narrower ones when
-  the principal confirms it, and whatever a pending one among them was to replace. A ruling for another repository is left alone. It takes
-  no time bound when one of those in force has none, else the first one's. The confirm replaces a narrower ruling only if the new one, at
-  the scope confirmed, reaches everyone it did for at least as long; otherwise it stays in force (`applySupersedes`, from the ids in the
-  proposal's history).
+  with those words reaches is not such a repeat (#183): it is filed as a new proposal at that scope. It replaces nothing, before or
+  after its confirm: the narrower rulings and any pending proposal stay as they are until the principal retires them, and only a
+  `supersedes` named outright retires a ruling. It takes no time bound when one of those in force has none, else the first one's.
 - **The supersede graph has no cycle.** Its edges are every live ruling's `supersedes`, proposed and in force. A new edge that would close
   a cycle (R1 → R2 → R1, or longer), or a ruling that would supersede itself, is refused inside the same `BEGIN IMMEDIATE` write, with the
   cycle named, and nothing is written. Confirming a ruling re-checks the whole graph, so a cycle that came in another way (an imported

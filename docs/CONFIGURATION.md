@@ -589,8 +589,8 @@ too, or `everywhere` for every agent. Widening a ruling is your own act: a tap o
 putting one in force from chat needs the scope given again with `--scope` (your words for the rule are not words for its reach), and a
 blank or malformed scope on the page's confirm is refused rather than falling back to the guess. Saving the same words for a second
 repository adds a ruling there; it never moves the one in force for the first (`ruling scope <id>` moves one). A proposal of held wording
-at a wider scope than it reaches (Everywhere over a Steward-only ruling) is filed as a new proposal that replaces the narrower one when you
-confirm it, unless you confirm it at a scope that no longer reaches that one, or it would end sooner. Picking a scope never ticks Save. `chamberlain rulings --for <owner/repo>
+at a wider scope than it reaches (Everywhere over a Steward-only ruling) is filed as a new proposal; confirming it leaves the narrower one
+in force beside it until you retire that one. Picking a scope never ticks Save. `chamberlain rulings --for <owner/repo>
 --render` gives a builder exactly the rulings that reach it, from the one rulings table.
 
 **Until closed.** A ruling with `untilClosed: "<owner>/<repo>#<n>"` lasts until that issue closes or that pull request is merged or
