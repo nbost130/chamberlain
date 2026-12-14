@@ -1,6 +1,6 @@
 /**
  * Pure: parked prepare-pr runs → sweep check findings (parseCheckOutput shape).
- * dedup_key = prepare-pr:<runId>; settled-mismatch = prepare-pr:settled-mismatch:<runId>.
+ * dedup_key = prepare-pr:<state>; settled-mismatch = prepare-pr:settled-mismatch:<state> (`stateKey`).
  */
 import type { Finding } from "../items/source.ts";
 import { type AxiParkedRun, isParkedGateStatus } from "./axi-parse.ts";
@@ -13,6 +13,8 @@ export type PreparePrLink = {
 	startedAt: number;
 	clearedAt: number | null;
 };
+
+export const SETTLED_MISMATCH = "prepare-pr:settled-mismatch:";
 
 export type ParkedFindingKind = "one-way-urgent" | "other-gate" | null;
 
@@ -51,6 +53,14 @@ function parkedSeconds(run: AxiParkedRun, nowMs: number, parkedSinceMs?: number 
 	return Math.floor((resolveParkedMs(run, nowMs, parkedSinceMs) ?? 0) / 1000);
 }
 
+/**
+ * A finding's key names the run, its step, status and head, so a run that moves on is a new item and is told again,
+ * even while an open question or hold keeps its repeats quiet (covered.ts).
+ */
+function stateKey(run: AxiParkedRun): string {
+	return [run.runId, run.gateStep ?? run.status, run.gateStatus ?? run.status, run.head].join(":");
+}
+
 function parkedFindingText(repo: string, run: AxiParkedRun, seconds: number, urgent: boolean): string {
 	const step = run.gateStep ?? "unknown";
 	const body = `${repo} branch ${run.branch} runId ${run.runId} head ${run.head} parked at ${step} ${run.gateStatus} for ${seconds}s`;
@@ -84,7 +94,7 @@ function parkedFinding(o: {
 	if (!kind || !wantsParked(o.kinds, kind)) return undefined;
 	const urgent = kind === "one-way-urgent";
 	return {
-		dedupKey: `prepare-pr:${o.run.runId}`,
+		dedupKey: `prepare-pr:${stateKey(o.run)}`,
 		text: parkedFindingText(o.repo, o.run, parkedSeconds(o.run, o.nowMs, o.since), urgent),
 		repeatIntervalMs: urgent ? ONE_WAY_DOOR_URGENT_MS : OTHER_GATE_WAKE_MS,
 		subject: { kind: "run", id: o.run.runId },
@@ -100,7 +110,7 @@ function mismatchFinding(o: {
 }): Finding | undefined {
 	if (o.link.clearedAt != null || !runStillOpen(o.run)) return undefined;
 	return {
-		dedupKey: `prepare-pr:settled-mismatch:${o.run.runId}`,
+		dedupKey: `${SETTLED_MISMATCH}${stateKey(o.run)}`,
 		text: settledMismatchText(o.repo, o.run, o.link.threadId, parkedSeconds(o.run, o.nowMs, o.since)),
 		repeatIntervalMs: ONE_WAY_DOOR_URGENT_MS,
 		subject: { kind: "run", id: o.run.runId },

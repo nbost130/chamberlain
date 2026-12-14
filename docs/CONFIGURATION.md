@@ -303,13 +303,19 @@ and `enabled: false` until configured. **Nathan 2026-11-16:** Mithrandir runs bo
 | `oneWayMode` | `shadow` | Mode for urgent one-way-door findings (`check:prepare-pr`). Mithrandir: `live`. |
 | `otherMode` | `shadow` | Mode for other gates + settled-mismatch (`check:prepare-pr-other`). Mithrandir: `live`. |
 
-Each finding is one parked run (`dedupKey` `prepare-pr:<runId>`): repo, branch, run id, short head, **exact gate step**, and
+Each finding is one parked run (`dedupKey` `prepare-pr:<runId>:<step>:<status>:<head>`): repo, branch, run id, short head, **exact gate step**, and
 seconds parked. Wake policy (Nathan 2026-11-16):
 
 | Condition | Source | Finding |
 | --- | --- | --- |
 | `awaiting_approval` or `fix_review` on any step name containing `one-way-door` for **> 1m** | `check:prepare-pr` | `[URGENT]` text, `repeatIntervalMs` 1m |
 | `awaiting_approval` or `fix_review` on other steps for **> 15m** | `check:prepare-pr-other` | plain text, `repeatIntervalMs` 15m |
+
+**Runs you are already asked about.** An open queue question (with the open holds on it) or an open hold covers the runs
+it names (`afk hold --run <runId>`, or the run id written in the question, the hold or its notes). One that names no run
+covers the runs linked to its thread (below). A covered run is told once for each step, status and head instead of on every
+repeat, and gets no settled-thread finding. When the question and hold close and the run is still parked, it is told again
+and the repeats resume.
 
 **Discovery:** running run ids from `state.sqlite` for every checkout sharing the configured path's `upstream_url`
 (temp agent checkouts included), plus top-level `bun run no-mistakes axi`, plus open `prepare_pr_links` run ids. Detail from
@@ -318,7 +324,7 @@ incomplete parked status fail closed (`evaluation_error`), never a quiet clear. 
 (optional `--kind one-way|other|all`). When the daemon moves off Mithrandir, add a host runner (ROADMAP 0.2) — v1 has no SSH.
 
 **Thread ↔ run links** (optional): `chamberlain prepare-pr link <threadId> <runId> [--repo MemberHero]` writes a row in
-`prepare_pr_links`. While a link is open, the other-mode source also emits `prepare-pr:settled-mismatch:<runId>` if that
+`prepare_pr_links`. While a link is open, the other-mode source also emits `prepare-pr:settled-mismatch:<runId>:…` if that
 thread is settled but the run is still open. Linked run ids are always statused even when discovery would miss them.
 `prepare-pr clear` / `prepare-pr links` manage the table.
 

@@ -43,7 +43,7 @@ describe("preparePrFindings", () => {
 		expect(preparePrFindings({ ...options, kinds: "one-way" })).toEqual([]);
 		expect(preparePrFindings({ ...options, kinds: "other" })).toEqual([
 			{
-				dedupKey: "prepare-pr:01TEST",
+				dedupKey: `prepare-pr:01TEST:${gateStep}:fix_review:abc12345`,
 				text: `my-repo branch feat/x runId 01TEST head abc12345 parked at ${gateStep} fix_review for 900s`,
 				repeatIntervalMs: OTHER_GATE_WAKE_MS,
 				subject: { kind: "run", id: "01TEST" },
@@ -59,7 +59,7 @@ describe("preparePrFindings", () => {
 			settledThreadIds: new Set(["thr-1"]),
 			kinds: "other",
 		});
-		expect(findings.map((f) => f.dedupKey)).toEqual(["prepare-pr:settled-mismatch:01TEST"]);
+		expect(findings.map((f) => f.dedupKey)).toEqual(["prepare-pr:settled-mismatch:01TEST:review:fix_review:abc12345"]);
 		expect(findings[0]?.text).toContain("still fix_review at review");
 	});
 	test("fix_review without parked age fails closed unless the DB supplies it", () => {
@@ -70,12 +70,12 @@ describe("preparePrFindings", () => {
 		};
 		expect(() => preparePrFindings(options)).toThrow(/fix_review without a parked age/);
 		const findings = preparePrFindings({ ...options, parkedSinceByRun: new Map([["01TEST", 0]]) });
-		expect(findings.map((f) => f.dedupKey)).toEqual(["prepare-pr:01TEST"]);
+		expect(findings.map((f) => f.dedupKey)).toEqual(["prepare-pr:01TEST:ci:fix_review:abc12345"]);
 	});
-	test("emits urgent finding with prepare-pr:runId dedup and parseCheckOutput shape", () => {
+	test("emits urgent finding with a run-state dedup key and parseCheckOutput shape", () => {
 		const f = preparePrFindings({ repo: "MemberHero", runs: [run()], nowMs: Date.now() });
 		expect(f).toHaveLength(1);
-		expect(f[0]!.dedupKey).toBe("prepare-pr:01TEST");
+		expect(f[0]!.dedupKey).toBe("prepare-pr:01TEST:gate.review.one-way-door:awaiting_approval:abc12345");
 		expect(f[0]!.text).toContain("[URGENT]");
 		expect(f[0]!.text).toContain("gate.review.one-way-door");
 		expect(f[0]!.text).toContain("awaiting_approval");
@@ -108,7 +108,10 @@ describe("preparePrFindings", () => {
 			],
 			settledThreadIds: new Set(["thr-1"]),
 		});
-		expect(f.map((x) => x.dedupKey).sort()).toEqual(["prepare-pr:01TEST", "prepare-pr:settled-mismatch:01TEST"]);
+		expect(f.map((x) => x.dedupKey).sort()).toEqual([
+			"prepare-pr:01TEST:lint:awaiting_approval:abc12345",
+			"prepare-pr:settled-mismatch:01TEST:lint:awaiting_approval:abc12345",
+		]);
 		expect(f.find((x) => x.dedupKey.includes("settled"))!.text).toContain("thr-1");
 	});
 	test("kinds one-way omits other-gate and mismatch; other omits one-way", () => {
@@ -120,13 +123,16 @@ describe("preparePrFindings", () => {
 		const links = [{ threadId: "thr-1", runId: "OT", repo: "MemberHero", startedAt: 1, clearedAt: null }];
 		const settled = new Set(["thr-1"]);
 		expect(preparePrFindings({ repo: "MemberHero", runs, nowMs, kinds: "one-way" }).map((f) => f.dedupKey)).toEqual([
-			"prepare-pr:OW",
+			"prepare-pr:OW:gate.review.one-way-door:awaiting_approval:abc12345",
 		]);
 		expect(
 			preparePrFindings({ repo: "MemberHero", runs, nowMs, kinds: "other", links, settledThreadIds: settled }).map(
 				(f) => f.dedupKey,
 			),
-		).toEqual(["prepare-pr:OT", "prepare-pr:settled-mismatch:OT"]);
+		).toEqual([
+			"prepare-pr:OT:lint:awaiting_approval:abc12345",
+			"prepare-pr:settled-mismatch:OT:lint:awaiting_approval:abc12345",
+		]);
 	});
 	test("awaiting_approval without parked age fails closed", () => {
 		expect(() =>
