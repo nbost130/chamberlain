@@ -12,7 +12,9 @@
  *   mint                   no command, or Ck is rejected, and attempts < max     none claimed (a rejection released it)
  *   resend                 Ck has no result                                      stays claimed by Ck
  *   delivered              Ck answered success (new or replayed)                 bound delivered, exactly Ck's, in that commit
+ *   webhook, last try      Ck was proven rejected and one attempt is left        released, in the commit that records the rejection
  *   dead_letter, rejected  Ck was proven rejected and attempts reached max       released, in the commit that records the rejection
+ *                          (only a budget of one: otherwise the webhook had the last try)
  *   dead_letter, poison    attempts >= max when a try begins and Ck has no       stays claimed; a retry resends Ck unchanged
  *                          result: the daemon died in `max` tries
  *   cancelled (operator)   the operator cancels                                  Ck unresolved: stays claimed, one alarm names it
@@ -33,7 +35,7 @@ import { commandSeed, finalSendMessage } from "./deliver.ts";
 import { mayMint } from "./fresh-start.ts";
 import { land } from "./relay-compose.ts";
 import { type Carried, type Ctx, type InlineRights, type Lane, raise } from "./relay-ctx.ts";
-import { type FreshStart, fitFresh } from "./relay-fresh.ts";
+import { type FreshStart, fitFresh, lastTryByWebhook } from "./relay-fresh.ts";
 import { freshAlarms } from "./relay-fresh-alarms.ts";
 import { ownText } from "./relay-prereq.ts";
 
@@ -166,14 +168,16 @@ function landed(r: Ctx, row: OutboxRow, cmd: WakeCommand, n: number): boolean {
 	return ok;
 }
 
-/** T3's receipt says the command never landed and never will: ONE transaction records it, which releases its news, and ends the wake when the budget is used. */
+/** T3's receipt says the command never landed and never will: ONE transaction records it, which releases its news, and ends the wake when the budget is used, or gives its last try to the webhook. */
 function rejected(r: Ctx, row: OutboxRow, cmd: WakeCommand): OutboxRow[] {
 	r.store.tx(() => {
 		const cur = r.store.wakes.find(row.deliveryId);
 		// With the time of the wake's last attempt: a later attempt by another path shows in it (mayMint).
 		if (!r.store.fresh.record(cmd.commandId, "rejected", r.clock(), cur?.lastAttemptAt)) return;
 		resolveAlarm(r, unresolvedKey(cmd));
-		if (cur?.status === "pending" && cur.attempts >= r.max) deadLetter(r, cur, undefined);
+		if (cur?.status !== "pending") return;
+		if (cur.attempts >= r.max) deadLetter(r, cur, undefined);
+		else if (cur.attempts === r.max - 1) lastTryByWebhook(r, cur);
 	});
 	r.d.log("wake-command-rejected", { deliveryId: row.deliveryId, seq: cmd.seq, news: cmd.newsIds.length });
 	r.notBefore.set(row.id, r.clock() + r.pause(1));

@@ -190,3 +190,18 @@ export function settleWebhook(
 	});
 	return a.own;
 }
+
+/**
+ * Inside the transaction that records a proven rejection, with one try left: the wake leaves the fresh lane and that try goes by the webhook. T3 refuses a fresh
+ * session while the current one still runs background agents or commands, which can outlast the whole budget, and it takes an ordinary message meanwhile: a wake in
+ * a full context is worth more than a dead letter. Nothing can be sent twice, since every command of the wake was proven never to have landed.
+ */
+export function lastTryByWebhook(r: Ctx, row: OutboxRow): void {
+	r.store.fresh.leave(row.deliveryId, r.clock());
+	r.d.log("wake-fresh-skipped", {
+		deliveryId: row.deliveryId,
+		kind: row.kind,
+		policy: r.d.freshContext?.policy,
+		reason: "T3 rejected every fresh command so far: the last try goes by the webhook",
+	});
+}

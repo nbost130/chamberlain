@@ -29,15 +29,33 @@ describe("rejections", () => {
 		expect(r.store.wakes.isDelivered("n1")).toBe(true);
 	});
 
-	test("a wake T3 rejects every time ends in a bounded dead letter with exactly one alarm, and releases its news", async () => {
-		const r = make({ max: 2 });
+	test("a wake T3 keeps rejecting spends its LAST try on the webhook, which delivers it with its news: no dead letter", async () => {
+		const r = make({ max: 3 });
+		r.hold("n1");
+		r.enqueue("w1");
+		for (let i = 0; i < 20; i++) r.plan.t3.push("reject");
+		await drain(r, 12);
+		expect(r.store.fresh.commands("w1").map((c) => [c.seq, c.result?.outcome])).toEqual([
+			[1, "rejected"],
+			[2, "rejected"],
+		]);
+		expect(r.store.fresh.left("w1")).toBe(true);
+		expect(r.truth.web.map((w) => w.id)).toEqual(["w1"]);
+		expect(r.truth.messages).toHaveLength(0);
+		expect(r.row("w1")?.status).toBe("delivered");
+		expect(r.store.wakes.isDelivered("n1")).toBe(true);
+		expect(alarmCount(r, "wake-rejected:w1")).toBe(0);
+	});
+
+	test("with a budget of one there is no try left for the webhook: a bounded dead letter with exactly one alarm, its news released", async () => {
+		const r = make({ max: 1 });
 		r.hold("n1");
 		r.enqueue("w1");
 		for (let i = 0; i < 20; i++) r.plan.t3.push("reject");
 		await drain(r, 12);
 		expect(r.row("w1")?.status).toBe("dead_letter");
 		expect(r.store.fresh.commands("w1").every((c) => c.result?.outcome === "rejected")).toBe(true);
-		expect(r.store.fresh.commands("w1").length).toBeLessThanOrEqual(2);
+		expect(r.store.fresh.commands("w1")).toHaveLength(1);
 		expect(alarmCount(r, "wake-rejected:w1")).toBe(1);
 		expect(r.store.wakes.held().map((h) => h.deliveryId)).toEqual(["n1"]);
 		const before = r.truth.requests.length;
@@ -48,7 +66,7 @@ describe("rejections", () => {
 		r.plan.t3.length = 0;
 		await drain(r, 2);
 		expect(r.row("w1")?.status).toBe("delivered");
-		expect(r.store.fresh.commands("w1").map((c) => c.seq)).toEqual([1, 2, 3]);
+		expect(r.store.fresh.commands("w1").map((c) => c.seq)).toEqual([1, 2]);
 		expect(r.truth.web).toHaveLength(0);
 	});
 });
