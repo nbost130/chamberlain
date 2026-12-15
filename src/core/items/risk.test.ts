@@ -60,6 +60,10 @@ describe("isApprovalAsk: an outright ask names its target in the ways people wri
 			"Should we merge pull request number 179?",
 			"Merge pull request no. 179?",
 			"Merge PR number 179?",
+			"Deploy staging to production?",
+			"Is staging ready to deploy?",
+			"When can we deploy staging, today or tomorrow?",
+			"When should we merge PR #179, now or after standup?",
 		])
 			expect([title, ask(title)]).toEqual([title, true]);
 	});
@@ -69,15 +73,26 @@ describe("isApprovalAsk: an outright ask names its target in the ways people wri
 			"Once v0.7 is released, which header?",
 			"Before we deploy main, should the banner say beta?",
 			"If we merge #179 first, which colour?",
+			"**After** we merge PR #179, which label should we use?",
+			"Approve a production-ready icon?",
+			"Is non-prod ready to deploy?",
+			"Should we approve the production budget?",
+			"Merge PRno179?",
 		])
 			expect([title, ask(title)]).toEqual([title, false]);
 	});
 	test("a scene-setting clause in front of a real ask does not hide it", () => {
-		for (const title of ["Once CI is green, merge PR #179?", "If it passes, should I deploy staging?"])
+		for (const title of [
+			"Once CI is green, merge PR #179?",
+			"If it passes, should I deploy staging?",
+			"Once PR #179 is green, should we merge it?",
+			"Now that PR #179 passed review, approve and merge it?",
+		])
 			expect([title, ask(title)]).toEqual([title, true]);
 	});
 	test("the same words in a context question behave the same way", () => {
 		expect(isApprovalAsk({ context: "- After we merge PR #179, which label should we use?" })).toBe(false);
 		expect(isApprovalAsk({ context: "- Should we merge pull request number 179?" })).toBe(true);
+		expect(isApprovalAsk({ context: "- Merge pull request no. 179?" })).toBe(true);
 	});
 });

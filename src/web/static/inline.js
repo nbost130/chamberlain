@@ -491,6 +491,7 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 		row.append(...acts, ...(own ? [own] : []));
 		// What Nathan has typed and picked on this card, so a card drawn again in its place (paintActive) starts where he left it.
 		c.keep = {
+			busy: () => sending,
 			read: () => ({ choice: pick?.chosen(), note: note.value, open: dir.style.display !== "none", offer: offer?.read() }),
 			apply: (s) => {
 				if (pick && s.choice >= 0) pick.choose(s.choice);
@@ -840,15 +841,15 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 		const paneOf = (it) => panes[it.kind === "idea" ? "Ideas" : "Waiting"];
 		// Each pane's item cards in the order the server ranked them (a flagged one first in its kind), however many were added, redrawn or flagged since the
 		// last read. Only the item cards move: a card answered here, the unreachable-machines line and the empty note keep their places, and nothing is
-		// touched when the order already holds (a redraw would drop the focus from a field he is typing in).
+		// touched when the order already holds.
 		function inServerOrder(items) {
 			for (const pane of [panes.Waiting, panes.Ideas]) {
 				const want = items.filter((it) => paneOf(it) === pane).map((it) => cards.get(it.id)).filter((n) => n?.parentNode === pane);
 				const set = new Set(want);
-				const kids = [...pane.children];
 				let k = 0;
-				const next = kids.map((n) => (set.has(n) ? want[k++] : n));
-				if (next.some((n, i) => n !== kids[i])) pane.replaceChildren(...next);
+				const next = [...pane.children].map((n) => (set.has(n) ? want[k++] : n));
+				// Move only the cards out of place, one at a time: the rest, and a field being typed in, are never taken out of the page.
+				next.forEach((n, i) => { if (pane.children[i] !== n) pane.insertBefore(n, pane.children[i] || null); });
 			}
 		}
 		function paintActive(items, snoozed) {
@@ -862,12 +863,15 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 				// A question card is redrawn only when its declaration was replaced (asked again by its id); a mirrored one when its card changed.
 				const sig = it.mirrored ? it.mirrored.sig : JSON.stringify([it.riskView, it.recommendation]);
 				if (old && !back && (old.dataset.answered || old.dataset.sig === sig)) continue;
+				// A card with a press in flight is left as it is: a redraw would unlock it and lose the reply. The next read redraws it.
+				if (old && !back && old.keep?.busy()) continue;
 				const c = card(it);
 				c.dataset.sig = sig;
 				// A card redrawn for a revised declaration keeps what he was typing and the option he had picked.
 				if (old && !back && old.keep && c.keep) c.keep.apply(old.keep.read());
 				cards.set(it.id, c);
-				if (old && (back || it.mirrored)) old.replaceWith(c);
+				// Where it already stands it is swapped in place, so the cards around it are not moved (a field being typed in keeps its focus).
+				if (old && (back || it.mirrored || old.parentNode === paneOf(it))) old.replaceWith(c);
 				else {
 					old?.remove();
 					paneOf(it).append(c);

@@ -74,10 +74,13 @@ describe("a card redrawn after its declaration was revised", () => {
 		await settle();
 		const tick = dq.all((e) => e.className === "dq-tick")[0]!;
 		tick.checked = true;
-		await tap(tick);
+		for (const fn of tick.listeners.change ?? []) await fn();
+		expect(dq.all((e) => e.className === "dq-offer-more")[0]!.style.display).toBe("");
 		dq.all((e) => e.className === "dq-wording")[0]!.value = "Always wait for a release";
+		dq.all((e) => e.className === "dq-scope")[0]!.value = "everywhere";
 		items = [revised];
 		await refresh(dq);
+		expect(dq.all((e) => e.className === "dq-scope")[0]!.value).toBe("everywhere");
 		expect(dq.all((e) => e.className === "dq-tick")[0]!.checked).toBe(true);
 		expect(dq.all((e) => e.className === "dq-wording")[0]!.value).toBe("Always wait for a release");
 		expect(dq.all((e) => e.className === "dq-offer-more")[0]!.style.display).toBe("");
@@ -97,6 +100,64 @@ describe("a card redrawn after its declaration was revised", () => {
 	});
 });
 
+/** Counts every call that moves a node in or out of a pane, so a test can say which cards a refresh touched. */
+function watch(pane: El) {
+	const moved: string[] = [];
+	for (const m of ["append", "insertBefore", "replaceChildren"] as const) {
+		const was = pane[m].bind(pane) as (...a: El[]) => void;
+		(pane as unknown as Record<string, unknown>)[m] = (...a: El[]) => {
+			moved.push(m);
+			return was(...a);
+		};
+	}
+	return moved;
+}
+const paneOf = (dq: El) => dq.all((e) => e.className === "dq-card")[0]!.parent!;
+
+describe("a refresh leaves the cards it does not change where they are", () => {
+	test("revising one card swaps it in place and moves no other, so a field typed in keeps its focus", async () => {
+		let items: unknown[] = [flagged("Q-a"), card("Q-b"), card("Q-c")];
+		const dq = run(() => ({ items }), { src: SRC });
+		await settle();
+		const moved = watch(paneOf(dq));
+		items = [flagged("Q-a", declaration({ deps: "high", undo: "high" })), card("Q-b"), card("Q-c")];
+		await refresh(dq);
+		expect(dq.all((e) => e.className === "dq-card").map((c) => c.textContent.match(/Title (Q-\w)/)![1])).toEqual([
+			"Q-a",
+			"Q-b",
+			"Q-c",
+		]);
+		expect(moved).toEqual([]);
+	});
+	test("a read that changes nothing touches nothing", async () => {
+		const items = [flagged("Q-a"), card("Q-b")];
+		const dq = run(() => ({ items }), { src: SRC });
+		await settle();
+		const moved = watch(paneOf(dq));
+		await refresh(dq);
+		expect(moved).toEqual([]);
+	});
+	test("a card with a press in flight is not redrawn under it: it stays locked and gets the reply", async () => {
+		let items: unknown[] = [flagged("Q-a")];
+		let release!: () => void;
+		const gate = new Promise<void>((r) => {
+			release = r;
+		});
+		const dq = run(() => ({ items }), { src: SRC, hold: () => gate });
+		await settle();
+		const before = dq.all((e) => e.className === "dq-card")[0]!;
+		button(dq, "Dismiss").listeners.click![0]!();
+		await settle();
+		items = [flagged("Q-a", declaration({ deps: "high", undo: "high" }))];
+		await refresh(dq);
+		expect(dq.all((e) => e.className === "dq-card")[0]).toBe(before);
+		expect(button(dq, "Dismiss").disabled).toBe(true);
+		release();
+		await settle();
+		expect(before.textContent).toContain("Dismissed.");
+	});
+});
+
 describe("two cards flagged before one refresh", () => {
 	const titles = (dq: El) =>
 		dq
@@ -109,6 +170,15 @@ describe("two cards flagged before one refresh", () => {
 		items = [flagged("Q-y"), flagged("Q-z"), card("Q-x")];
 		await refresh(dq);
 		expect(titles(dq)).toEqual(["Q-y", "Q-z", "Q-x"]);
+	});
+	test("the unreachable-machine line stays above the cards", async () => {
+		let items: unknown[] = [card("Q-x"), card("Q-y"), card("Q-z")];
+		const dq = run(() => ({ items, unreachable: [{ server: "mac", since: new Date().toISOString() }] }), { src: SRC });
+		await settle();
+		items = [flagged("Q-y"), flagged("Q-z"), card("Q-x")];
+		await refresh(dq);
+		expect(titles(dq)).toEqual(["Q-y", "Q-z", "Q-x"]);
+		expect(paneOf(dq).children[0]!.className).toContain("dq-away");
 	});
 	test("an unchanged card the server ranked differently moves too", async () => {
 		let items: unknown[] = [card("Q-x"), card("Q-y"), card("Q-z")];
