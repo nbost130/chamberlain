@@ -1,7 +1,10 @@
 import { expect } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { deskAskCommand } from "../core/desk/alert-desk-prompt.ts";
 import { parseShapes } from "../core/desk-shapes.ts";
 import { checkCommand } from "../desk-allowlist.ts";
+import { git } from "./git.ts";
 
 export const HOME = process.env.HOME!;
 
@@ -34,7 +37,14 @@ const SHAPES = parseShapes({
 	},
 });
 
-export const OPS = { morning: MORNING, shapes: SHAPES };
+/**
+ * git is allowed only inside a work tree (#187), so the git shapes are checked as if run in one: an empty repository under this run's TMPDIR.
+ * Not this process's own directory, which the pre-push hook makes a snapshot of the commit, outside any repository.
+ */
+const WORK_TREE = mkdtempSync(`${tmpdir()}/desk-allowlist-work-tree-`);
+git(WORK_TREE, "init", "-q");
+
+export const OPS = { morning: MORNING, shapes: SHAPES, cwd: WORK_TREE };
 
 /** The gatherer agent the operator named in alert-desk.json. */
 export const GATHERER = "evidence-reader";

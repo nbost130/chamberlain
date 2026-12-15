@@ -89,8 +89,6 @@ const REAL_USE = [
 describe("real revisions and ranges are still allowed inside a work tree", () => {
 	test.each(REAL_USE)("%s", (cmd) => {
 		expect(checkCommand(cmd, at(repo))).toEqual({ ok: true });
-		// No cwd given: this process's own, which is the checkout the tests run in.
-		expect(checkCommand(cmd, { morning: [], shapes: {}, env: {} })).toEqual({ ok: true });
 		expect(checkCommand(`${cmd} | head -n 50`, at(repo))).toEqual({ ok: true });
 	});
 });
@@ -112,6 +110,23 @@ describe("git runs only where git itself finds a work tree", () => {
 
 	test("inside a repository's .git directory there is no work tree, so git is refused", () => {
 		expect(checkCommand("git status", at(`${repo}/.git`)).ok).toBe(false);
+	});
+
+	test("with no directory given, the check is made in this process's own (the `check` entry point)", () => {
+		const check = (cwd: string) =>
+			Bun.spawnSync(
+				[process.execPath, new URL("./desk-allowlist.ts", import.meta.url).pathname, "check", "git diff v1.2.0 v1.3.0"],
+				{
+					cwd,
+					stdout: "pipe",
+					stderr: "pipe",
+				},
+			);
+		const inside = check(repo);
+		expect([inside.exitCode, inside.stdout.toString().trim()]).toEqual([0, "allow"]);
+		const outside = check(plain);
+		expect(outside.exitCode).toBe(2);
+		expect(outside.stdout.toString()).toContain("work tree");
 	});
 
 	test("a directory that does not exist, or that is not known, refuses git and nothing else", () => {
