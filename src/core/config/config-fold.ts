@@ -2,17 +2,9 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isPrivateFile, modeText } from "../private.ts";
 import type { Plan } from "./config-plan.ts";
-import { envNumber } from "./layout.ts";
+import { readEnv } from "./env-value.ts";
 import { legacyValue, oldFileState } from "./layout-legacy.ts";
-import {
-	ENV_KEYS,
-	LEGACY_THREAD_FILES,
-	SCALARS,
-	type ScalarKey,
-	type ScalarKind,
-	THREADS,
-	type ThreadKey,
-} from "./layout-schema.ts";
+import { ENV_KEYS, LEGACY_THREAD_FILES, type ScalarKey, THREADS, type ThreadKey } from "./layout-schema.ts";
 
 export const isObject = (v: unknown): v is Record<string, unknown> =>
 	v !== null && typeof v === "object" && !Array.isArray(v);
@@ -43,22 +35,10 @@ export function parseEnvFile(text: string): [string, string][] {
 	return out;
 }
 
-/** Pure: a comma-separated value as a list, or undefined when it names nothing. */
-function envList(raw: string): string[] | undefined {
-	const l = raw
-		.split(",")
-		.map((s) => s.trim())
-		.filter(Boolean);
-	return l.length ? l : undefined;
-}
-
-/** Pure: an environment value as the typed value its key takes, or undefined when it is not usable. */
+/** Pure: an environment value as the typed value its key takes, or undefined when it is blank or not usable (./env-value.ts decides). */
 export function envValue(key: ScalarKey, raw: string): unknown {
-	const kind: ScalarKind = SCALARS[key];
-	if (kind === "string") return raw.trim() ? raw : undefined;
-	if (kind === "boolean") return raw === "1" ? true : raw === "0" ? false : undefined;
-	if (kind === "list") return envList(raw);
-	return envNumber(raw, kind);
+	const r = readEnv(key, raw);
+	return typeof r === "object" ? r.value : undefined;
 }
 
 /** What a plan is built over: the directory, the config.json that exists, the document the plan grows, and the plan. */

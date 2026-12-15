@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { SchemaTooNewError } from "../store/schema.ts";
@@ -63,6 +63,11 @@ describe("parseConfigDoc", () => {
 		refused({ settledMatch: { nope: 1 } }, 'config.json: "settledMatch" has unknown keys: nope');
 	});
 
+	test("refuses a models section that does not parse, as a config file error", () => {
+		refused({ models: { steward: { adapter: "nope" } } }, "models.steward: pinned threads require the t3 adapter");
+		expect(() => parseConfigDoc({ models: { steward: { adapter: "nope" } } })).toThrow(ConfigFileError);
+	});
+
 	test("refuses a key this build does not know, listing the ones it does", () => {
 		refused(
 			{ bogus: 1 },
@@ -88,10 +93,21 @@ describe("a scalar from the environment", () => {
 			raw === undefined ? {} : { [`CHAMBERLAIN_${key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase()}`]: raw },
 		);
 
-	test("a string comes back as it is, even empty", () => {
+	test("a string comes back as it is; a blank one is unset", () => {
 		expect(get("principal", "Pat Q")).toBe("Pat Q");
-		expect(get("principal", "")).toBe("");
-		expect(get("principal", undefined)).toBeUndefined();
+		for (const raw of ["", "  ", undefined]) expect(get("principal", raw)).toBeUndefined();
+	});
+	test("a blank value is unset for every kind, so config.json still holds", () => {
+		const c = conf();
+		writeFileSync(`${c}/config.json`, JSON.stringify({ gh: "my-gh", t3Origin: "http://o", exclude: ["t1"] }), {
+			mode: 0o600,
+		});
+		for (const raw of ["", " "]) {
+			expect(get("gh", raw, c)).toBe("my-gh");
+			expect(get("t3Origin", raw, c)).toBe("http://o");
+			expect(get("exclude", raw, c)).toEqual(["t1"]);
+			expect(settingSource("gh", c, { CHAMBERLAIN_GH: raw })).toBe("config.json");
+		}
 	});
 	test("a boolean is 1 or 0 and nothing else", () => {
 		expect(get("recover", "1")).toBe(true);
@@ -100,7 +116,7 @@ describe("a scalar from the environment", () => {
 	});
 	test("a list is split on commas, trimmed, and drops the empty ones", () => {
 		expect(get("exclude", " a, b,,c ,")).toEqual(["a", "b", "c"]);
-		expect(get("exclude", "")).toEqual([]);
+		expect(get("exclude", ",, ,")).toBeUndefined();
 	});
 	test("a number must be finite, and fit its kind", () => {
 		expect(get("compactTokens", "5")).toBe(5);
@@ -117,8 +133,32 @@ describe("a scalar from the environment", () => {
 		expect(setting("stallMs", c, { CHAMBERLAIN_STALL_MS: "oops" })).toBe(7);
 		expect(setting("stallMs", c, { CHAMBERLAIN_STALL_MS: "9" })).toBe(9);
 		expect(settingSource("stallMs", c, { CHAMBERLAIN_STALL_MS: "9" })).toBe("env CHAMBERLAIN_STALL_MS");
-		expect(settingSource("stallMs", c, { CHAMBERLAIN_STALL_MS: "oops" })).toBe("config.json");
+		expect(settingSource("stallMs", c, { CHAMBERLAIN_STALL_MS: "oops" })).toBe(
+			"config.json; CHAMBERLAIN_STALL_MS is set but is not a number, 0 or more, so it is ignored",
+		);
 		expect(settingSource("maxAttempts", c, {})).toBe("default");
+		expect(settingSource("recover", c, { CHAMBERLAIN_RECOVER: "false" })).toBe(
+			"default; CHAMBERLAIN_RECOVER is set but is not 1 or 0, so it is ignored",
+		);
+	});
+	test("an unusable value is reported once per variable on stderr, by name and never by value", () => {
+		const err: string[] = [];
+		const spy = spyOn(console, "error").mockImplementation((...a: unknown[]) => void err.push(a.join(" ")));
+		try {
+			const env = { CHAMBERLAIN_RIGHTS_NOTICE_RETRIES: "s3cret-ish", CHAMBERLAIN_FRESH_CONTEXT_TOKENS: "-5" };
+			for (let i = 0; i < 3; i++) {
+				expect(setting("rightsNoticeRetries", conf(), env)).toBeUndefined();
+				expect(setting("freshContextTokens", conf(), env)).toBeUndefined();
+			}
+			expect(setting("rightsNoticeRetries", conf(), { CHAMBERLAIN_RIGHTS_NOTICE_RETRIES: "" })).toBeUndefined();
+		} finally {
+			spy.mockRestore();
+		}
+		expect(err).toEqual([
+			"chamberlain: CHAMBERLAIN_RIGHTS_NOTICE_RETRIES is set but is not a whole number, 1 or more, so it is ignored",
+			"chamberlain: CHAMBERLAIN_FRESH_CONTEXT_TOKENS is set but is not a number above 0, so it is ignored",
+		]);
+		expect(err.join("\n")).not.toContain("s3cret");
 	});
 });
 

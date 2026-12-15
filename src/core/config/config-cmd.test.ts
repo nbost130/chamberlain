@@ -181,6 +181,22 @@ describe("showLines", () => {
 		expect(out).not.toContain("fake");
 	});
 
+	test("a variable that is set but unusable is shown as ignored, never by its value; a blank one is not shown", () => {
+		const conf = fresh();
+		doc(conf, { maxAttempts: 4 });
+		const env = { CHAMBERLAIN_STALL_MS: "5m", CHAMBERLAIN_MAX_ATTEMPTS: "lots", CHAMBERLAIN_GH: "" };
+		const out = showLines(conf, env).join("\n");
+		expect(out).toContain(
+			"  stallMs                (default)   (default; CHAMBERLAIN_STALL_MS is set but is not a number, 0 or more, so it is ignored)",
+		);
+		expect(out).toContain(
+			"  maxAttempts            4   (config.json; CHAMBERLAIN_MAX_ATTEMPTS is set but is not a whole number, 1 or more, so it is ignored)",
+		);
+		expect(out).not.toContain("  gh ");
+		expect(out).not.toContain("5m");
+		expect(out).not.toContain("lots");
+	});
+
 	test("a one-entry list says entry, not entries", () => {
 		const conf = fresh();
 		doc(conf, { servers: [{ name: "main" }] });

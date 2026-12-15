@@ -28,6 +28,7 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, stat
 import { dirname } from "node:path";
 import { isPrivateFile, readPrivate } from "../private.ts";
 import { parseContextGuard, parseGuardedThreads } from "./context-guard.ts";
+import { ENV_KIND_TEXT, readEnv } from "./env-value.ts";
 import { deprecated, type Legacy, legacyThread, legacyValue, readable, readLegacyText } from "./layout-legacy.ts";
 import { readConfigFile } from "./layout-read.ts";
 import {
@@ -39,7 +40,6 @@ import {
 	LEGACY_THREAD_FILES,
 	SCALARS,
 	type ScalarKey,
-	type ScalarKind,
 	type ScalarValue,
 	SECRETS_DIR,
 	type ThreadKey,
@@ -119,30 +119,12 @@ export function thread(conf: string, member: ThreadKey): string | undefined {
 	return old;
 }
 
-/** The number an environment variable holds for a numeric key, or undefined when it is blank, not finite, or out of the kind's range. */
-export function envNumber(raw: string, kind: "posnum" | "nonneg" | "posint"): number | undefined {
-	const n = Number(raw);
-	if (raw.trim() === "" || !Number.isFinite(n)) return undefined;
-	if (kind === "posnum" && n <= 0) return undefined;
-	if (kind === "nonneg" && n < 0) return undefined;
-	if (kind === "posint" && (!Number.isInteger(n) || n < 1)) return undefined;
-	return n;
-}
+/** The variables already reported as unusable in this process: each is named once on stderr, however often it is read. */
+const warnedEnv = new Set<string>();
 
-/** The string, number, boolean (`1` or `0`) or list an environment variable holds for a scalar key, or undefined when it is unset or unusable. */
-function fromEnv<K extends ScalarKey>(key: K, env: Record<string, string | undefined>): ScalarValue<K> | undefined {
-	const raw = env[envName(key)];
-	if (raw === undefined) return undefined;
-	const kind: ScalarKind = SCALARS[key];
-	if (kind === "string") return raw as ScalarValue<K>;
-	if (kind === "boolean") return (raw === "1" ? true : raw === "0" ? false : undefined) as ScalarValue<K> | undefined; // as before: only "1" turns a switch on
-	if (kind === "list")
-		return raw
-			.split(",")
-			.map((s) => s.trim())
-			.filter(Boolean) as ScalarValue<K>;
-	return envNumber(raw, kind) as ScalarValue<K> | undefined;
-}
+/** What a variable must hold and that it is ignored. Names the variable, never its value (a value may be a secret). */
+const ignoredText = (key: ScalarKey): string =>
+	`${envName(key)} is set but is not ${ENV_KIND_TEXT[SCALARS[key]]}, so it is ignored`;
 
 /** A scalar setting: its environment variable, then config.json, then the legacy settings.json, else undefined (the caller's default). */
 export function setting<K extends ScalarKey>(
@@ -150,16 +132,22 @@ export function setting<K extends ScalarKey>(
 	conf = DEFAULT_CONF,
 	env = process.env,
 ): ScalarValue<K> | undefined {
-	const e = fromEnv(key, env);
-	if (e !== undefined) return e;
+	const e = readEnv(key, env[envName(key)]);
+	if (typeof e === "object") return e.value as ScalarValue<K>;
+	if (e === "unusable" && !warnedEnv.has(envName(key))) {
+		warnedEnv.add(envName(key));
+		console.error(`chamberlain: ${ignoredText(key)}`);
+	}
 	return cfg(conf, key) as ScalarValue<K> | undefined;
 }
 
-/** True when a legacy-only setting was reached because config.json lacks it: for `chamberlain config show`. */
+/** Where a setting's value comes from, for `chamberlain config show`; a variable that is set but unusable is named as ignored. */
 export function settingSource(key: ScalarKey, conf = DEFAULT_CONF, env = process.env): string {
-	if (fromEnv(key, env) !== undefined) return `env ${envName(key)}`;
+	const e = readEnv(key, env[envName(key)]);
+	if (typeof e === "object") return `env ${envName(key)}`;
 	const v = configValue(conf, key);
-	return v ? (v.file === CONFIG_FILE ? CONFIG_FILE : `legacy ${v.file}`) : "default";
+	const src = v ? (v.file === CONFIG_FILE ? CONFIG_FILE : `legacy ${v.file}`) : "default";
+	return e === "unusable" ? `${src}; ${ignoredText(key)}` : src;
 }
 
 // ---- secrets -------------------------------------------------------------------------------------------

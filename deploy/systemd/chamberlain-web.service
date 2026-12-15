@@ -6,10 +6,12 @@
 # Without a "decisionsServer" operate token the page still answers; it just can't rename the Decisions thread or settle cards.
 [Unit]
 Description=Chamberlain decision queue: the page where the operator clears the Steward's questions
-After=network-online.target tailscaled.service chamberlain.service
+# A user unit cannot order itself after system units: network-online.target and tailscaled.service named here would do nothing.
+# Waiting for the Tailscale address is the restart's job, below.
+After=chamberlain.service
 Wants=chamberlain.service
-StartLimitIntervalSec=300
-StartLimitBurst=5
+# No start limit: a late Tailscale address may take minutes, and with a limit systemd would stop retrying for good.
+StartLimitIntervalSec=0
 
 [Service]
 WorkingDirectory=%h/chamberlain
@@ -19,8 +21,11 @@ ExecStart=%h/.bun/bin/bun src/web/server.ts
 Environment=HOME=%h
 EnvironmentFile=-%h/.config/chamberlain/daemon.env
 Restart=always
-RestartSec=10
-# The Tailscale IP may not exist yet at boot; a bind failure exits and the restart tries again.
+RestartSec=30
+# The Tailscale IP may not exist yet at boot: the bind fails, the page exits, and systemd starts it again every 30 seconds, for as long
+# as that takes. A start that is refused for a reason only you can fix (2: the config or address, 3: a file from a newer build,
+# 4: a file mode) is not retried; fix it, then `systemctl --user restart chamberlain-web.service`.
+RestartPreventExitStatus=2 3 4
 NoNewPrivileges=true
 PrivateTmp=true
 

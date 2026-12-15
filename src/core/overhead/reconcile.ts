@@ -3,6 +3,7 @@
  * through `send`, and `send` is the one place that spends the tick's launch budget, so the rule "at most ONE launch call per tick, total" cannot
  * be bypassed by a new code path. See tick.ts for the reservation contract.
  */
+import { redactUrls } from "../redact.ts";
 import { type Investigator, LaunchRefused } from "./investigator.ts";
 import type { OverheadTickDeps } from "./tick-deps.ts";
 import {
@@ -13,6 +14,9 @@ import {
 	stampOf,
 	updateInvestigation,
 } from "./trigger.ts";
+
+/** An error as the log line carries it: its text, URL-shaped runs redacted before the cut, at most 200 characters. */
+const errText = (e: unknown): string => redactUrls(String(e)).slice(0, 200);
 
 /** The most launch calls one tick makes, a retry of a pending reservation and a new reservation together. */
 const LAUNCHES_PER_TICK = 1;
@@ -73,7 +77,11 @@ export const release = (d: OverheadTickDeps, i: Investigation, now: number, note
  */
 export async function send(d: OverheadTickDeps, inv: Investigator, i: Investigation, at: At): Promise<Sent> {
 	if (!i.title || !i.brief) {
-		d.log("overhead-error", { stage: "launch", id: i.id, error: new LaunchRefused("the reservation has no brief") });
+		d.log("overhead-error", {
+			stage: "launch",
+			id: i.id,
+			error: errText(new LaunchRefused("the reservation has no brief")),
+		});
 		return "refused";
 	}
 	if (at.budget.left < 1) return "deferred";
@@ -87,10 +95,10 @@ export async function send(d: OverheadTickDeps, inv: Investigator, i: Investigat
 		return "opened";
 	} catch (e) {
 		if (e instanceof LaunchRefused) {
-			d.log("overhead-error", { stage: "launch", id: i.id, error: e });
+			d.log("overhead-error", { stage: "launch", id: i.id, error: errText(e) });
 			return "refused";
 		}
-		d.log("overhead-error", { stage: "launch-unconfirmed", id: i.id, error: e });
+		d.log("overhead-error", { stage: "launch-unconfirmed", id: i.id, error: errText(e) });
 		return "unknown";
 	}
 }
@@ -100,7 +108,7 @@ export async function inspect(d: OverheadTickDeps, inv: Investigator, i: Investi
 	try {
 		return await inv.inspect(i.id);
 	} catch (e) {
-		d.log("overhead-error", { stage: "reconcile", id: i.id, error: e });
+		d.log("overhead-error", { stage: "reconcile", id: i.id, error: errText(e) });
 		return undefined;
 	}
 }

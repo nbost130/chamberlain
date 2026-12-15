@@ -5,9 +5,9 @@
 # This runs from a checkout with Bun. With the standalone binary (see the README, "Install") use the ExecStart line below it instead.
 [Unit]
 Description=Chamberlain: wakes the Steward when a T3 thread needs attention
-After=network-online.target
-StartLimitIntervalSec=300
-StartLimitBurst=5
+# No After=network-online.target: a user unit cannot order itself after a system target, and the daemon retries T3 on its own.
+# No start limit: with one, a few quick failures (say a disk not mounted yet) would stop systemd restarting the daemon for good.
+StartLimitIntervalSec=0
 
 [Service]
 # The checkout. %h is your home directory.
@@ -19,7 +19,10 @@ Environment=HOME=%h
 # Optional: CHAMBERLAIN_* settings, one KEY=value per line (see docs/CONFIGURATION.md).
 EnvironmentFile=-%h/.config/chamberlain/daemon.env
 Restart=always
-RestartSec=10
+RestartSec=30
+# A start that is refused for a reason only you can fix is not retried: 2 an unusable config.json, 3 a file from a newer build,
+# 4 a file mode, 6 the fresh-context guard (docs/DELIVERY.md). Fix it, then `systemctl --user restart chamberlain.service`.
+RestartPreventExitStatus=2 3 4 6
 NoNewPrivileges=true
 
 [Install]
