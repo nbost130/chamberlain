@@ -7,7 +7,7 @@ const list = (ids: string[]) => `${ids.slice(0, 5).join(", ")}${ids.length > 5 ?
 export const freshAlarms = {
 	crashing: (id: string, max: number): AlarmText => ({
 		title: "chamberlain stopped sending a wake that keeps crashing it",
-		summary: `The wake ${id} was in flight when the daemon died ${max} times. It is kept as a dead letter and its command is NOT lost: it may have reached the Steward. The news it carries stays claimed by it, so nothing is sent twice. "${selfCommand("wakes")} retry ${id}" sends the very same command again (T3 drops it if it landed); "${selfCommand("wakes")} cancel ${id}" gives it up, and the news it carries is then never sent.`,
+		summary: `The wake ${id} was in flight when the daemon died ${max} times. It is kept as a dead letter and its command is NOT lost: it may have reached the Steward. The news it carries stays claimed by it, so nothing is sent twice. "${selfCommand("wakes")} retry ${id}" sends the very same command again (T3 drops it if it landed); "${selfCommand("wakes")} cancel ${id}" gives it up, and the news it carries is then not sent while the daemon runs with freshContext on (a start with freshContext off sends it by the webhook).`,
 	}),
 	rejected: (id: string, max: number): AlarmText => ({
 		title: "T3 rejected a fresh wake every time",
@@ -19,7 +19,7 @@ export const freshAlarms = {
 	}),
 	newsCancelled: (id: string, seq: number, news: string[]): AlarmText => ({
 		title: "cancelled wake held news that may never be sent",
-		summary: `The wake ${id} was cancelled while its command ${seq} had no answer from T3. It may have landed, so the news it carried stays claimed by it and is NOT sent again (at most once): ${list(news)}. If the Steward never saw it, send it by hand.`,
+		summary: `The wake ${id} was cancelled while its command ${seq} had no answer from T3. It may have landed, so the news it carried stays claimed by it and is NOT sent again while the daemon runs with freshContext on: ${list(news)}. A start with freshContext off sends that news by the webhook, a repeat if the command landed. If the Steward never saw it, send it by hand.`,
 	}),
 	unavailable: (): AlarmText => ({
 		title: "chamberlain cannot send a fresh wake command",
