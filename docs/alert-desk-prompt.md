@@ -34,7 +34,7 @@ The allowlist is not only this page. `{{allowlistHook}}` (Chamberlain's desk all
 - `journalctl` with only `-u/--unit`, `--user`, `-n/--lines`, `--since`, `--until`, `-p/--priority`, `-o short|cat`, `-r`, `--no-pager`. Never `--file`, `-D`, `--vacuum-*`, `--rotate`.
 - `systemctl [--user] status UNIT`, `is-active UNIT`, `is-failed UNIT`, `list-units --failed`. Never `cat` or `show` (they print unit files and environments), and no verb that changes anything.
 - `gh run view <id> [--log-failed] [--repo owner/repo]`, `gh run list [--repo ...] [--limit N]`, `gh pr checks <n> [--repo ...]`.
-- `git status|log|diff` with read flags only (`--stat`, `--name-only`, `--oneline`, `-n`, `--since`); paths after `--` must be relative and inside the repo. Never `--output` or any flag that writes.
+- `git status|log|diff` with read flags only (`--stat`, `--name-only`, `--oneline`, `-n`, `--since`), and only inside a git work tree. A revision is never a file path: no leading `/` and no part that starts with `.` (`main..topic` is fine, `../x` and `.env` are not). Paths after `--` must be relative and inside the repo. Never `--output` or any flag that writes.
 - `docker ps [-a] [--format ...]`, `docker logs --tail N NAME`, and `docker inspect --format '{{.State.Status}} {{.RestartCount}}' NAME`. An inspect needs a `--format` made only of plain fields (state, restart count, image, exit code, health); never the whole document, `json`, or `Config.Env`.
 {{operatorCommands}}
 - Reads with the Read, Grep and Glob tools only under `/var/log` and `~/.cache/alert-desk` (and any directory in `DESK_LOG_DIRS`), and never a path with `.env`, a key, a token or a credential in it.

@@ -9,7 +9,8 @@
  * The rule is a FIXED SET OF COMMAND SHAPES, not a list of dangerous things. A command is one simple command, tokenized here with the quoting
  * rules a POSIX shell applies to the subset accepted (no expansion, substitution, redirection, chaining or globbing outside quotes, and none of
  * `$`, a backtick or a backslash inside them), whose name has a shape (journalctl, systemctl and docker in code; gh, git and the operator's own as data, `src/core/desk-shapes.ts`) and whose every flag is one that shape lists. The one pipe allowed is a
- * final `head -n N`, `tail -n N` or `wc -l`. Anything else is refused with the first thing wrong.
+ * final `head -n N`, `tail -n N` or `wc -l`. Anything else is refused with the first thing wrong. git runs only where git itself finds a work
+ * tree, in the directory the command runs in (`gitWorkTree`): outside one, `git diff A B` reads two files from disk.
  *
  * File reads (the Read, Grep and Glob tools) are allowed only under the log directories (`logDirsOf`), after `..` and symlinks are resolved, and never for a path with a
  * component that names a credential (.env, keys, tokens, ssh, gnupg, aws, passage...). The desk fixes nothing, so the write tools are refused.
@@ -29,8 +30,12 @@ export type { Verdict } from "./desk-verdict.ts";
 const HOME = process.env.HOME ?? "";
 /** The environment the rules read: the hook's own process, or the one a replay is given. */
 type Env = Record<string, string | undefined>;
-/** What a replay passes in place of this process's own environment and cached settings. The hook passes neither. */
-type Rules = { env?: Env; operator?: DeskOperator };
+/**
+ * What a replay passes in place of this process's own environment and cached settings. The hook passes neither.
+ * `cwd` is the directory the command will run in, for the git rule: unset, this process's own; null, not known, and git is then refused.
+ * `replay` is the audit, whose records do not say where a call ran: the git rule is not judged there (the hook judged it live).
+ */
+type Rules = { env?: Env; operator?: DeskOperator; cwd?: string | null; replay?: boolean };
 /** The only places a file may be read from. */
 /** Colon-separated extra directories in DESK_LOG_DIRS. */
 export const logDirsOf = (env: Env = process.env): string[] => [
@@ -82,7 +87,36 @@ export function checkCommand(
 	if (first === undefined) return no("an empty command around a pipe");
 	const pipeFault = pipeRefusal(pipes);
 	if (pipeFault !== undefined) return no(pipeFault);
-	return checkSimple(first, o.shapes ?? operator(o).shapes);
+	const v = checkSimple(first, o.shapes ?? operator(o).shapes);
+	return v.ok && first[0] === "git" && !o.replay ? gitWorkTree(o.cwd === undefined ? process.cwd() : o.cwd) : v;
+}
+
+/**
+ * git runs only where git itself finds a work tree. Outside one (no repository, or one git will not use, such as a repository with dubious
+ * ownership), `git diff A B` compares two files on disk, and no shape can tell two file names from two revisions. So git is asked, in the
+ * directory the command will run in, rather than imitated: a `.git` file, a worktree and the environment are git's to read.
+ */
+function gitWorkTree(cwd: string | null): Verdict {
+	if (cwd === null) return no("git: the directory the command runs in is not known, so git is refused");
+	let inside = false;
+	try {
+		const p = Bun.spawnSync(["git", "rev-parse", "--is-inside-work-tree"], {
+			cwd,
+			env: { ...process.env },
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "ignore",
+			timeout: 5000,
+		});
+		inside = p.exitCode === 0 && p.stdout.toString() === "true\n";
+	} catch {
+		inside = false;
+	}
+	return inside
+		? ok
+		: no(
+				"git: runs only inside a git work tree, and this directory is not one (there, git diff compares files on disk)",
+			);
 }
 
 /** Why the pipes after the command are refused, or undefined when there are none or the one is a final `head -n N`, `tail -n N` or `wc -l`. */
@@ -141,7 +175,7 @@ export function checkTool(
 	if (typeof tool !== "string" || !tool) return no("no tool name");
 	switch (tool) {
 		case "Bash":
-			return checkCommand(i.command, { env: o.env, operator: o.operator });
+			return checkCommand(i.command, { env: o.env, operator: o.operator, cwd: o.cwd, replay: o.replay });
 		case "Read":
 			return checkPath(i.file_path, o.env);
 		case "Grep":
@@ -197,8 +231,14 @@ export async function main(argv: string[] = process.argv.slice(2)) {
 	if (mode === "hook") {
 		let v: Verdict;
 		try {
-			const j = JSON.parse(await Bun.stdin.text()) as { tool_name?: unknown; tool_input?: Record<string, unknown> };
-			v = checkTool(j.tool_name, j.tool_input);
+			const j = JSON.parse(await Bun.stdin.text()) as {
+				tool_name?: unknown;
+				tool_input?: Record<string, unknown>;
+				cwd?: unknown;
+			};
+			// `cwd` is where Claude's Bash runs (it follows a `cd`). Without an absolute one, git is refused.
+			const cwd = typeof j.cwd === "string" && j.cwd.startsWith("/") ? j.cwd : null;
+			v = checkTool(j.tool_name, j.tool_input, { cwd });
 		} catch {
 			v = no("the hook input was not JSON");
 		}
