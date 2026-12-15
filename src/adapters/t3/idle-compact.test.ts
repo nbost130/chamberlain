@@ -192,3 +192,87 @@ describe("withoutIdleCompact", () => {
 		expect(withoutIdleCompact(bare).map((i) => i.itemId)).toEqual(["u10", "a10"]);
 	});
 });
+
+describe("idle compaction edge cases (#159 review)", () => {
+	const sys = (itemId: string, minutesAgo: number, extra: Item = {}): Item => ({
+		type: "user_message",
+		itemId,
+		text: "/compact",
+		createdBy: "agent",
+		creationSource: "server",
+		updatedAt: at(minutesAgo),
+		...extra,
+	});
+	const emptyReply = (itemId: string, minutesAgo: number, extra: Item = {}): Item => ({
+		type: "assistant_message",
+		itemId,
+		status: "completed",
+		text: "",
+		updatedAt: at(minutesAgo),
+		...extra,
+	});
+	const ids = (items: Item[], runs: unknown[] = []) => withoutIdleCompact(items, runs as never[]).map((i) => i.itemId);
+
+	test("a compaction that finished only 2 minutes ago, inside the idle threshold, does not hide the thread's real message", async () => {
+		const items = [...REAL, sys("idle-compact:u9", 3, { runId: "run-c" }), reply("idle-compact:a9", "", 2, "run-c")];
+		expect((await select(items)).threads[0]).toMatchObject({ lastMessage: GATE, idleMinutes: 200 });
+	});
+	test("an idle-compact: id in `messageId`, or in `id` alone, marks the message; a person-looking author on the server's own source is the system's", () => {
+		const viaMessageId = sys("ti-9", 2, { messageId: "idle-compact:u9", createdBy: "user", creationSource: "server" });
+		expect(ids([...REAL, viaMessageId, emptyReply("ti-10", 1)])).toEqual(["u1", "a1"]);
+		const viaId = { type: "user_message", id: "idle-compact:u9", text: "/compact" };
+		expect(ids([...REAL, viaId, emptyReply("ti-10", 1)])).toEqual(["u1", "a1"]);
+	});
+	test("a run is named an idle compaction by a plain message id that the run's userMessageId and a compact message share", () => {
+		const start = sys("u9", 140, { messageId: "m9" });
+		const items = [...REAL, start, reply("a9", "Context compacted.", 139, "run-c")];
+		expect(ids(items, [{ id: "run-c", userMessageId: "m9" }])).toEqual(["u1", "a1"]);
+		expect(ids(items, [{ id: "run-c", userMessageId: "m7" }])).toEqual(["u1", "a1", "a9"]);
+	});
+	test("a person steering into a compaction's run is kept, and so is the answer to it", () => {
+		const items = [
+			sys("idle-compact:u9", 140, { runId: "run-c" }),
+			human("u10", "Hold off on merging", 139),
+			reply("a10", "Holding. Ready to close the PR?", 138, "run-u10"),
+		].map((i) => (i.itemId === "idle-compact:u9" ? i : { ...i, runId: "run-c" }));
+		expect(ids(items, [{ id: "run-c", userMessageId: "idle-compact:u9" }])).toEqual(["u10", "a10"]);
+	});
+	test("a /compact that comes after a real run's own start does not take that run's real messages with it", () => {
+		const items = [
+			human("u1", "Ship the fix", 260),
+			reply("a1", GATE, 200, "run-u1"),
+			sys("u2", 140, { runId: "run-u1" }),
+		];
+		expect(ids(items, [{ id: "run-u1", userMessageId: "u1" }])).toEqual(["u1", "a1"]);
+	});
+	test("a notification, a spoken reply or an attachment-only message after a bare compaction ends its reach", () => {
+		for (const between of [
+			{ type: "notification", itemId: "n1", text: "Subagent finished" },
+			reply("a5", "Said something.", 100, ""),
+			human("u5", "", 100),
+		]) {
+			const items = [...REAL, sys("u9", 140), emptyReply("a9", 139), between, emptyReply("a10", 90)];
+			expect([between.itemId, ids(items).at(-1)]).toEqual([between.itemId, "a10"]);
+		}
+	});
+	test("a person's own /compact and the reply to it are not touched by this", async () => {
+		const own = human("u9", "/compact", 60);
+		const items = [...REAL, own, reply("a9", "Compacted: 3 open items.", 59)];
+		expect(ids(items)).toEqual(["u1", "a1", "u9", "a9"]);
+		expect((await select(items)).threads[0]).toMatchObject({
+			lastMessage: "Compacted: 3 open items.",
+			idleMinutes: 59,
+		});
+	});
+	test("lastMessage scoped to a run still reads that run's real final past a later compaction", async () => {
+		const l = link(async () => ({
+			turnItems: [...REAL, sys("idle-compact:u9", 140, { runId: "run-c" }), reply("idle-compact:a9", "", 139, "run-c")],
+			runs: [
+				{ id: "run-a1", userMessageId: "u1" },
+				{ id: "run-c", userMessageId: "idle-compact:u9" },
+			],
+		}));
+		expect(await l.inspector.lastMessage("t1", "run-a1")).toBe(GATE);
+		expect(await l.inspector.lastMessage("t1", "run-c")).toBe("");
+	});
+});
