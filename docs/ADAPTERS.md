@@ -61,7 +61,9 @@ you left off if the backend lets you). Report, through `sink`:
 - or `sink.event({ kind: "needs_input" | "failed" | "turn_ended", thread })` when your backend already knows what
   happened. The core still debounces, re-checks the newest state and applies its own gates.
 - `sink.connected(true | false, { version })` as the connection comes and goes, so the heartbeat can alarm on a watcher
-  that stays down (unless the server says `mayBeOffline`).
+  that stays down (unless the server says `mayBeOffline`). A ticket endpoint 401 or 403 is
+  `sink.connected(false, { authRefused: true, lastError: "ticket 401" })`. The heartbeat records that server as `auth-refused` and alarms
+  even when `mayBeOffline` is set. Any other failure stays offline.
 - `sink.log(...)` for your own diagnostics.
 
 **`wake`** is `{ ready(), send(deliveryId, message) }`. `ready()` says whether there is somewhere to send right now (read

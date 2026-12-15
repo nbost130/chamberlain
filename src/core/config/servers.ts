@@ -17,7 +17,7 @@ export type ServerEntry = {
 	adapter: string;
 	/** Set for a server that is not the one the Steward runs on: the id the woken thread passes to its own tools. */
 	environmentId?: string;
-	/** A laptop that is often asleep: no alarm when its connection stays down. */
+	/** A laptop that is often asleep: no alarm when its connection stays down. An auth refusal still alarms. */
 	mayBeOffline?: boolean;
 	/** `user@host` reachable by key-based ssh, so `git` can be asked about a worktree path that lives on that machine. */
 	sshHost?: string;

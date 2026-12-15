@@ -54,15 +54,31 @@ export const alarms = {
 		title: `chamberlain lost ${server}`,
 		summary: `The watcher has not been connected to the ${server} server for ${minutes} minutes. Threads there are unwatched.`,
 	}),
+	authRefused: (server: string, lastError: string): AlarmText => ({
+		title: `chamberlain was refused by ${server}`,
+		summary: `The ${server} server refused the watcher's ticket (${lastError}). Threads there are unwatched until a new read token is minted into its token file.`,
+	}),
 	sweepFailed: (): AlarmText => ({
 		title: "chamberlain sweep failed",
 		summary:
 			"The daemon's routine sweep threw an error and did not finish, so nothing is checking the threads between wakes.",
 	}),
-	tokenExpiring: (server: string, ageDays: number, tokenFile: string): AlarmText => ({
-		title: `chamberlain token for ${server} expires soon`,
-		summary: `The ${server} read token is ${ageDays} days old and tokens last 30 days. Mint a new one into ${tokenFile} before it lapses, or the watcher goes blind there.`,
-	}),
+	tokenExpiring: (
+		server: string,
+		tokenFile: string,
+		facts: { role: "read" | "operate"; ageDays: number; expiresAt?: string },
+	): AlarmText => {
+		const past = facts.expiresAt !== undefined && Date.parse(facts.expiresAt) <= Date.now();
+		const when = facts.expiresAt
+			? `${past ? "expired" : "expires"} ${facts.expiresAt}`
+			: `is ${facts.ageDays} days old and tokens last 30 days`;
+		const blind = facts.role === "read" ? ", or the watcher goes blind there" : "";
+		const before = past ? "" : " before it lapses";
+		return {
+			title: `chamberlain token for ${server} expires soon`,
+			summary: `The ${server} ${facts.role} token ${when}. Mint a new one into ${tokenFile}${before}${blind}.`,
+		};
+	},
 	// The wake relay's alarms. `desk` is the Alert Desk's lane; the Steward's is the other.
 	wakeUnreachable: (desk: boolean, failures: number, attempts: number): AlarmText => ({
 		title: desk ? "chamberlain cannot reach the Alert Desk thread" : "chamberlain cannot reach its wake thread",

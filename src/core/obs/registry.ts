@@ -18,7 +18,7 @@ export type EventName = keyof typeof EVENTS;
 
 /** Transition families (`log.change("server.mac", "down")`): the event a state change is stored as, its name's set and its states. */
 export const FAMILIES: Readonly<Record<string, { event: string; set: string; states: readonly string[] }>> = {
-	server: { event: "server.state", set: "server", states: ["up", "down"] },
+	server: { event: "server.state", set: "server", states: ["up", "down", "auth-refused"] },
 };
 
 /** The registry name of a legacy event name (the name the existing call sites use), or the name itself. */

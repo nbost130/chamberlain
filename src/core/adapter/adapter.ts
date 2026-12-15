@@ -103,8 +103,8 @@ export type ThreadEvent = { kind: "state"; thread: ThreadInput } | { kind: WakeK
 /** What `watch` reports back to the core. */
 export type WatchSink = {
 	event(e: ThreadEvent): void;
-	/** The connection to the backend came up or went down. `version` is whatever the backend calls its version. */
-	connected(up: boolean, info?: { version?: string }): void;
+	/** Up or down. `authRefused` with `lastError` (`ticket 401` or `ticket 403`) is a ticket refusal, recorded on the heartbeat. */
+	connected(up: boolean, info?: { version?: string; authRefused?: boolean; lastError?: string }): void;
 	log(event: string, data?: Record<string, unknown>): void;
 };
 

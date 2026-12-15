@@ -275,7 +275,7 @@ export const EVENTS = {
 	// ---- the logger's own, and a transition's ---------------------------------------------------------
 	"server.state": e("info", {
 		name: f(T.known("server")),
-		state: f(T.enm("up", "down")),
+		state: f(T.enm("up", "down", "auth-refused")),
 		suppressed: int(),
 		err: { type: ERR_TYPE },
 	}),

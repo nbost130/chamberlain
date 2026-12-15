@@ -12,6 +12,7 @@ import { failedRead, type InstructionRead } from "../ops/history.ts";
 import { endedRunId } from "../steward/handoff.ts";
 import { BUSY_TURNS, type BusyFact, commitsAhead, SWEEP_MS } from "../sweep/sweep.ts";
 import type { Core } from "./engine.ts";
+import type { HeartbeatServer } from "./engine-heartbeat.ts";
 import { clip, NO_HISTORY } from "./engine-support.ts";
 
 /** One configured server's thread table, debounce timers, connection and resume state. */
@@ -23,6 +24,9 @@ export class WatcherReads {
 	epoch = 0;
 	version: string | undefined;
 	lastOk = Date.now();
+	/** The ticket endpoint returned 401 or 403. Kept until a connection comes up. Distinct from a server that cannot be reached. */
+	authRefused = false;
+	lastError: string | undefined;
 	lastEventAt = 0;
 	quietUntil = new Map<string, number>();
 	turnStarts = new Map<string, { title: string; turns: number }>();
@@ -115,15 +119,34 @@ export class WatcherReads {
 	}
 
 	/** Health facts the heartbeat reports and alarms on. */
-	health() {
-		return {
+	health(): HeartbeatServer & { version: string | null; lastEventAt: string | null; threads: number } {
+		const state = this.connected ? "up" : this.authRefused ? "auth-refused" : "offline";
+		const row: HeartbeatServer & { version: string | null; lastEventAt: string | null; threads: number } = {
 			name: this.srv.name,
 			version: this.version ?? null,
 			connected: this.connected,
+			state,
 			downMs: this.connected ? 0 : Date.now() - this.lastOk,
 			lastEventAt: this.lastEventAt ? new Date(this.lastEventAt).toISOString() : null,
 			threads: this.states.size,
 		};
+		if (this.lastError) row.lastError = this.lastError;
+		return row;
+	}
+
+	/** Applies one `connected` report. A repeat while already down does not move `lastOk`, so the outage clock keeps running. */
+	applyConnection(
+		up: boolean,
+		info: { version?: string; authRefused?: boolean; lastError?: string } | undefined,
+		now = Date.now(),
+	) {
+		const next = nextConnection(this, up, info, now);
+		this.connected = next.connected;
+		this.epoch = next.epoch;
+		this.lastOk = next.lastOk;
+		this.authRefused = next.authRefused;
+		this.lastError = next.lastError;
+		if (info?.version) this.version = info.version;
 	}
 
 	/** The thread's latest instruction. A bad read is logged here and says so in its state. An adapter with no history reports none, cleanly. */
@@ -206,4 +229,33 @@ export class WatcherReads {
 			if (st.parentThreadId === parentId && ["running", "queued", "starting", "preparing"].includes(st.status)) n++;
 		return n;
 	}
+}
+
+export type ConnectionFact = {
+	connected: boolean;
+	epoch: number;
+	lastOk: number;
+	authRefused: boolean;
+	lastError?: string;
+};
+
+/**
+ * The next connection fact after one report. `authRefused` marks a ticket refusal and is cleared by a report that omits it.
+ * `lastOk` moves only on the step from up to down, so a repeat refusal does not restart the outage.
+ */
+export function nextConnection(
+	cur: ConnectionFact,
+	up: boolean,
+	info: { authRefused?: boolean; lastError?: string } | undefined,
+	now: number,
+): ConnectionFact {
+	const authRefused = !up && info?.authRefused === true;
+	const lastError = authRefused ? info?.lastError || "ticket refused" : undefined;
+	return {
+		connected: up,
+		epoch: up === cur.connected ? cur.epoch : cur.epoch + 1,
+		lastOk: cur.connected && !up ? now : cur.lastOk,
+		authRefused,
+		...(lastError ? { lastError } : {}),
+	};
 }

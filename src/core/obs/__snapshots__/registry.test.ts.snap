@@ -41,6 +41,8 @@ ruling-offer.outcome: enum(recorded|filed|skipped|one-off)
 ruling-offer.from: enum(answer-note|direction|relayed)
 ruling-offer.pct: int
 ruling-offer-error.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
+auth-refused.server: known(server) <- server
+auth-refused.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
 wake-debounced.held: int
 wake-debounced.forMs: int
 active-hold-held.server: known(server) <- server
@@ -250,7 +252,7 @@ question.answered.ruled: bool
 hold.closed.open_ms: ms
 hold.closed.card: bool
 server.state.name: known(server)
-server.state.state: enum(up|down)
+server.state.state: enum(up|down|auth-refused)
 server.state.suppressed: int
 server.state.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other)
 obs.reconciled.scanned: int

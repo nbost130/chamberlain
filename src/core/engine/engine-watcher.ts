@@ -218,10 +218,7 @@ export class Watcher extends WatcherHandoffs {
 					event: (e) => this.onEvent(e),
 					// A fresh connection is when a restart can first see which held cards resolved while the daemon was down.
 					connected: (up, info) => {
-						if (up !== this.connected) this.epoch++;
-						this.connected = up;
-						if (!up) this.lastOk = Date.now();
-						if (info?.version) this.version = info.version;
+						this.applyConnection(up, info);
 						if (up) void this.core.cardReconcileTick();
 					},
 					log: (event, data) => this.log(event, data),
