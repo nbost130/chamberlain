@@ -59,6 +59,22 @@ describe("afk.ts commands", () => {
 		store.close();
 	});
 
+	test("status names an auth refusal recorded on the heartbeat", () => {
+		const dir = scratch();
+		expect(cli(dir, "status").stdout).toContain("heartbeat: none");
+		const store = open(dir);
+		store.state.set("heartbeat", {
+			t: "2026-12-03T00:00:00.000Z",
+			away: false,
+			deliveryFailures: 0,
+			servers: [{ name: "laptop", connected: false, state: "auth-refused", lastError: "ticket 401" }],
+		});
+		store.close();
+		const status = cli(dir, "status").stdout;
+		expect(status).toContain('"state":"auth-refused"');
+		expect(status).toContain('"lastError":"ticket 401"');
+	});
+
 	test("status, brief and exit say 'not away' when no absence is open, and exit ends one after printing its brief", () => {
 		const dir = scratch();
 		expect(cli(dir, "status").stdout).toBe("not away\nheartbeat: none\n");

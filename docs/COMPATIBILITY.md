@@ -85,7 +85,7 @@ not read), and any wait-kind name for which no card was pending.
 - **The page has no authentication** beyond its network binding (see [SECURITY.md](SECURITY.md)), and a tailnet is only as private
   as its members.
 - **Transcript quality signals are available only with a Claude Code transcript.** The context guard runs independently of those signals.
-- **A token expires.** the read token (`secrets/read-token`) lasts as long as you minted it for; the daemon alarms at 25 days. A webhook stops
+- **A token expires.** Each server's read token and its operate token (when that is a different file) are checked. When `t3 auth session list` reports `expiresAt` for the session written into that file, the daemon warns during the five days before that instant. Otherwise it warns when the file is older than 25 days, the stand-in for a 30-day token. A 401 or 403 from the ticket endpoint is `auth-refused` on the heartbeat, with `lastError` such as `ticket 401`, and alarms even when the server may be offline. A webhook stops
   working if its bound thread is deleted; repeated failed deliveries raise an alarm.
 - **Wake timing is heuristic.** A finished turn with outstanding work is held for a quiet window (three minutes) in case
   more work follows; a clean completion skips that window. A run that hands straight into a queued next run (no idle gap)

@@ -283,7 +283,7 @@ Code: `src/core/obs/` (`fields.ts` the opaque types, `errClass`, `corrOf`; `regi
   as `log.rejected` and still reaches the old table; a test fails if a call site names an unregistered event.
 - **Dual write.** Every line is also written to the old table with the same `source_key` as `import_key`, so release B's reconciliation can compare the two. The old table keeps the full line (release C drops it).
 - **`hold:<delivery>:closed` is `hold:<handle>:closed`.** A hold (a `held` item) has no delivery id; its own 8-hex handle is its key. `question.answered` also covers a question answered on its card (`by: "card"`).
-- **`log.change`.** `session-error` becomes one `server.state` row per outage (the old table's `session-error` line too); the `connected` that ends it writes the matching `up` row with the number of repeats suppressed. First connect, no row.
+- **`log.change`.** `session-error` becomes one `server.state` row per outage (the old table's `session-error` line too); the `connected` that ends it writes the matching `up` row with the number of repeats suppressed. First connect, no row. `auth-refused` is the same kind of row with state `auth-refused` (ticket 401 or 403), and `connected` ends that outage the same way.
 - **Correlation.** `wake.composed` lists `members` and `kept` as corrs; its `corr` and `delivery` are the digest's; an answer wake (`answer:item:<id>`) takes the corr of its question. Rows the reconciler writes have `corr = NULL`; a row younger than a minute is
   left to its writer, whose inline emission carries `corr`.
 - **A thread is stored only as a UUID** (T3's thread ids are). Anything else is dropped and counted; a decision's `thread` (free text, whatever the Steward typed) is left out silently.

@@ -167,7 +167,7 @@ directory ([`examples/brief.d/`](../examples/brief.d/)), and `chamberlain brief 
 | `environmentId` | Set for a server other than the Steward's own: the Steward passes it to the `t3_*` tools. The one without it is "this server". |
 | `linkEnvironmentId` | T3 adapter, optional: the environment id this server's thread links name. Default: `environmentId`, else the id the server reports at `/.well-known/t3/environment` (read in the background, never on the listing's path, and again every 6 hours; until the first read answers, its cards have no thread link). Set it on the Steward's own server only to skip that read: it does not make the server "linked". |
 | `appScheme` | T3 adapter, optional: the URL scheme of the T3 Code app a thread's app link opens (`<appScheme>://threads/<environmentId>/<threadId>`). Default `t3code` (the App Store build); `t3code-preview` or `t3code-dev` for those builds. |
-| `mayBeOffline` | A laptop that sleeps: no alarm when its socket stays down. |
+| `mayBeOffline` | A laptop that sleeps: no alarm when its socket stays down. A ticket 401 or 403 still alarms. |
 | `sshHost` | `user@host` reachable by key-based ssh, so `git` can be asked about a worktree path on that machine. |
 
 **`web`** (the page refuses to start without it):

@@ -3,13 +3,9 @@
  * subscribed to the shell stream, reconnecting with backoff and resuming from the last sequence it saw. Every thread
  * record becomes a normalized state for the core; the same socket serves the on-demand reads (`inspect`).
  */
-import { statSync } from "node:fs";
 import type { AdapterEnv, WatchSink } from "../../core/adapter/adapter.ts";
 import type { Inspector, RunFailure, ThreadSnapshot } from "../../core/adapter/adapter-inspect.ts";
 import type { WaitingRead } from "../../core/adapter/adapter-waiting.ts";
-import { secretPath } from "../../core/config/layout.ts";
-import { SECRETS_DIR } from "../../core/config/layout-schema.ts";
-import { alarms } from "../../core/messages.ts";
 import { failedRead } from "../../core/ops/history.ts";
 import { compatWarning, readEnvironment, T3_TESTED } from "./compat.ts";
 import { failureOf, lookOf } from "./failure.ts";
@@ -18,13 +14,18 @@ import { readPrincipalLastWrite } from "./principal.ts";
 import { checkProjection, isObject, type Projection, readCards } from "./projection.ts";
 import { connect, fetchShellSnapshot, type Rpc } from "./rpc.ts";
 import type { T3Server } from "./server.ts";
+import { reportSessionFailure } from "./session-failure.ts";
 import { toState } from "./state.ts";
-
-const TOKEN_MAX_AGE_DAYS = 25;
+import { applySessionList, checkServerTokens, readSessionExpiries, type SessionExpiry } from "./token-age.ts";
 
 export class T3Link {
 	rpc: Rpc | undefined;
 	private compatChecked = false;
+	/** A ticket 401 or 403 that has not been followed by a connected session. Later failures stay this refusal. */
+	private refused: 401 | 403 | undefined;
+	/** Active local T3 sessions. Tests pass a fixed list. `null` means the list was not read. Remote servers never call it. */
+	sessionExpiries: () => readonly SessionExpiry[] | null | Promise<readonly SessionExpiry[] | null> =
+		readSessionExpiries;
 	constructor(
 		private env: AdapterEnv,
 		private srv: T3Server,
@@ -53,23 +54,13 @@ export class T3Link {
 		if (this.rpc) sink.connected(true, { version });
 	}
 
-	/** A read token older than TOKEN_MAX_AGE_DAYS is about to lapse (they last 30): alarm so a new one is minted first. */
+	/** The read token and, when it is a different file, the operate token. A remote server uses file age. */
 	private checkTokenAge() {
-		try {
-			// The token's own file: `secrets/<name>` (a migration renames it there and keeps its date), else the old place of one never migrated.
-			const path = secretPath(this.env.conf, this.srv.tokenFile);
-			if (!path) return;
-			const ageDays = (Date.now() - statSync(path).mtimeMs) / 86_400_000;
-			if (ageDays > TOKEN_MAX_AGE_DAYS) {
-				const shown = path.startsWith(`${this.env.conf}/${SECRETS_DIR}/`)
-					? `${SECRETS_DIR}/${this.srv.tokenFile}`
-					: this.srv.tokenFile;
-				const a = alarms.tokenExpiring(this.srv.name, Math.round(ageDays), shown);
-				this.env.alarm(`token:${this.srv.name}`, a.title, a.summary);
-			}
-		} catch {
-			/* a missing file already fails the session loudly */
-		}
+		applySessionList(
+			this.srv,
+			() => this.sessionExpiries(),
+			(sessions) => checkServerTokens(this.env, this.srv, sessions),
+		);
 	}
 
 	private async session(
@@ -80,6 +71,7 @@ export class T3Link {
 		const token = this.token();
 		if (!token) throw Error(`no ${this.srv.tokenFile}`);
 		const conn = await connect(this.srv.origin, token);
+		this.refused = undefined;
 		const onAbort = () => conn.ws.close();
 		signal.addEventListener("abort", onAbort, { once: true });
 		this.rpc = conn;
@@ -121,7 +113,7 @@ export class T3Link {
 					seq = await this.session(sink, signal, seq);
 					if (Date.now() - before > 30000) delay = 500;
 				} catch (e) {
-					sink.log("session-error", { server: this.srv.name, error: e instanceof Error ? e.message : String(e) });
+					this.refused = reportSessionFailure(sink, this.srv.name, e, this.refused);
 				}
 				if (signal.aborted) break;
 				await Bun.sleep(delay + Math.random() * delay * 0.2);
