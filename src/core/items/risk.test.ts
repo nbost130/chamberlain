@@ -49,3 +49,35 @@ describe("the model's refusals come back as the ask's", () => {
 		);
 	});
 });
+
+describe("isApprovalAsk: an outright ask names its target in the ways people write it (#182)", () => {
+	const ask = (title: string) => isApprovalAsk({ title });
+	test("a deploy of a named branch or environment, and a pull request given by number", () => {
+		for (const title of [
+			"Deploy branch staging?",
+			"Deploy to staging?",
+			"Should we deploy production now?",
+			"Should we merge pull request number 179?",
+			"Merge pull request no. 179?",
+			"Merge PR number 179?",
+		])
+			expect([title, ask(title)]).toEqual([title, true]);
+	});
+	test("a merge or deploy named only as the condition for another question is background", () => {
+		for (const title of [
+			"After we merge PR #179, which label should we use?",
+			"Once v0.7 is released, which header?",
+			"Before we deploy main, should the banner say beta?",
+			"If we merge #179 first, which colour?",
+		])
+			expect([title, ask(title)]).toEqual([title, false]);
+	});
+	test("a scene-setting clause in front of a real ask does not hide it", () => {
+		for (const title of ["Once CI is green, merge PR #179?", "If it passes, should I deploy staging?"])
+			expect([title, ask(title)]).toEqual([title, true]);
+	});
+	test("the same words in a context question behave the same way", () => {
+		expect(isApprovalAsk({ context: "- After we merge PR #179, which label should we use?" })).toBe(false);
+		expect(isApprovalAsk({ context: "- Should we merge pull request number 179?" })).toBe(true);
+	});
+});

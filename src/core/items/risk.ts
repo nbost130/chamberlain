@@ -18,12 +18,13 @@ const APPROVAL_TAG = /^\s*(approval|release|deploy|review)\s*$/i;
 const PR_URL = /https?:\/\/[^\s)>\]]+\/(?:pull|pulls|merge_requests)\/\d+/i;
 const PR_TITLE = /\b(?:PR|pull request|MR|merge request)\s*#\d+/i;
 
-// A PR or a ref: "PR 12", "#12", "owner/repo#12", "v0.7", main or master, a branch under a usual prefix, or a commit SHA.
+// A PR or a ref: "PR 12", "pull request number 12", "#12", "owner/repo#12", "v0.7", main or master, an environment, a branch under a usual
+// prefix, or a commit SHA.
 const REF = [
-	String.raw`(?:PR|pull request|MR|merge request)\s*#?\d+`,
+	String.raw`(?:PR|pull request|MR|merge request)\s*(?:(?:number|no\.?)\s*)?#?\d+`,
 	String.raw`(?:[\w.-]+/[\w.-]+)?#\d+`,
 	String.raw`v\d+(?:\.\d+)*`,
-	"main|master",
+	"main|master|staging|production|prod",
 	String.raw`(?:feat|feature|fix|chore|refactor|docs|release|hotfix|steward)/[\w./-]+`,
 	String.raw`(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}`,
 ].join("|");
@@ -40,9 +41,13 @@ const ASKS_OF = new RegExp(
 	"i",
 );
 
+// A clause that only sets the scene ("After we merge PR #179, ..."): what follows its comma is the question, and what it names is background.
+const SCENE =
+	/^\s*(?:[-*•]\s+)?(?:after|before|once|when|whenever|if|until|since|because|while|now that|given that|assuming)\b[^,]*,\s*/i;
+
 /**
  * Pure: whether the title, or a question in the context (a sentence ending "?"), asks outright to merge, approve, release or deploy a PR
- * or ref. Statements in the context are background and never count.
+ * or ref. Statements in the context are background and never count, and neither does a scene-setting clause in front of the real question.
  */
 function asksOutright(q: { title?: string | undefined; context?: string | undefined }): boolean {
 	const plain = (s: string) => s.replace(/[`*"']/g, "");
@@ -50,12 +55,15 @@ function asksOutright(q: { title?: string | undefined; context?: string | undefi
 		.split(/\n|(?<=[.?!])\s+/)
 		.map(plain)
 		.filter((s) => /\?[\s)\]]*$/.test(s));
-	return [plain(q.title ?? ""), ...questions].some((s) => ASKS_TO.test(s) || ASKS_OF.test(s));
+	return [plain(q.title ?? ""), ...questions]
+		.map((s) => s.replace(SCENE, ""))
+		.some((s) => ASKS_TO.test(s) || ASKS_OF.test(s));
 }
 
 /**
  * Pure: whether a question is an approval and so needs a risk declaration: its tag is Approval, Release, Deploy or Review, it points at
- * a pull request (a PR address in its title, context, details or a link, or "PR #n" in its title), or it asks outright (`asksOutright`).
+ * a pull request (a PR address in its title, context, details or a link, or "PR #n" in its title, past any scene-setting clause), or it asks
+ * outright (`asksOutright`).
  */
 export function isApprovalAsk(q: {
 	tag?: string | undefined;
@@ -68,7 +76,7 @@ export function isApprovalAsk(q: {
 }
 
 function pointsAtPr(q: Parameters<typeof isApprovalAsk>[0]): boolean {
-	if (PR_TITLE.test(q.title ?? "")) return true;
+	if (PR_TITLE.test((q.title ?? "").replace(SCENE, ""))) return true;
 	return [q.title, q.context, q.details, ...(q.evidence ?? []).map((e) => e.url)].some(
 		(s) => typeof s === "string" && PR_URL.test(s),
 	);

@@ -374,7 +374,7 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 		}
 		go.addEventListener("click", () => (chosen < 0 ? tell("dq-bad", "Pick an option first.") : answer(chosen, options[chosen])));
 		paint();
-		return { nodes: [group, go], taps: [...rows, go], remove: () => { group.remove(); go.remove(); } };
+		return { nodes: [group, go], taps: [...rows, go], remove: () => { group.remove(); go.remove(); }, chosen: () => chosen, choose: (i) => { if (options[i]) { chosen = i; paint(); } } };
 	}
 	// When a snooze choice returns, as its row shows it: the time today, else the day and time.
 	const snoozeWhen = (d) => d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : d.toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
@@ -410,7 +410,10 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 		box.append(lab, more);
 		const lock = (on) => { tick.disabled = on; words.disabled = on; sel.disabled = on; };
 		const body = () => tick.checked ? { saveRuling: true, rulingWording: words.value.trim() || undefined, rulingScope: sel.value } : {};
-		return { node: box, body, lock };
+		// What is set on it now, and putting that back on a card drawn again (a revised declaration redraws the card).
+		const read = () => ({ on: tick.checked, wording: words.value, scope: sel.value });
+		const apply = (s) => { tick.checked = s.on; more.style.display = s.on ? "" : "none"; words.value = s.wording; if (can.includes(s.scope)) sel.value = s.scope; };
+		return { node: box, body, lock, read, apply };
 	}
 
 	function panel(it, c, settles) {
@@ -486,6 +489,15 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 		});
 		const own = threadLink(it);
 		row.append(...acts, ...(own ? [own] : []));
+		// What Nathan has typed and picked on this card, so a card drawn again in its place (paintActive) starts where he left it.
+		c.keep = {
+			read: () => ({ choice: pick?.chosen(), note: note.value, open: dir.style.display !== "none", offer: offer?.read() }),
+			apply: (s) => {
+				if (pick && s.choice >= 0) pick.choose(s.choice);
+				note.value = s.note; dir.style.display = s.open ? "" : "none";
+				if (offer && s.offer) offer.apply(s.offer);
+			},
+		};
 		// The tradeoff table sits under the options, as on the full page; the offer sits between them and the answer button: it is ticked before
 		// the tap that sends it.
 		const [choices, go] = pick ? pick.nodes : [];
@@ -825,6 +837,20 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 			});
 			panes.Snoozed.replaceChildren(...(nodes.length ? nodes : [el("div", "dq-empty", "Nothing snoozed.")]));
 		}
+		const paneOf = (it) => panes[it.kind === "idea" ? "Ideas" : "Waiting"];
+		// Each pane's item cards in the order the server ranked them (a flagged one first in its kind), however many were added, redrawn or flagged since the
+		// last read. Only the item cards move: a card answered here, the unreachable-machines line and the empty note keep their places, and nothing is
+		// touched when the order already holds (a redraw would drop the focus from a field he is typing in).
+		function inServerOrder(items) {
+			for (const pane of [panes.Waiting, panes.Ideas]) {
+				const want = items.filter((it) => paneOf(it) === pane).map((it) => cards.get(it.id)).filter((n) => n?.parentNode === pane);
+				const set = new Set(want);
+				const kids = [...pane.children];
+				let k = 0;
+				const next = kids.map((n) => (set.has(n) ? want[k++] : n));
+				if (next.some((n, i) => n !== kids[i])) pane.replaceChildren(...next);
+			}
+		}
 		function paintActive(items, snoozed) {
 			const ids = new Set(items.map((i) => i.id));
 			const put = new Set(snoozed.map((i) => i.id));
@@ -838,16 +864,16 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 				if (old && !back && (old.dataset.answered || old.dataset.sig === sig)) continue;
 				const c = card(it);
 				c.dataset.sig = sig;
+				// A card redrawn for a revised declaration keeps what he was typing and the option he had picked.
+				if (old && !back && old.keep && c.keep) c.keep.apply(old.keep.read());
 				cards.set(it.id, c);
 				if (old && (back || it.mirrored)) old.replaceWith(c);
 				else {
 					old?.remove();
-					// A new card goes where the server ranked it (a flagged one first in its kind), before the next card already showing.
-					const pane = panes[it.kind === "idea" ? "Ideas" : "Waiting"];
-					const next = items.slice(items.indexOf(it) + 1).map((x) => cards.get(x.id)).find((n) => n?.parentNode === pane);
-					if (next) pane.insertBefore(c, next); else pane.append(c);
+					paneOf(it).append(c);
 				}
 			}
+			inServerOrder(items);
 			for (const [n, message] of [["Waiting", "Nothing waiting. The queue is clear."], ["Ideas", "No ideas waiting."]]) {
 				panes[n].querySelector(".dq-empty")?.remove();
 				if (!panes[n].querySelector(".dq-card")) panes[n].append(el("div", "dq-empty", message));
