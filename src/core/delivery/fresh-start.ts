@@ -6,7 +6,9 @@
  *
  *   turning ON  (the last start was off): refused while a Steward wake that went by the webhook, or that an earlier build sent over RPC, is not settled.
  *               Such a wake may already have landed, and the lane would send it, or its news, a second time over another transport.
- *   turning OFF (or starting off at all): refused while a fresh command has no answer from T3. It may have landed, and the webhook would send it again.
+ *   turning OFF (or starting off at all): refused while a fresh command has no answer from T3 and its wake is pending or dead-lettered. It may have
+ *               landed, and the webhook would send that wake again. A wake that ended (cancelled by the operator, or delivered), or whose row retention
+ *               has since pruned (only an ended row is pruned), is never sent again by any transport, so its command does not count (issue 167).
  *
  * Restarting in the SAME mode is never refused: whatever is in flight then belongs to that mode's own path (the lane resends an unanswered command, main's
  * transport settles its own records), and a crash must never leave the daemon unable to start.
@@ -14,6 +16,7 @@
 import { selfCommand } from "../config/config.ts";
 import type { FreshPolicy } from "../steward/fresh-context.ts";
 import type { Store } from "../store/store.ts";
+import type { WakeCommand } from "../store/store-fresh.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 
 /** The state key that says the last start that got past this guard was on. Absent: it was off. */
@@ -41,6 +44,18 @@ function unsettled(store: Store): OutboxRow[] {
 	);
 }
 
+/**
+ * The fresh commands T3 has not answered whose wake the webhook could still send: pending, or dead-lettered (a retry makes it pending). A cancelled wake
+ * is a tombstone and a delivered one is finished: neither is sent again, and a missing row was one of the two. Their commands stay unresolved for good
+ * (only the lane records an answer, and it resends only a pending wake), so counting them would refuse off forever (issue 167).
+ */
+function unanswered(store: Store): WakeCommand[] {
+	return store.fresh.unresolved().filter((c) => {
+		const status = store.wakes.find(c.deliveryId)?.status;
+		return status === "pending" || status === "dead_letter";
+	});
+}
+
 const named = (xs: string[]) => `${xs.slice(0, 8).join(", ")}${xs.length > 8 ? `, and ${xs.length - 8} more` : ""}`;
 const wakes = () => selfCommand("wakes");
 
@@ -56,14 +71,14 @@ function refuseOff(deliveryIds: string[]): FreshStartRefusal {
 	const many = deliveryIds.length !== 1;
 	return {
 		title: "chamberlain will not start with freshContext off: fresh commands have no answer from T3",
-		summary: `${deliveryIds.length} fresh wake command${many ? "s have" : " has"} no answer from T3: ${named(deliveryIds)}. ${many ? "They" : "It"} may already have landed, and starting off would send ${many ? "those wakes" : "that wake"} again by the webhook. Nothing was changed. Check: \`${wakes()} fresh-check off\`. Drain by hand: start with freshContext on and leave it on until the check says none is unanswered (the daemon sends each command again, unchanged, until T3 answers). \`${wakes()} cancel <id>\` gives a wake up but does not answer its command, so this check keeps refusing (issue 167).`,
+		summary: `${deliveryIds.length} fresh wake command${many ? "s have" : " has"} no answer from T3: ${named(deliveryIds)}. ${many ? "They" : "It"} may already have landed, and starting off would send ${many ? "those wakes" : "that wake"} again by the webhook. Nothing was changed. Check: \`${wakes()} fresh-check off\`. Drain by hand: start with freshContext on and leave it on until the check says none is unanswered (the daemon sends each command again, unchanged, until T3 answers). Or give a wake up with \`${wakes()} cancel <id>\`: its command then no longer counts here, it is never sent again, and the news it carried goes by the webhook once the daemon runs off, a repeat if the command did land.`,
 	};
 }
 
 /** Pure read: why the daemon must not start in this mode, or undefined. Writes nothing, so a refused start changes nothing. */
 export function checkFreshStart(store: Store, policy: FreshPolicy): FreshStartRefusal | undefined {
 	if (policy === "off") {
-		const open = store.fresh.unresolved();
+		const open = unanswered(store);
 		return open.length ? refuseOff(open.map((c) => c.deliveryId)) : undefined;
 	}
 	if (store.state.get(FRESH_MODE_KEY) === "on") return undefined;

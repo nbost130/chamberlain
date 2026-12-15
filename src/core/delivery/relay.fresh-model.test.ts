@@ -10,7 +10,8 @@
  *   I3  a delivered wake has exactly one landed command (or, with the policy off, went by the webhook after every command was proven rejected), and
  *       exactly that command's news is delivered;
  *   I4  no row is ever updated: every command row and every result, once seen, reads the same for ever;
- *   G   the daemon never runs off while a command has no answer, and a restart in another mode that the guard refuses leaves the old mode up;
+ *   G   the daemon never runs off while a command has no answer and its wake is pending or dead-lettered (a cancelled wake's command never gets one:
+ *       issue 167), and a restart in another mode that the guard refuses leaves the old mode up;
  *   M1  a news item is in at most ONE message T3 holds, and a wake in at most one (T3 drops a replay);
  *   M2  the webhook never gets a wake with a command that has no result or landed;
  *   A1  one external alert per alarm key, whatever the restarts; a poison wake raises exactly one;
@@ -46,8 +47,9 @@ const newsIn = (text: string, id: string) => new RegExp(`news text ${id}(?![0-9]
 /** The reference model's checks: they read the outbox, the command rows and the rig's truth, never the relay's own state. */
 function check(r: FreshRig, m: Model, final: boolean): void {
 	const { wakes, news, seen } = m;
-	if (r.running() === "off" && r.store.fresh.unresolved().length)
-		throw new Error("G the daemon runs with freshContext off while a command has no answer");
+	const live = (id: string) => ["pending", "dead_letter"].includes(r.row(id)?.status ?? "");
+	if (r.running() === "off" && r.store.fresh.unresolved().some((c) => live(c.deliveryId)))
+		throw new Error("G the daemon runs with freshContext off while a live wake's command has no answer");
 	const claimed = new Map<string, number>();
 	for (const id of wakes) {
 		const cmds = r.store.fresh.commands(id);

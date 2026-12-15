@@ -77,6 +77,21 @@ function cancelRefusal(store: Store, id: string): string | undefined {
 	return `cancel: ${id} is one of ${row.members.length} wakes in digest ${row.deliveryId} (${row.members.map((m) => m.deliveryId).join(", ")}). Cancelling gives up all of them: to do that, cancel ${row.deliveryId}`;
 }
 
+/**
+ * What a cancel leaves of the wake's fresh command when T3 never answered it (issue 167): it is never sent again and the off guard no longer counts
+ * it, and the news it carried stays claimed only while the lane runs. A relay started off does not read that claim, so it sends that news by the
+ * webhook, a repeat if the command did land. Empty when the wake has no such command, so the line is main's own.
+ */
+function cancelledCommandNote(store: Store, row: OutboxRow | undefined): string {
+	if (!row) return "";
+	const { deliveryId } = row;
+	const open = store.fresh.commands(deliveryId).at(-1);
+	if (!open || open.result) return "";
+	const head = `. Its fresh command ${open.commandId} has no answer from T3 and may have landed: it is never sent again, and \`fresh-check off\` no longer counts it`;
+	if (!open.newsIds.length) return head;
+	return `${head}. The news it carried (${open.newsIds.join(", ")}) stays claimed, unsent, while the daemon runs with freshContext on. A start with freshContext off does not read that claim and sends that news by the webhook, a repeat if the command landed: look for ${deliveryId} in the Steward's thread before you turn freshContext off`;
+}
+
 /** `retry <id>` or `cancel <id>`: what the row was decides whether the command applied. */
 function retryOrCancel(
 	store: Store,
@@ -88,7 +103,8 @@ function retryOrCancel(
 		out(refused);
 		return 1;
 	}
-	const members = store.wakes.find(id)?.members.map((m) => m.deliveryId) ?? [];
+	const row = store.wakes.find(id);
+	const members = row?.members.map((m) => m.deliveryId) ?? [];
 	const was = cmd === "retry" ? store.wakes.retry(id) : store.wakes.cancel(id, Date.now());
 	if (!was) {
 		out(`${cmd}: no outbox row has the id ${id} ("list" shows what is waiting)`);
@@ -111,7 +127,7 @@ function retryOrCancel(
 	out(
 		cmd === "retry"
 			? `retry: ${id} is pending again with its attempts at zero (up to ${max} more); the daemon's relay sends it on its next poll (one second by default, later if it is busy with an earlier row)`
-			: `cancel: ${id} is cancelled and kept as a tombstone; it is not recorded as delivered and nothing will send or queue it again${members.length > 1 ? `. It was a digest, so every wake it carried is given up with it: ${members.join(", ")}` : ""}`,
+			: `cancel: ${id} is cancelled and kept as a tombstone; it is not recorded as delivered and nothing will send or queue it again${members.length > 1 ? `. It was a digest, so every wake it carried is given up with it: ${members.join(", ")}` : ""}${cancelledCommandNote(store, row)}`,
 	);
 	return 0;
 }
