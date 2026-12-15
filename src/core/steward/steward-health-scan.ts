@@ -247,8 +247,12 @@ export async function withEarlierReplies(
 		return undefined;
 	let slips = current.slips,
 		sessions = current.slips.length ? 1 : 0;
+	const seen = new Set([t.session]);
 	for (const earlier of await t.recent().catch(() => [])) {
 		if (slips.length >= HEALTH_CONFIG.replies) break;
+		// However the adapter lists them, a session is counted once and the measured one never again.
+		if (seen.has(earlier.session)) continue;
+		seen.add(earlier.session);
 		// A transcript that cannot be read now (gone since it was listed) adds nothing, and the report says how many sessions the count came from.
 		const scan = await scanFile(earlier.path, earlier.session, { formatPattern: opts.formatPattern }).catch(
 			() => undefined,

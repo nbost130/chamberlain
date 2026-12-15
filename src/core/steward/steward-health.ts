@@ -190,6 +190,7 @@ async function measuredHealth(meter: StewardMeterRead, find?: () => Promise<Tran
 	h.selfReads = quality?.selfReads ?? 0;
 	h.threadRereads = quality?.threadRereads ?? 0;
 	h.boundary = quality?.boundary;
+	h.sessionStart = quality?.sessionStart;
 	if (h.selfReads >= HEALTH_CONFIG.selfReads || h.threadRereads >= HEALTH_CONFIG.threadRereads)
 		h.elevated.push("rereading");
 	const pattern = formatPatternFromEnv();
@@ -198,7 +199,7 @@ async function measuredHealth(meter: StewardMeterRead, find?: () => Promise<Tran
 		h.replies = format.replies;
 		h.breaks = format.breaks;
 		h.peakTokens = format.peakTokens;
-		h.sessionStart = format.sessionStart;
+		h.sessionStart = format.sessionStart ?? h.sessionStart;
 		h.replySessions = format.replySessions;
 		if (format.elevated.includes("format")) h.elevated.push("format");
 		if (!format.replies) h.unknown.push("reply hook samples unavailable");

@@ -172,3 +172,31 @@ test("with no format pattern configured the earlier sessions are never read", as
 	expect(asked).toBe(0);
 	expect(h.unknown).not.toContain("reply hook samples unavailable");
 });
+
+test("a session an adapter lists twice, or lists as the measured one, is counted once", async () => {
+	const me = write("current", [user("2026-12-15T01:00:00Z"), ...graded(2, 1)]);
+	const earlier = write("earlier-1", graded(3, 3));
+	const h = await guardedHealth({
+		find: async () => ({
+			path: me.path,
+			session: me.session,
+			thread: "steward",
+			recent: async () => [me, earlier, earlier],
+		}),
+		policy: parseContextGuard(undefined),
+	});
+	expect(h.replies).toBe(5);
+	expect(h.breaks).toBe(4);
+	expect(h.replySessions).toBe(2);
+});
+
+test("an adapter's own meter supplies the session's start when no transcript is read", async () => {
+	const h = await guardedHealth({
+		meter: { rows: [], quality: { threadRereads: 0, sessionStart: "2026-12-15T00:43:00Z" } },
+		thread: "steward",
+		probe: { readable: true, contextSession: "provider-thread:abcdef0123456789" },
+		policy: parseContextGuard(undefined),
+	});
+	expect(h.sessionStart).toBe("2026-12-15T00:43:00Z");
+	expect(h.report).toContain("Measured session: provider-thread:abcdef0123456789, began 2026-12-15T00:43:00Z");
+});

@@ -21,7 +21,7 @@ test("older sessions beyond the turn cap do not mark the active session incomple
 		const meter = t3Meter(path, "fixture-thread", 0, true);
 		if (!("rows" in meter)) throw Error(meter.unknown);
 		expect(meter.partial).toBe("turn history incomplete");
-		expect(meter.quality).toEqual({ threadRereads: 0 });
+		expect(meter.quality).toEqual({ threadRereads: 0, sessionStart: expect.any(String) });
 		const health = await guardedHealth({
 			meter,
 			probe: { readable: true, context: current },
@@ -43,7 +43,11 @@ test("an uncompacted active session that itself exceeds the turn cap stays incom
 			FROM seq`);
 		const meter = t3Meter(path, "fixture-thread", 0, true);
 		if (!("rows" in meter)) throw Error(meter.unknown);
-		expect(meter.quality).toEqual({ threadRereads: 0, unknown: "turn-item coverage incomplete" });
+		expect(meter.quality).toEqual({
+			threadRereads: 0,
+			sessionStart: expect.any(String),
+			unknown: "turn-item coverage incomplete",
+		});
 		const health = await guardedHealth({
 			meter,
 			probe: { readable: true, context: current },
@@ -56,5 +60,5 @@ test("an uncompacted active session that itself exceeds the turn cap stays incom
 		);
 		const compacted = t3Meter(path, "fixture-thread", 0, true);
 		if (!("rows" in compacted)) throw Error(compacted.unknown);
-		expect(compacted.quality).toEqual({ threadRereads: 0, boundary: END });
+		expect(compacted.quality).toEqual({ threadRereads: 0, boundary: END, sessionStart: expect.any(String) });
 	}));

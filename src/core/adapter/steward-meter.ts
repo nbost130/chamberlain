@@ -5,6 +5,8 @@ export type StewardQuality = {
 	threadRereads?: number;
 	selfReads?: number;
 	boundary?: string;
+	/** When the active session's first completed turn began. */
+	sessionStart?: string;
 	unknown?: string;
 };
 
