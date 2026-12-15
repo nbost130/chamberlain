@@ -14,6 +14,7 @@ import { failedRead } from "../../core/ops/history.ts";
 import { compatWarning, readEnvironment, T3_TESTED } from "./compat.ts";
 import { failureOf, lookOf } from "./failure.ts";
 import { historyGet, lastCompletedText, readWhenConnected } from "./history.ts";
+import { withoutIdleCompact } from "./idle-compact.ts";
 import { readPrincipalLastWrite } from "./principal.ts";
 import { checkProjection, isObject, type Projection, readCards } from "./projection.ts";
 import { connect, fetchShellSnapshot, type Rpc } from "./rpc.ts";
@@ -172,12 +173,13 @@ export class T3Link {
 		lastMessage: async (threadId, runId) => {
 			if (!this.rpc) return "";
 			const p = await this.projection(threadId);
-			return lastCompletedText(p.turnItems ?? [], runId);
+			return lastCompletedText(withoutIdleCompact(p.turnItems ?? [], p.runs ?? []), runId);
 		},
 		lastAssistant: async (threadId) => {
 			if (!this.rpc) return undefined;
 			const p = await this.projection(threadId);
-			const items = p.turnItems ?? [];
+			// T3's own idle `/compact` turns are not anything said in the thread: the last real message is the one before them (#159).
+			const items = withoutIdleCompact(p.turnItems ?? [], p.runs ?? []);
 			const last = [...items].reverse().find((i) => i.type === "assistant_message" && i.status === "completed");
 			const id = last?.itemId ?? last?.id;
 			if (!last || typeof id !== "string" || typeof last.updatedAt !== "string") return undefined;
