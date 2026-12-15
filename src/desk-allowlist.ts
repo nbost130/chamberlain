@@ -112,14 +112,8 @@ function real(p: string): string {
 		return resolve(p);
 	}
 }
-const logDirs = (env?: Env) =>
-	logDirsOf(env).map((d) => {
-		try {
-			return realpathSync(d);
-		} catch {
-			return resolve(d);
-		}
-	});
+/** Each log directory, resolved the way `real` resolves the path under check: through its nearest existing ancestor, so a directory that does not exist yet still matches where a symlinked parent (macOS /var) is involved. */
+const logDirs = (env?: Env) => logDirsOf(env).map(real);
 
 /** May this path be read? Absolute, under a log directory once resolved, and with no component that names a credential. */
 export function checkPath(p: unknown, env?: Env): Verdict {

@@ -1,4 +1,7 @@
 /** Reading the Steward's transcript for its health: replies, thread reads and tool uses, line by line. */
+import { createReadStream } from "node:fs";
+import { createInterface } from "node:readline";
+import type { Transcript } from "../adapter/adapter-inspect.ts";
 import type { MeasureOptions } from "./steward-health.ts";
 import { HEALTH_CONFIG } from "./steward-health-config.ts";
 
@@ -24,6 +27,8 @@ export type Scan = {
 	peakTokens?: number;
 	usageAt?: string;
 	boundary?: string;
+	/** The first dated row of the transcript: when this session began. A compaction does not move it. */
+	startedAt?: string;
 	slips: boolean[];
 	selfReads: number;
 	threadRereads: number;
@@ -41,8 +46,8 @@ export type Scan = {
  * What the turn being read was started by. A self-read made for the hand-off itself, to recover after a compaction, or to check a wake's
  * delivery id for a repeat is the Steward doing what it was told: never a sign of wear (the hand-off verdict used to fire on its own work).
  */
-export type Turn = { handoff: boolean; recovery: boolean; deliveryIds: string[] };
-export const ORDINARY_TURN: Turn = { handoff: false, recovery: false, deliveryIds: [] };
+type Turn = { handoff: boolean; recovery: boolean; deliveryIds: string[] };
+const ORDINARY_TURN: Turn = { handoff: false, recovery: false, deliveryIds: [] };
 /** The user turns after a compaction boundary (the continuation summary, then the first wake) in which the Steward rebuilds what the summary dropped. */
 const RECOVERY_TURNS = 2;
 
@@ -167,7 +172,7 @@ function noteToolUses(scan: Scan, r: Row, session: string, opts: MeasureOptions)
 }
 
 /** Folds one transcript line into the scan. */
-export function scanLine(scan: Scan, line: string, session: string, opts: MeasureOptions) {
+function scanLine(scan: Scan, line: string, session: string, opts: MeasureOptions) {
 	if (!line.trim()) return;
 	let r: Row;
 	try {
@@ -177,6 +182,8 @@ export function scanLine(scan: Scan, line: string, session: string, opts: Measur
 		return;
 	}
 	if (r.isSidechain) return;
+	if (scan.startedAt === undefined && typeof r.timestamp === "string" && Number.isFinite(Date.parse(r.timestamp)))
+		scan.startedAt = r.timestamp;
 	if (r.type === "system" && r.subtype === "compact_boundary") {
 		resetAtBoundary(scan, r.timestamp);
 		return;
@@ -186,4 +193,74 @@ export function scanLine(scan: Scan, line: string, session: string, opts: Measur
 	if (r.type !== "assistant") return;
 	noteUsage(scan, r);
 	noteToolUses(scan, r, session, opts);
+}
+
+/** Stream only the canonical transcript rows, not API request snapshots or sidechains. */
+export async function scanLines(
+	lines: AsyncIterable<string> | Iterable<string>,
+	session: string,
+	opts: MeasureOptions,
+): Promise<Scan> {
+	const scan: Scan = {
+		slips: [],
+		selfReads: 0,
+		threadRereads: 0,
+		tools: new Set(),
+		hooks: new Set(),
+		threads: new Map(),
+		unknown: new Set(),
+		turn: ORDINARY_TURN,
+		recoveryLeft: 0,
+	};
+	for await (const line of lines) scanLine(scan, line, session, opts);
+	return scan;
+}
+
+export async function scanFile(path: string, session: string, opts: MeasureOptions): Promise<Scan> {
+	const stream = createReadStream(path, "utf8");
+	const lines = createInterface({ input: stream, crlfDelay: Infinity });
+	try {
+		return await scanLines(lines, session, opts);
+	} finally {
+		lines.close();
+		stream.destroy();
+	}
+}
+
+/**
+ * The format grades are about the Steward's behavior, not one provider session, and a wake that starts a fresh session leaves the current
+ * one with few or none (its first turn carries no grade yet). So the last N graded replies are counted across the thread's recent sessions,
+ * newest first, until there are N. A compaction is still a reset: a session with one ends the walk, and the current session's own ends it
+ * before it starts. Context tokens and rereads are never carried over; they belong to the session being measured.
+ */
+export async function withEarlierReplies(
+	t: Transcript,
+	current: Scan,
+	opts: MeasureOptions,
+): Promise<{ slips: boolean[]; sessions: number } | undefined> {
+	if (
+		!opts.formatPattern ||
+		!t.recent ||
+		current.boundary !== undefined ||
+		current.slips.length >= HEALTH_CONFIG.replies
+	)
+		return undefined;
+	let slips = current.slips,
+		sessions = current.slips.length ? 1 : 0;
+	const seen = new Set([t.session]);
+	for (const earlier of await t.recent().catch(() => [])) {
+		if (slips.length >= HEALTH_CONFIG.replies) break;
+		// However the adapter lists them, a session is counted once and the measured one never again.
+		if (seen.has(earlier.session)) continue;
+		seen.add(earlier.session);
+		// A transcript that cannot be read now (gone since it was listed) adds nothing, and the report says how many sessions the count came from.
+		const scan = await scanFile(earlier.path, earlier.session, { formatPattern: opts.formatPattern }).catch(
+			() => undefined,
+		);
+		if (!scan) continue;
+		if (scan.slips.length) sessions++;
+		slips = [...scan.slips, ...slips].slice(-HEALTH_CONFIG.replies);
+		if (scan.boundary !== undefined) break;
+	}
+	return { slips, sessions };
 }

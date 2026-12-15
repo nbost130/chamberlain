@@ -26,6 +26,7 @@ Changing the configured provider restores Decisions without reconfiguring unrela
 
 ## Criteria
 
+- [x] ISC-24 (#171): The Steward health reading describes the Steward session now running, and its format signal counts the last 20 graded replies across the thread’s recent sessions, so a fresh short session is not read as "No reply samples". Falsifier: a session that differs from the stored reading’s waits for the hourly check; the count skips earlier sessions, reaches past a compaction, or carries their context or rereads into the measured session; measuring early starts a second hand-off for a thread told within the hour; or the panel hides which session was measured and when it began. Evidence: `steward-health.earlier-sessions.test.ts`, `steward-health.fresh-session.test.ts`, `transcript.test.ts`, the engine tick in `engine-steward-context-sample.test.ts`, and `inline-view.session.test.ts`; six isolated mutations failed their tests.
 - [x] ISC-23: A Steward compaction verdict uses context measured after the reset. Falsifier: a request sampled in the compaction turn declares success or failure, or a fresh high reading fails to trigger handoff. Evidence: both incident measurements reproduced the false verdict before the fix, then cleared without a handoff after the next request reported the smaller context. A fresh above-limit reading still triggers handoff.
 
 - [x] ISC-22 (#124 fix round): Reproduced compaction, hand-off prompts, capped items, completed-turn alarms, overlapping usage, model provenance, and historical query cases pass through their normal entry points. Falsifier: any of the seven regression probes fails, or a recent usage query scans older state rows. Evidence: eight baseline failures, 102 focused tests passing after fixes, and SQLite's production usage query plan seeks on time.
@@ -68,6 +69,7 @@ ISC-11 includes a turn starting during catalog discovery and a Claude model with
 
 | ISC | type | method | tool |
 | --- | --- | --- | --- |
+| ISC-24 | bun-test | Earlier sessions’ grades, compaction reset, session-change measurement, hand-off pacing, the T3 session list and the panel line | bun test src/core/steward src/adapters/t3/transcript.test.ts src/core/engine/engine-steward-context-sample.test.ts src/web/inline-view.session.test.ts |
 | ISC-23 | bun-test | Replay premature verdicts and a genuine failure with synthetic measurements through daemon housekeeping | bun test src/core/engine/engine-steward-context-sample.test.ts |
 | ISC-12, ISC-13 | bun-test | Exercise the ask CLI against SQLite, including independent concurrent writers | bun test src/ask-ideas.test.ts |
 | ISC-14 | bun-test | Render both tabs, test queue counts and answer a legacy idea with the view key | bun test src/web/ideas-view.test.ts src/web/inline-view.snoozed-tab.test.ts |

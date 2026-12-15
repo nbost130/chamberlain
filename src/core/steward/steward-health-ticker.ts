@@ -17,7 +17,18 @@ type HealthTickerDeps = {
 	compactFailed?: (h: Health) => boolean;
 	/** A context fallback can ask for a hand-off without waiting for the next hourly quality check. */
 	contextHandoff?: () => { thread: string; session: string; reason: string } | undefined;
+	/**
+	 * The Steward's session now (`StewardProbe.contextSession`, what a reading records as its `contextSession`) and whether its turn is still running.
+	 * A wake that starts a fresh session leaves the stored reading describing one that is over, so a session that differs from the stored reading's is
+	 * measured at once, not at the next hour. A reading taken while that session's first turn was running holds nothing completed to measure, so it
+	 * is measured once more when the turn ends.
+	 */
+	session?: () => { session?: string; pending?: boolean } | undefined;
 };
+
+/** When the ticker last started a hand-off (or asked for one) and for which thread: the record that keeps early measurements from telling a thread twice in an hour. */
+const HANDOFF_STARTED_KEY = "steward-handoff-started";
+type HandoffStarted = { thread?: string; session: string; at: number };
 
 /** A compaction that left the context above the line is a quality signal compaction cannot fix: the same verdict as any other, with its own line in the report. */
 function escalateFailedCompaction(h: Health): Health {
@@ -87,18 +98,41 @@ export function healthTicker(deps: HealthTickerDeps) {
 			prior = readHealth(deps.store);
 		const fallback = deps.contextHandoff?.();
 		const urgent = fallback && (fallback.session !== prior?.contextSession || fallback.reason !== prior?.handoffReason);
-		if (busy || (!urgent && prior && now - Date.parse(prior.at) < HEALTH_CONFIG.intervalMs)) return;
+		const moved = sessionMoved(prior, deps.session?.());
+		if (busy || (!urgent && !moved && prior && now - Date.parse(prior.at) < HEALTH_CONFIG.intervalMs)) return;
 		busy = true;
 		try {
 			const collected = await collectOrUnavailable(deps.collect, now);
 			const h = applyHandoff(deps, collected, fallback);
 			deps.store.state.set(HEALTH_KEY, h);
 			if (h.verdict !== "HAND OFF" || !h.session) return;
+			// Measuring on a new session must not start a hand-off a session at a time: a thread told within the hour is not told again until the hour is up.
+			if (!urgent && handedOffWithinInterval(deps.store, h, now)) return;
 			await startHandoff(deps, h, h.session);
+			noteHandoffStarted(deps.store, h, h.session, now);
 		} finally {
 			busy = false;
 		}
 	};
+}
+
+/** The Steward is in a session the stored reading did not measure, or the turn it was measured in has ended since: measure now, not at the hour. */
+function sessionMoved(prior: Health | undefined, live: ReturnType<NonNullable<HealthTickerDeps["session"]>>): boolean {
+	if (prior?.contextSession === undefined || live?.session === undefined) return false;
+	return live.session !== prior.contextSession || (prior.contextPending === true && !live.pending);
+}
+
+/** Records the start, unless this session was already told: asking again changes nothing (the outbox row or the queue item is known), so it must not move the pace. */
+function noteHandoffStarted(store: Store, h: Health, session: string, now: number) {
+	const last = store.state.get<HandoffStarted>(HANDOFF_STARTED_KEY);
+	if (last && last.thread === h.thread && last.session === session) return;
+	store.state.set(HANDOFF_STARTED_KEY, { thread: h.thread, session, at: now });
+}
+
+/** A hand-off was started for this thread less than an interval ago. Only a start records it, so measuring again never slides it forward. */
+function handedOffWithinInterval(store: Store, h: Health, now: number): boolean {
+	const last = store.state.get<HandoffStarted>(HANDOFF_STARTED_KEY);
+	return last !== undefined && last.thread === h.thread && now - last.at < HEALTH_CONFIG.intervalMs;
 }
 
 function applyHandoff(

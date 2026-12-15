@@ -98,6 +98,7 @@ function qualityOf(
 		threadRereads,
 		...(canReadSelf ? { selfReads } : {}),
 		...(boundary ? { boundary } : {}),
+		...(own.at(-1) ? { sessionStart: own.at(-1)?.turn.started } : {}),
 		...(incomplete ? { unknown: "turn-item coverage incomplete" } : {}),
 	};
 }

@@ -1,7 +1,7 @@
 # Steward health
 
 The Steward is a long-lived thread that compacts when its context grows. Chamberlain checks context every minute and
-publishes a health report hourly. It makes no model call. On a HAND OFF verdict it starts the hand-off itself, once
+publishes a health report hourly, and again at once when the Steward's session changes. It makes no model call. On a HAND OFF verdict it starts the hand-off itself, once
 per session, as an ordinary wake
 through the outbox; an adapter that cannot say how its Steward hands off (no `handoffInstruction`) falls back to
 asking the operator once per session through the decision queue.
@@ -21,11 +21,11 @@ asking the operator once per session through the decision queue.
 | --- | --- | --- |
 | context | current tokens and, when reported, context window | watch at 100 000, compact above 130 000 |
 | rereading | the Steward reads its own transcript, or re-reads the same thread within ten minutes | 3 self-reads, or 4 repeat thread reads |
-| format (optional) | replies a prompt hook graded as slipped | 3 slips in the last 20 replies |
+| format (optional) | replies a prompt hook graded as slipped, counted across the thread's recent sessions | 3 slips in the last 20 graded replies |
 
 A self-read made for the hand-off itself, in the two turns after a compaction (recovering what the summary dropped), or to look a wake's own delivery id up for a repeat is the Steward doing what it was told, and does not count. An ordinary lookup of its own transcript does.
 
-Quality counters reset at the latest recorded compaction on the active provider thread. A driver without a native
+Context size and rereads belong to the session being measured and reset at the latest recorded compaction on the active provider thread. The format signal counts the last 20 graded replies across the Steward thread's recent sessions, newest first, because a wake that starts a fresh-context session leaves the current one with few or no graded replies (its first turn has no grade yet). A compaction is still a reset for it: the count never reaches back past one. The report says how many sessions the replies came from (`across 3 sessions`), and which session was measured and when it began. A driver without a native
 self-transcript signal reports it as not measured. This alone does not affect the verdict. Where self-transcript reads are not measured, repeat thread reads past the limit are
 reported and make the verdict WATCH; they do not hand off, because the limit was set on the driver that measures both and an
 ordinary Steward elsewhere passes it within hours. Verdicts:
@@ -63,13 +63,13 @@ An entry can alarm at the limit, or try compaction first and alarm when compacti
 
 If you run a prompt hook that grades each of the Steward's replies, set `CHAMBERLAIN_HEALTH_FORMAT_PATTERN` to a regular
 expression that matches the hook's `UserPromptSubmit` context. Its first capture group must start with `broke` for a
-slipped reply and be anything else for a clean one. Without it the signal is off and is not reported as unknown.
+slipped reply and be anything else for a clean one. Without it the signal is off and is not reported as unknown. The T3 adapter lists the Steward thread’s earlier Claude Code sessions (up to 30, newest first) for the count; an adapter without that list counts only the session it measures.
 
 ## Use
 
 `chamberlain steward-health` prints a read-only live report. The daemon checks each minute whether an hour has passed,
 stores the verdict in the database (state record `steward-health`), and the decision page shows it with its age (stale after two
-hours). On the question path, a failed submission is retried at the next hourly check; the queue tag
+hours), the measured session and when that session began. A Steward session that differs from the stored reading’s is measured on the next minute’s check instead of waiting for the hour, so a fresh session is never shown the previous one’s numbers. Such an early measurement never starts a second hand-off for a thread already told within the hour. On the question path, a failed submission is retried at the next hourly check; the queue tag
 `steward-health:<session>` keeps a crash between `chamberlain ask` and the result write from asking twice.
 
 ## Tokens per wake

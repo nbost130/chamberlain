@@ -173,3 +173,34 @@ test("hourly health only reuses completed context from the same session", async 
 	await r.engine.tick();
 	expect(readHealth(r.store)).toMatchObject({ verdict: "OK", tokens: 42_000, usageAt: AT });
 });
+
+test("a new Steward session is measured by the daemon's next tick, not at the next hourly check (#171)", async () => {
+	const adapter = createFakeAdapter({ capabilities: ["stewardProbe", "stewardMeter"] });
+	adapter.stewardMeter = () => ({ rows: [], quality: { threadRereads: 0 } });
+	const r = rig({ adapter, steward: STEWARD, housekeeping: true });
+	const known = (tokens: number, contextSession: string) => ({
+		readable: true,
+		contextSession,
+		contextPending: false,
+		context: { tokens, at: new Date(Date.now()).toISOString(), source: "fixture" },
+		contextTokens: tokens,
+	});
+	setSystemTime(NOW);
+	adapter.probe = known(40_000, "session-1");
+	await r.engine.tick();
+	expect(readHealth(r.store)).toMatchObject({ contextSession: "session-1", tokens: 40_000, at: AT });
+	// The same session five minutes on: the hourly check has not come, so the reading stands.
+	setSystemTime(NOW + 5 * MIN);
+	adapter.probe = known(44_000, "session-1");
+	await r.engine.tick();
+	expect(readHealth(r.store)).toMatchObject({ contextSession: "session-1", tokens: 40_000, at: AT });
+	// A fresh-context wake starts another session: measured at once.
+	setSystemTime(NOW + 6 * MIN);
+	adapter.probe = known(12_000, "session-2");
+	await r.engine.tick();
+	expect(readHealth(r.store)).toMatchObject({
+		contextSession: "session-2",
+		tokens: 12_000,
+		at: new Date(NOW + 6 * MIN).toISOString(),
+	});
+});
