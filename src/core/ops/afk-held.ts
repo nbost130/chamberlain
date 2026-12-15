@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { ledgerEvents } from "../obs/ledger.ts";
 import type { AwayRecord, Store } from "../store/store.ts";
+import { T3_THREAD_ID_BODY, T3_THREAD_ID_MAX } from "../thread-id.ts";
 
 export type Afk = AwayRecord;
 /**
@@ -37,13 +38,29 @@ export const isCardHold = (h: Held): boolean =>
 	h.card !== undefined || (typeof h.requestId === "string" && h.requestId !== "");
 export const ITEM_ID = /^Q-[a-z0-9]{4,16}$/;
 const SLUG = "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+";
+/**
+ * Two dots in a row, including one decode of a mixed spelling (`.` with `%2e`). The character class allows both `.` and
+ * percent-escapes, so `..`, `%2e%2e`, `.%2e` and `%2e.` are all refused. A single `.` or `%2e` is not traversal.
+ */
+const NO_TRAVERSAL = String.raw`(?!.*(?:\.|%2[eE])(?:\.|%2[eE]))`;
+/** Percent-encoded C0 controls and DEL. A literal control never matches the character class; this catches the encoded form. */
+const NO_CONTROL = "(?!.*%(?:0[0-9A-Fa-f]|1[0-9A-Fa-f]|7[Ff]))";
+/**
+ * A hold's thread id. A short token (`th-1`, 4-80 of `[A-Za-z0-9_-]`), which is what existing holds store, still matches.
+ * A T3 id is the grammar in `thread-id.ts`: a UUID, `mcp:<uuid>`, `mcp:launch:<64 hex>`, `thread:<kind>:<part>...`
+ * (`project`, `delegated-task`, `subagent`, ...) or `import:<instance>:<session>`, colons and percent-escapes included,
+ * at most 512 characters. Whitespace, control characters, slashes and `..` cannot match.
+ */
+const HOLD_THREAD_ID = new RegExp(
+	`^(?=.{4,${T3_THREAD_ID_MAX}}$)${NO_TRAVERSAL}${NO_CONTROL}(?:[A-Za-z0-9_-]{4,80}|${T3_THREAD_ID_BODY})$`,
+);
 /** The shapes a ref field may take. A field in any other shape is never acted on. */
 export const REF_SHAPES = {
 	pr: new RegExp(`^${SLUG}#[1-9][0-9]{0,8}$`),
 	issue: new RegExp(`^${SLUG}#[1-9][0-9]{0,8}$`),
 	branch: new RegExp(`^${SLUG}:[A-Za-z0-9_./-]{1,200}$`),
 	runId: /^[A-Za-z0-9_-]{4,80}$/,
-	threadId: /^[A-Za-z0-9_-]{4,80}$/,
+	threadId: HOLD_THREAD_ID,
 } as const;
 /** Pure: the fields of a ref that are well formed, or undefined when none is. */
 export function cleanRef(r: unknown): HoldRef | undefined {
