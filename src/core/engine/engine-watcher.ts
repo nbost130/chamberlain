@@ -15,7 +15,16 @@ export class Watcher extends WatcherHandoffs {
 			await this.fireWith(c, mine);
 		} finally {
 			for (const k of mine) this.core.staged.delete(k);
+			this.dropForced(c);
 		}
+	}
+
+	/**
+	 * A forced fire that ends without a wake (the thread moved on, freshness said wait or cancel, the fire threw) takes its note with it:
+	 * left behind, it would stand in for the thread's next, unrelated failure and skip its recovery. A held fire keeps it for the retry.
+	 */
+	protected dropForced(c: Candidate) {
+		if (this.forced.get(c.thread.id)?.key === c.key && !this.failedHolds.has(c.key)) this.forced.delete(c.thread.id);
 	}
 
 	protected async fireWith(c: Candidate, mine: string[]) {
@@ -171,9 +180,10 @@ export class Watcher extends WatcherHandoffs {
 	forceFailedWake(threadId: string, note: string) {
 		const th = this.states.get(threadId);
 		if (!th) return;
+		const key = `${threadId}:failed:recover:${Date.now()}`;
 		// The note can carry a backend error, and it lands on a header line outside every fence.
-		this.forced.set(threadId, fenced(note));
-		this.schedule({ kind: "failed", thread: th, key: `${threadId}:failed:recover:${Date.now()}` });
+		this.forced.set(threadId, { key, note: fenced(note) });
+		this.schedule({ kind: "failed", thread: th, key });
 	}
 
 	protected schedule(c: Candidate, ms = this.core.t.debounceMs) {

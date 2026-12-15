@@ -6,6 +6,9 @@
 import { CONF } from "../config/config.ts";
 import { cfg } from "../config/layout.ts";
 import type { Finding, ItemSource } from "../items/source.ts";
+import type { Store } from "../store/store.ts";
+import { keptOpen, type PriorFinding, priorOf } from "./idle-parents.ts";
+import type { IdleSelection } from "./idle-select.ts";
 
 export const UNDELIVERED = "undelivered-message";
 const SOURCE = `check:${UNDELIVERED}`;
@@ -126,6 +129,9 @@ export type UndeliveredSource = {
 	readFailed?: (threadId: string, error: unknown) => void;
 };
 
+/** Ms between re-notifies of an undelivered finding that persists. */
+const REPEAT_MS = 15 * 60_000;
+
 /** Pure: findings for threads whose latest completed run was undelivered. */
 export function undeliveredFindings(
 	hits: { server: string; threadId: string; title: string; runId: string }[],
@@ -134,13 +140,16 @@ export function undeliveredFindings(
 		dedupKey: `${h.server}:${h.threadId}:${h.runId}`,
 		text: undeliveredText(h.server, h.threadId, h.title, h.runId),
 		// Prompt: one wake per undelivered run; a later resend that works resolves the item.
-		repeatIntervalMs: 15 * 60_000,
+		repeatIntervalMs: REPEAT_MS,
 	}));
 }
 
 const IDLE_STATUSES = new Set(["idle", "completed"]);
 
 type Hit = { server: string; threadId: string; title: string; runId: string };
+
+/** What the scan found: the undelivered threads, and those it could not read (kept as they were, never read as cleared). */
+export type UndeliveredSelection = { hits: Hit[]; unreadable: IdleSelection["unreadable"] };
 
 const isCandidate = (
 	th: UndeliveredSource["threads"] extends Iterable<infer T> ? T : never,
@@ -157,7 +166,7 @@ async function hitOf(
 	src: UndeliveredSource,
 	th: { id: string; title: string },
 	maxDurationMs: number,
-): Promise<Hit | undefined> {
+): Promise<Hit | "unreadable" | undefined> {
 	const read = src.latestRun;
 	if (!read) return undefined;
 	try {
@@ -168,36 +177,63 @@ async function hitOf(
 		return { server: src.server, threadId: th.id, title: th.title, runId: run.id };
 	} catch (e) {
 		src.readFailed?.(th.id, e);
-		return undefined;
+		return "unreadable";
 	}
 }
 
-/** Scans every source for undelivered runs. */
+/**
+ * Scans every source for undelivered runs. A disconnected source, or a thread whose read throws, is `unreadable`: unknown, not
+ * cleared, so its open finding stays as it was (the same rule as the idle-parents selection, src/core/decide/idle-select.ts).
+ */
 export async function selectUndelivered(
 	sources: readonly UndeliveredSource[],
 	maxDurationMs: number,
 	skip: ReadonlySet<string> = new Set(),
-): Promise<Hit[]> {
-	const out: Hit[] = [];
-	for (const src of sources) {
-		if (!src.connected || !src.latestRun) continue;
-		const candidates = [...src.threads].filter((th) => isCandidate(th, skip));
-		for (let i = 0; i < candidates.length; i += 8) {
-			const batch = await Promise.all(candidates.slice(i, i + 8).map((th) => hitOf(src, th, maxDurationMs)));
-			for (const h of batch) if (h) out.push(h);
-		}
-	}
+): Promise<UndeliveredSelection> {
+	const out: UndeliveredSelection = { hits: [], unreadable: [] };
+	for (const src of sources) await scanSource(src, maxDurationMs, skip, out);
 	return out;
 }
 
-/** The check as an item source. */
+/** One source's part of the scan: its candidates read eight at a time, or all of them unreadable when it is not connected. */
+async function scanSource(
+	src: UndeliveredSource,
+	maxDurationMs: number,
+	skip: ReadonlySet<string>,
+	out: UndeliveredSelection,
+): Promise<void> {
+	if (!src.latestRun) return;
+	const candidates = [...src.threads].filter((th) => isCandidate(th, skip));
+	const unreadable = (th: { id: string }) => out.unreadable.push({ server: src.server, threadId: th.id });
+	if (!src.connected) {
+		candidates.forEach(unreadable);
+		return;
+	}
+	for (let i = 0; i < candidates.length; i += 8) {
+		const batch = candidates.slice(i, i + 8);
+		const found = await Promise.all(batch.map(async (th) => ({ th, h: await hitOf(src, th, maxDurationMs) })));
+		for (const { th, h } of found)
+			if (h === "unreadable") unreadable(th);
+			else if (h) out.hits.push(h);
+	}
+}
+
+/** The check's items as `PriorFinding`s. */
+export const undeliveredPrior = (store: Pick<Store, "items">): PriorFinding[] => priorOf(store, SOURCE);
+
+/** The check as an item source. An unreadable thread's open finding is reported again as it was (`keptOpen`), never resolved. */
 export function undeliveredSource(o: {
 	cfg: Pick<UndeliveredConfig, "maxDurationSeconds">;
-	select: () => Promise<{ server: string; threadId: string; title: string; runId: string }[]>;
+	select: () => Promise<UndeliveredSelection>;
+	prior: () => readonly PriorFinding[];
 }): ItemSource {
 	return {
 		name: SOURCE,
-		run: async () => undeliveredFindings(await o.select()),
+		run: async () => {
+			const sel = await o.select();
+			const found = undeliveredFindings(sel.hits);
+			return [...found, ...keptOpen(sel.unreadable, o.prior(), found, REPEAT_MS)];
+		},
 	};
 }
 

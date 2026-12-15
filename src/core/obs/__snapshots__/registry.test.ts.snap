@@ -41,6 +41,7 @@ ruling-offer.outcome: enum(recorded|filed|skipped|one-off)
 ruling-offer.from: enum(answer-note|direction|relayed)
 ruling-offer.pct: int
 ruling-offer-error.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
+deliver-freshness-wait.retry_ms: ms <- retryMs
 wake-debounced.held: int
 wake-debounced.forMs: int
 active-hold-held.server: known(server) <- server
