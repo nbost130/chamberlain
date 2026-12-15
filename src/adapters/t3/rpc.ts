@@ -86,6 +86,14 @@ export class Rpc {
 			}
 		}, 5000);
 	}
+	/** Why this client gave up on its socket (a frame it could not read, or a handler that threw), if it did. */
+	fault: Error | undefined;
+	/** Ends this client over a frame it could not use: the reason is kept, waiting calls fail with it, the socket closes. */
+	private giveUp(why: string) {
+		this.fault = Error(why);
+		this.fail(this.fault);
+		this.ws.close();
+	}
 	receive(data: string) {
 		this.last = Date.now();
 		let messages: RpcMessage[];
@@ -93,12 +101,16 @@ export class Rpc {
 			messages = ([] as RpcMessage[]).concat(JSON.parse(data));
 		} catch {
 			// Parsing exceptions can quote the frame. Fail the pending calls without exposing it.
-			this.fail(Error("malformed RPC response"));
-			this.ws.close();
+			this.giveUp("malformed RPC response");
 			return;
 		}
-		for (const m of messages) {
-			if (m && typeof m === "object") this.handle(m);
+		// A throw from a handler is in the socket's listener, and on Bun that ends the process: it fails this one client instead.
+		try {
+			for (const m of messages) {
+				if (m && typeof m === "object") this.handle(m);
+			}
+		} catch (e) {
+			this.giveUp(`RPC handler failed (${e instanceof Error ? e.name : "throw"})`);
 		}
 	}
 	private handle(m: RpcMessage) {

@@ -40,6 +40,11 @@ describe("parseShapes: what is dropped, and the one warning that says why", () =
 		],
 		["`same` with no flags at all", { same: { "--a": "--b" } }, NOT_JOIN("--a")],
 		[
+			"a `same` target that is a prototype key, not a listed flag",
+			{ flags: { "--a": "bool" }, same: { "--a": "constructor" } },
+			NOT_JOIN("--a"),
+		],
+		[
 			"a `same` key that is not a flag name",
 			{ flags: { "--a": "bool", "--b": "bool" }, same: { bad: "--b" } },
 			NOT_JOIN("bad"),

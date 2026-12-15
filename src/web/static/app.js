@@ -694,6 +694,11 @@ app.addEventListener("input", (ev) => {
 	if (S.batch && ev.target.dataset?.bwording) S.batch.wording[ev.target.dataset.bwording] = ev.target.value;
 });
 
+// A control that Enter or Space activates on its own: with one focused those keys are the control's, never the page's shortcut. (An <input>
+// button is already `typing` below, which leaves every key to it.) The letter and digit shortcuts still work with a button focused.
+const ACTIVATES = new Set(["BUTTON", "A", "SELECT", "SUMMARY"]);
+const ACTIVATES_ROLE = new Set(["button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "switch", "tab", "treeitem"]);
+const ownActivation = (el) => Boolean(el) && (ACTIVATES.has(el.tagName) || ACTIVATES_ROLE.has(el.getAttribute?.("role")));
 document.addEventListener("keydown", (ev) => {
 	const el = document.activeElement;
 	const typing = el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type !== "radio" && el.type !== "checkbox"));
@@ -707,6 +712,7 @@ document.addEventListener("keydown", (ev) => {
 	// A focused radar dot reads itself on Enter or Space; neither answers the question from there.
 	if (el?.dataset?.riskDim !== undefined && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); showRisk(el); return; }
 	const k = ev.key;
+	if ((k === "Enter" || k === " ") && ownActivation(el)) return;
 	if (S.route === "rulings") {
 		const n = rvisible().length;
 		if (k === "j" || k === "J") { S.rsel = Math.min(n - 1, S.rsel + 1); render(); }

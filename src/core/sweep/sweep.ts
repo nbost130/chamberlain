@@ -12,7 +12,6 @@
  *
  * Judgement the checks cannot do (choosing new work) stays in a full sweep every six hours.
  */
-import { spawn } from "node:child_process";
 import { CONF, selfCommand } from "../config/config.ts";
 import { cfg } from "../config/layout.ts";
 import { IDLE_PARENTS, type IdleParentsConfig, parseIdleParents } from "../decide/idle-parents.ts";
@@ -23,6 +22,7 @@ import { fullSweepHead, notAwayNote, routineSweepAsk, routineSweepHead } from ".
 import { PREPARE_PR, PREPARE_PR_OTHER, type PreparePrConfig, parsePreparePr } from "../prepare-pr/config.ts";
 import { checkVersion, SCHEMA_VERSION } from "../store/schema.ts";
 import type { ItemMode } from "../store/store.ts";
+import { spawnBounded } from "./spawn-bounded.ts";
 import { parseCheckOutput } from "./sweep-findings.ts";
 
 export { parseCheckOutput };
@@ -121,20 +121,11 @@ export function sweepMessage(action: SweepAction, fullBody: string, away = false
 	return [routineSweepHead(), block, routineSweepAsk()].join("\n\n");
 }
 
-/** Runs a command to completion. Rejects on a non-zero exit, carrying the exit code. */
-export function exec(cmd: string, args: string[], input?: string, ms = 30_000): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const p = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"], timeout: ms });
-		let out = "";
-		let err = "";
-		p.stdout.on("data", (d) => (out += d));
-		p.stderr.on("data", (d) => (err += d));
-		p.on("error", reject);
-		p.on("close", (code) =>
-			code === 0 ? resolve(out) : reject(Object.assign(Error(`${cmd} exited ${code}: ${err.slice(0, 160)}`), { code })),
-		);
-		p.stdin.end(input ?? "");
-	});
+/** Runs a command to completion. Rejects on a non-zero exit, carrying the exit code, and at `ms` with its process group killed. */
+export async function exec(cmd: string, args: string[], input?: string, ms = 30_000): Promise<string> {
+	const { stdout, stderr, code } = await spawnBounded(cmd, args, { ms, ...(input === undefined ? {} : { input }) });
+	if (code !== 0) throw Object.assign(Error(`${cmd} exited ${code}: ${stderr.slice(0, 160)}`), { code });
+	return stdout;
 }
 
 const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;

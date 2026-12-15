@@ -107,6 +107,7 @@ export class T3Link {
 		this.rpc = undefined;
 		sink.connected(false);
 		sink.log("disconnected", { server: this.srv.name });
+		if (conn.fault) sink.log("session-error", { server: this.srv.name, error: conn.fault.message });
 		return seq;
 	}
 

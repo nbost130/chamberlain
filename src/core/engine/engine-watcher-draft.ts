@@ -12,9 +12,17 @@ import type { Handling } from "../ops/recover-state.ts";
 import { type ReportOutcome, settleReport } from "../report.ts";
 import { clip, type Draft, type Fire, settledNote, waitNoteFor } from "./engine-support.ts";
 import { WatcherReads } from "./engine-watcher-reads.ts";
-import { failureFreshness } from "./failure-freshness.ts";
+import { readFreshness } from "./failure-freshness.ts";
 
-export class WatcherDrafts extends WatcherReads {
+/** The longest a failed wake whose freshness cannot be read waits before the next read. */
+const FAILED_HOLD_MAX_MS = 5 * 60_000;
+
+export abstract class WatcherDrafts extends WatcherReads {
+	/** Debounce a candidate into a fire, after `ms` when given (implemented by Watcher). */
+	protected abstract schedule(c: Candidate, ms?: number): void;
+	/** Failed fires held because the freshness read threw: how many reads in a row have failed, by candidate key. */
+	protected failedHolds = new Map<string, number>();
+
 	/** Decides a key now, for this fire and for any other that asks; the notification itself is written by the commit below. */
 	protected stage(mine: string[], k: string) {
 		this.core.staged.add(k);
@@ -26,7 +34,7 @@ export class WatcherDrafts extends WatcherReads {
 		const { c, live, draft, mine } = f;
 		if (c.kind === "turn_ended") return this.draftTurnEnded(f, ended as InstructionRead);
 		if (c.kind === "needs_input") return this.draftNeedsInput(live, draft, mine);
-		if (c.kind === "failed") return this.draftFailed(live, draft);
+		if (c.kind === "failed") return this.draftFailed(f);
 		return true;
 	}
 
@@ -229,14 +237,36 @@ export class WatcherDrafts extends WatcherReads {
 		);
 	}
 
-	protected async draftFailed(live: ThreadState, draft: Draft): Promise<boolean> {
+	protected async draftFailed({ c, live, draft }: Fire): Promise<boolean> {
+		const held = this.failedHolds.get(c.key) ?? 0;
+		this.failedHolds.delete(c.key);
 		if (live.status !== "failed") return false;
-		if ((await failureFreshness(this.adapter.inspect, live.id)) !== "send") return false;
+		const fresh = await readFreshness(this.adapter.inspect, live.id).catch((e: unknown) => {
+			this.holdFailed(c, held + 1, e);
+			return "held" as const;
+		});
+		if (fresh !== "send") return false;
 		const h = await this.recover(live);
 		if (h.stop) return false;
 		if (h.note) draft.waitNote = h.note;
 		if (h.what) draft.failedWhat = h.what;
 		return true;
+	}
+
+	/**
+	 * A failure that could not be read is held, not dropped: decide() names a failure once, on the transition, so the same fire is tried
+	 * again, backing off from the debounce to FAILED_HOLD_MAX_MS, until a read says send, wait or cancel (or the thread moves on).
+	 */
+	protected holdFailed(c: Candidate, reads: number, e: unknown) {
+		this.failedHolds.set(c.key, reads);
+		const ms = Math.min(this.core.t.debounceMs * 2 ** reads, FAILED_HOLD_MAX_MS);
+		this.log("read-failed", {
+			server: this.srv.name,
+			threadId: c.thread.id,
+			what: "failure freshness",
+			error: String(e).slice(0, 200),
+		});
+		this.schedule(c, ms);
 	}
 
 	/**

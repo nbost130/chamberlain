@@ -1,6 +1,6 @@
 /** The Alert Desk's command allowlist: the checks for journalctl, systemctl, docker and the simple commands. */
 import { GENERIC_SHAPES, type ShapeSet } from "./core/desk-shapes.ts";
-import { DIGITS, isVerdict, parse, type Spec, TIME, UNIT, verdictOf } from "./desk-parse.ts";
+import { DIGITS, isVerdict, own, parse, type Spec, TIME, UNIT, verdictOf } from "./desk-parse.ts";
 import { checkShape } from "./desk-shape.ts";
 import { no, ok, type Verdict } from "./desk-verdict.ts";
 
@@ -125,6 +125,6 @@ export function checkSimple(tokens: string[], shapes: ShapeSet): Verdict {
 	if (name === "journalctl") return verdictOf(parse(args, journalctl, "journalctl"));
 	if (name === "systemctl") return checkSystemctl(args);
 	if (name === "docker") return checkDocker(args);
-	const shape = GENERIC_SHAPES[name] ?? shapes[name];
+	const shape = own(GENERIC_SHAPES, name) ?? own(shapes, name);
 	return shape ? checkShape(name, args, shape) : no(`${JSON.stringify(name.slice(0, 40))} is not on the allowlist`);
 }
