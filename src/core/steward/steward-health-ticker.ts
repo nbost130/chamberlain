@@ -28,7 +28,7 @@ type HealthTickerDeps = {
 
 /** When the ticker last started a hand-off (or asked for one) and for which thread: the record that keeps early measurements from telling a thread twice in an hour. */
 const HANDOFF_STARTED_KEY = "steward-handoff-started";
-type HandoffStarted = { thread?: string; at: number };
+type HandoffStarted = { thread?: string; session: string; at: number };
 
 /** A compaction that left the context above the line is a quality signal compaction cannot fix: the same verdict as any other, with its own line in the report. */
 function escalateFailedCompaction(h: Health): Health {
@@ -109,7 +109,7 @@ export function healthTicker(deps: HealthTickerDeps) {
 			// Measuring on a new session must not start a hand-off a session at a time: a thread told within the hour is not told again until the hour is up.
 			if (!urgent && handedOffWithinInterval(deps.store, h, now)) return;
 			await startHandoff(deps, h, h.session);
-			deps.store.state.set(HANDOFF_STARTED_KEY, { thread: h.thread, at: now });
+			noteHandoffStarted(deps.store, h, h.session, now);
 		} finally {
 			busy = false;
 		}
@@ -120,6 +120,13 @@ export function healthTicker(deps: HealthTickerDeps) {
 function sessionMoved(prior: Health | undefined, live: ReturnType<NonNullable<HealthTickerDeps["session"]>>): boolean {
 	if (prior?.contextSession === undefined || live?.session === undefined) return false;
 	return live.session !== prior.contextSession || (prior.contextPending === true && !live.pending);
+}
+
+/** Records the start, unless this session was already told: asking again changes nothing (the outbox row or the queue item is known), so it must not move the pace. */
+function noteHandoffStarted(store: Store, h: Health, session: string, now: number) {
+	const last = store.state.get<HandoffStarted>(HANDOFF_STARTED_KEY);
+	if (last && last.thread === h.thread && last.session === session) return;
+	store.state.set(HANDOFF_STARTED_KEY, { thread: h.thread, session, at: now });
 }
 
 /** A hand-off was started for this thread less than an interval ago. Only a start records it, so measuring again never slides it forward. */

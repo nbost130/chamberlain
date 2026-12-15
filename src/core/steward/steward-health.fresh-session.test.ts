@@ -223,3 +223,44 @@ test("a reading taken while the new session's first turn ran is measured again w
 	await r.tick();
 	expect(r.collected()).toBe(3);
 });
+
+test("telling the same session again, once the hour is up, does not move the pace for the next one", async () => {
+	const s = {
+		now: Date.parse("2026-12-15T00:00:00Z"),
+		live: "s1" as string | undefined,
+		lines: [hook(1), hook(2), hook(3)],
+	};
+	const r = rig(s);
+	await r.tick();
+	s.now += C.intervalMs;
+	await r.tick();
+	// The same session was handed to the outbox again (it knows the id, so nothing is queued): not a new start.
+	expect(r.handoffs).toEqual(["s1", "s1"]);
+	s.now += 5 * MIN;
+	s.live = "s2";
+	await r.tick();
+	expect(r.handoffs).toEqual(["s1", "s1", "s2"]);
+});
+
+test("an urgent context fallback is never held back by a hand-off told within the hour", async () => {
+	const store = memStore();
+	const s = { now: Date.parse("2026-12-15T00:00:00Z"), live: "s1" };
+	const handoffs: string[] = [];
+	let fallback: { thread: string; session: string; reason: string } | undefined;
+	const tick = healthTicker({
+		store,
+		now: () => s.now,
+		session: () => ({ session: s.live }),
+		contextHandoff: () => fallback,
+		collect: async () => ({ ...(await reading(s.live, [hook(1), hook(2), hook(3)], s.now)) }),
+		handoff: (_h, id) => {
+			handoffs.push(id);
+		},
+	});
+	await tick();
+	s.now += 10 * MIN;
+	s.live = "s2";
+	fallback = { thread: "steward", session: "s2", reason: "No context reading for 60 turns." };
+	await tick();
+	expect(handoffs).toEqual(["s1", "s2"]);
+});

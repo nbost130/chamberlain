@@ -51,3 +51,26 @@ test("health panel names the measured session and when it began, and how many se
 	expect(noStart.textContent).toContain("Measured session 1a2b3c4d");
 	expect(noStart.textContent).not.toContain("began");
 });
+
+test("a session id with a prefix is shown by its last segment, so sessions can be told apart", async () => {
+	const dq = run(() => ({
+		items: [],
+		health: {
+			at: new Date().toISOString(),
+			verdict: "OK",
+			tokens: 20_000,
+			replies: 1,
+			breaks: 0,
+			selfReads: 0,
+			threadRereads: 0,
+			elevated: [],
+			unknown: [],
+			report: "Evidence",
+			session: "provider-thread:abcdef0123456789",
+		},
+		healthLimits: { context: 200000, compactContext: 350000, selfReads: 3, threadRereads: 4 },
+	}));
+	await settle();
+	expect(dq.textContent).toContain("Measured session abcdef01");
+	expect(dq.textContent).not.toContain("provider");
+});
