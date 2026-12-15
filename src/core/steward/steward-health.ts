@@ -1,5 +1,3 @@
-import { createReadStream } from "node:fs";
-import { createInterface } from "node:readline";
 import type { StewardProbe, Transcript } from "../adapter/adapter-inspect.ts";
 import type { StewardMeterRead } from "../adapter/steward-meter.ts";
 import { effectiveLimits, parseContextGuard } from "../config/context-guard.ts";
@@ -7,7 +5,7 @@ import { setting } from "../config/layout.ts";
 import { handoffWake } from "../messages.ts";
 import type { Store } from "../store/store.ts";
 import { HEALTH_CONFIG } from "./steward-health-config.ts";
-import { ORDINARY_TURN, type Scan, scanLine } from "./steward-health-scan.ts";
+import { type Scan, scanFile, scanLines, withEarlierReplies } from "./steward-health-scan.ts";
 
 export type Health = {
 	schemaVersion?: number;
@@ -26,6 +24,10 @@ export type Health = {
 	usageAt?: string;
 	contextPending?: boolean;
 	readingCoverage?: { self: boolean; threads: boolean };
+	/** When the measured session began (its transcript's first dated row), so a reading of an old or brand-new session is visible. */
+	sessionStart?: string;
+	/** How many sessions of this thread the graded replies came from: the last N replies reach back past a short session. */
+	replySessions?: number;
 	replies: number;
 	breaks: number;
 	selfReads: number;
@@ -70,26 +72,14 @@ function verdictOf(h: Health, compactAt: number): Health["verdict"] {
 	return tokens === undefined || elevated.length || unknown.length ? "WATCH" : "OK";
 }
 
-/** Stream only the canonical transcript rows, not API request snapshots or sidechains. */
-export async function measure(
-	lines: AsyncIterable<string> | Iterable<string>,
-	session: string,
-	now = Date.now(),
-	opts: MeasureOptions = {},
-): Promise<Health> {
-	const scan: Scan = {
-		slips: [],
-		selfReads: 0,
-		threadRereads: 0,
-		tools: new Set(),
-		hooks: new Set(),
-		threads: new Map(),
-		unknown: new Set(),
-		turn: ORDINARY_TURN,
-		recoveryLeft: 0,
-	};
-	for await (const line of lines) scanLine(scan, line, session, opts);
-	const { tokens, slips, selfReads, threadRereads, unknown } = scan;
+/** The format grades are the scan's own, or `replies` when they reach back over earlier sessions of the thread. */
+function healthOf(
+	scan: Scan,
+	o: { session: string; now: number; opts: MeasureOptions; replies?: { slips: boolean[]; sessions: number } },
+): Health {
+	const { session, now, opts, replies } = o;
+	const { tokens, selfReads, threadRereads, unknown } = scan;
+	const slips = replies?.slips ?? scan.slips;
 	if (tokens === undefined) unknown.add("context usage unavailable");
 	if (opts.formatPattern && !slips.length) unknown.add("reply hook samples unavailable");
 	const elevated = [
@@ -99,6 +89,8 @@ export async function measure(
 	const h: Health = {
 		at: new Date(now).toISOString(),
 		session,
+		sessionStart: scan.startedAt,
+		replySessions: replies?.sessions ?? (slips.length ? 1 : 0),
 		boundary: scan.boundary,
 		tokens,
 		peakTokens: scan.peakTokens,
@@ -115,6 +107,15 @@ export async function measure(
 	return finishHealth(h, parseContextGuard(undefined));
 }
 
+export async function measure(
+	lines: AsyncIterable<string> | Iterable<string>,
+	session: string,
+	now = Date.now(),
+	opts: MeasureOptions = {},
+): Promise<Health> {
+	return healthOf(await scanLines(lines, session, opts), { session, now, opts });
+}
+
 function finishHealth(h: Health, policy: ReturnType<typeof parseContextGuard>): Health {
 	const limits = effectiveLimits(policy, h.window);
 	h.limits = limits;
@@ -123,6 +124,10 @@ function finishHealth(h: Health, policy: ReturnType<typeof parseContextGuard>): 
 	h.report = formatHealth(h);
 	return h;
 }
+
+const acrossSessions = (h: Health) => ((h.replySessions ?? 0) > 1 ? ` across ${h.replySessions} sessions` : "");
+const measuredSession = (h: Health) =>
+	h.session ? [`Measured session: ${h.session}${h.sessionStart ? `, began ${h.sessionStart}` : ""}`] : [];
 
 export function formatHealth(h: Health): string {
 	const { watchAt, compactAt } = h.limits ?? effectiveLimits(parseContextGuard(undefined));
@@ -133,9 +138,10 @@ export function formatHealth(h: Health): string {
 		`Steward health: ${h.verdict} (${h.at})`,
 		`Context: ${h.tokens ?? "unknown"}${window} tokens; watch >=${watchAt}, compact >${compactAt}; peak ${h.peakTokens ?? "unknown"}${h.source ? `; source: ${h.source}` : ""}${h.contextPending ? "; turn in progress" : ""}`,
 		...(h.verdict === "COMPACT" ? [`Compaction needed: context is past ${compactAt} tokens.`] : []),
-		`Format: ${h.breaks}/${h.replies} recent replies broke; threshold >=${HEALTH_CONFIG.formatBreaks} in last ${HEALTH_CONFIG.replies}`,
+		`Format: ${h.breaks}/${h.replies} recent replies broke${acrossSessions(h)}; threshold >=${HEALTH_CONFIG.formatBreaks} in last ${HEALTH_CONFIG.replies}`,
 		`Rereading: ${self} self-transcript reads (>=${HEALTH_CONFIG.selfReads}); ${threads} repeat thread reads (>=${HEALTH_CONFIG.threadRereads}, ${HEALTH_CONFIG.windowMs / 60000}m window)`,
 		`Since compaction: ${h.boundary ?? "session start"}; usage sampled ${h.usageAt ?? "unknown"}`,
+		...measuredSession(h),
 		...(h.unknown.length ? [`Unavailable: ${h.unknown.join(", ")}`] : []),
 	].join("\n");
 }
@@ -192,6 +198,8 @@ async function measuredHealth(meter: StewardMeterRead, find?: () => Promise<Tran
 		h.replies = format.replies;
 		h.breaks = format.breaks;
 		h.peakTokens = format.peakTokens;
+		h.sessionStart = format.sessionStart;
+		h.replySessions = format.replySessions;
 		if (format.elevated.includes("format")) h.elevated.push("format");
 		if (!format.replies) h.unknown.push("reply hook samples unavailable");
 	}
@@ -228,15 +236,11 @@ async function liveHealth(
 ): Promise<Health> {
 	const t = await find();
 	opts = { ...opts, threadReadKey: opts.threadReadKey ?? t.threadReadKey };
-	const stream = createReadStream(t.path, "utf8");
-	const lines = createInterface({ input: stream, crlfDelay: Infinity });
-	try {
-		return { ...(await measure(lines, t.session, Date.now(), opts)), thread: t.thread };
-	} finally {
-		lines.close();
-		stream.destroy();
-	}
+	const scan = await scanFile(t.path, t.session, opts);
+	const replies = await withEarlierReplies(t, scan, opts);
+	return { ...healthOf(scan, { session: t.session, now: Date.now(), opts, replies }), thread: t.thread };
 }
+
 export const HEALTH_KEY = "steward-health";
 /** The latest verdict the daemon stored (state key `steward-health`). */
 export function readHealth(store: Store): Health | undefined {

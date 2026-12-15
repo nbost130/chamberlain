@@ -17,6 +17,11 @@ type HealthTickerDeps = {
 	compactFailed?: (h: Health) => boolean;
 	/** A context fallback can ask for a hand-off without waiting for the next hourly quality check. */
 	contextHandoff?: () => { thread: string; session: string; reason: string } | undefined;
+	/**
+	 * The Steward's session now (`StewardProbe.contextSession`, what a reading records as its `contextSession`). A wake that starts a fresh session
+	 * leaves the stored reading describing one that is over, so a session that differs from the stored reading's is measured at once, not at the next hour.
+	 */
+	session?: () => string | undefined;
 };
 
 /** A compaction that left the context above the line is a quality signal compaction cannot fix: the same verdict as any other, with its own line in the report. */
@@ -87,18 +92,29 @@ export function healthTicker(deps: HealthTickerDeps) {
 			prior = readHealth(deps.store);
 		const fallback = deps.contextHandoff?.();
 		const urgent = fallback && (fallback.session !== prior?.contextSession || fallback.reason !== prior?.handoffReason);
-		if (busy || (!urgent && prior && now - Date.parse(prior.at) < HEALTH_CONFIG.intervalMs)) return;
+		const live = deps.session?.();
+		const moved = live !== undefined && prior?.contextSession !== undefined && live !== prior.contextSession;
+		if (busy || (!urgent && !moved && prior && now - Date.parse(prior.at) < HEALTH_CONFIG.intervalMs)) return;
 		busy = true;
 		try {
 			const collected = await collectOrUnavailable(deps.collect, now);
 			const h = applyHandoff(deps, collected, fallback);
 			deps.store.state.set(HEALTH_KEY, h);
 			if (h.verdict !== "HAND OFF" || !h.session) return;
+			// Measuring on a new session must not start a hand-off a session at a time: a thread told within the hour is not told again until the hourly check.
+			if (!urgent && handedOffWithinInterval(prior, h, now)) return;
 			await startHandoff(deps, h, h.session);
 		} finally {
 			busy = false;
 		}
 	};
+}
+
+/** The stored reading already said HAND OFF for this thread less than an interval ago. */
+function handedOffWithinInterval(prior: Health | undefined, h: Health, now: number): boolean {
+	return (
+		prior?.verdict === "HAND OFF" && prior.thread === h.thread && now - Date.parse(prior.at) < HEALTH_CONFIG.intervalMs
+	);
 }
 
 function applyHandoff(

@@ -147,11 +147,13 @@
 		}
 		const signals = el("div", "dq-health-signals");
 		for (const [label, value, note, elevated] of [
-			["Format slips", h.replies ? `${h.breaks} / ${h.replies}` : "—", h.replies ? "recent replies" : "No reply samples", h.elevated?.includes("format")],
+			["Format slips", h.replies ? `${h.breaks} / ${h.replies}` : "—", h.replies ? (h.replySessions > 1 ? `recent replies · ${h.replySessions} sessions` : "recent replies") : "No reply samples", h.elevated?.includes("format")],
 			["Self reads", selfReads, "since compaction", limits && selfReads >= limits.selfReads],
 			["Repeat reads", threadRereads, "since compaction", limits && threadRereads >= limits.threadRereads],
 		]) { const tile = el("div", "dq-health-signal"); tile.append(el("span", "dq-health-label", label), el("strong", "", value), el("span", "dq-health-note", elevated ? "↑ Above threshold" : note)); signals.append(tile); }
 		root.append(signals);
+		// Which session was measured and how long ago it began, so a reading of a session that is over, or one only minutes old, shows.
+		if (h.session) { const began = Date.parse(h.sessionStart), mins = Number.isFinite(began) ? Math.max(0, Math.floor((Date.now() - began) / 60000)) : NaN; const note = el("div", "dq-health-note", `Measured session ${h.session.slice(0, 8)}${Number.isFinite(mins) ? ` · began ${mins < 1 ? "just now" : mins < 60 ? `${mins}m ago` : `${Math.floor(mins / 60)}h ago`}` : ""}`); note.setAttribute("title", h.session); root.append(note); }
 		if (ov) { const o = el("div", "dq-health-context", "Overhead (24 h)"); o.append(el("span", "dq-health-value", ov.line)); root.append(o); for (const c of ov.crossed || []) root.append(el("div", "dq-health-warning", `Over threshold: ${c}`)); if (ov.open) root.append(el("div", "dq-health-note", `Investigation ${ov.open} is open.`)); for (const u of ov.unavailable || []) root.append(el("div", "dq-health-note", `Unavailable: ${u}`)); }
 		if (h.unknown?.length) root.append(el("div", "dq-health-warning", "Some measurements are unavailable."));
 		// The check's own time, as the full page's health line shows it; the summary above gives it as an age.
