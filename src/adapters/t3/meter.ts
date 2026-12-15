@@ -116,6 +116,13 @@ function inspectTurn(t: MeterTurn, items: Item[], limit: number, compacted: bool
 
 function readMeter(db: Database, thread: string, since: number, quality: boolean): StewardMeterRead {
 	const turns = meterTurns(db, thread, since);
+	const active = quality
+		? db
+				.query<{ session: string }, [string]>(
+					"SELECT active_provider_thread_id AS session FROM orchestration_v2_projection_threads WHERE thread_id = ?",
+				)
+				.get(thread)
+		: undefined;
 	const selected = turns.slice(0, TURN_LIMIT);
 	const compacted = new Set(
 		db
@@ -126,7 +133,8 @@ function readMeter(db: Database, thread: string, since: number, quality: boolean
 	const items = db.query<Item, [string, string, number]>(ITEMS);
 	let remaining = ITEM_BUDGET;
 	const records = selected.map((t) => {
-		const limit = Math.min(ITEM_LIMIT, remaining);
+		// Quality is judged on the active session alone, so an older session's items are not read: on a live database that was 18 s of cold reads.
+		const limit = quality && t.session !== active?.session ? 0 : Math.min(ITEM_LIMIT, remaining);
 		const rows = limit > 0 ? items.all(t.id, thread, limit + 1) : [];
 		remaining = Math.max(0, remaining - rows.length);
 		return inspectTurn(t, rows, limit, compacted.has(t.id));
@@ -134,11 +142,6 @@ function readMeter(db: Database, thread: string, since: number, quality: boolean
 	const rows = records.map((r) => r.row).filter((r) => r.startedAt <= r.endedAt);
 	const partial = turns.length > TURN_LIMIT || rows.length !== records.length ? "turn history incomplete" : undefined;
 	if (!quality) return { rows, partial };
-	const active = db
-		.query<{ session: string }, [string]>(
-			"SELECT active_provider_thread_id AS session FROM orchestration_v2_projection_threads WHERE thread_id = ?",
-		)
-		.get(thread);
 	const sessionTurns = active
 		? (db.query<{ total: number }, [string, string]>(SESSION_TURNS).get(active.session, thread)?.total ?? 0)
 		: 0;
