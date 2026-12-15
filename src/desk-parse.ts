@@ -21,7 +21,12 @@ export const TIME = /^[\w:. +-]{1,40}$/;
 export const UNIT = /^[A-Za-z0-9@_.:-]{1,100}$/;
 export const WORD = /^[A-Za-z0-9_.@:-]{1,64}$/;
 export const REPO = /^[\w.-]{1,60}\/[\w.-]{1,100}$/;
-export const REF = /^[A-Za-z0-9._/@~^{}-]{1,100}$/;
+/**
+ * A git revision or range: `main`, `origin/main`, `v1.2.0`, `HEAD~3..HEAD`, `main...topic`, `HEAD@{1}`. Never a filesystem path: no leading
+ * `/` and no `/`-separated part that begins with `.` (git forbids both in a ref name), so `/dev/null`, `../x`, `a/../b`, `.env` and `sub/.env`
+ * are refused. `git diff A B` compares two files on disk when either is outside the work tree (git's implicit --no-index).
+ */
+export const REF = /^(?!\/)(?!(?:.*\/)?\.)[A-Za-z0-9._/@~^{}-]{1,100}$/;
 
 /**
  * Parses the WHOLE argument list against a spec, never one flag at a time: a flag that is not in the spec is refused, a flag given twice (in any

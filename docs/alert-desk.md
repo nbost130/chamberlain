@@ -71,6 +71,13 @@ Agent tool only to start the `gatherer` agent you name in `alertDesk`, which is 
 name it does not know. A command's whole argument list is parsed: a flag that is not on that command's list is refused, a flag given twice in any
 spelling (`--format` then `-f`) is refused, and every value is checked. `chamberlain debug desk-allowlist check '<command>'` tests one by hand.
 
+git runs only inside a git work tree. Outside one, `git diff A B` compares two files on disk (git's implicit `--no-index`), and no shape can tell
+two file names from two revisions. So the hook asks git itself (`git rev-parse --is-inside-work-tree`) in the directory the command runs in, the
+`cwd` Claude Code gives the hook, and refuses git when that is not a work tree (a repository git will not use, such as one with dubious ownership,
+counts as none) or when the input has no absolute `cwd`. A git revision is never a file path either: no leading `/` and no part that starts with
+`.`, so `git diff /dev/null <file>` and `git diff ../a ../b` are refused inside a work tree too. The audit's replay judges the shape only, because
+its records do not say which directory a call ran in.
+
 The matcher must cover every tool, or the default deny never sees the tool it is meant to refuse. Install it in the desk project's `.claude/settings.json`
 (`"*"` matches all tools, MCP tools included):
 
@@ -169,7 +176,7 @@ shape lists what the command may take, and nothing else is accepted:
 | `min`, `max` | how many positional arguments (a shape with none takes none) |
 | `paths` | `true` lets `--` end the flags, followed by relative paths inside the checkout |
 
-A **kind** is one of `digits`, `word`, `unit` (a systemd unit name), `time`, `repo` (`owner/name`), `ref` (a git ref): each a fixed pattern, never free text. A
+A **kind** is one of `digits`, `word`, `unit` (a systemd unit name), `time`, `repo` (`owner/name`), `ref` (a git revision or range, never a file path: no leading `/` and no part that starts with `.`): each a fixed pattern, never free text. A
 flag given twice, in any spelling, is refused, and so is any flag or argument the shape does not list. The generic shapes that ship are `gh` (`run view`, `run list`,
 `pr checks`) and `git` (`status`, `log`, `diff`), written in this same format (`src/core/desk-shapes.ts`); `journalctl`, `systemctl` and `docker` are code,
 and none of the five can be redefined. A malformed shape is left out whole, with a warning.

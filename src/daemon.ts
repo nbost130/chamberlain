@@ -239,9 +239,10 @@ function engineDeps(ctx: {
 			preflightAlarmAfterMs: setting("preflightAlarmAfterMs", CONF),
 		},
 		// What the Alert Desk ran is replayed through the same allowlist its hook runs, with the operator's settings read again for each pass.
+		// A record does not say which directory a call ran in, so the replay does not judge where git ran (the hook did, live).
 		deskCheck: (env) => {
 			const operator = readOperator(CONF);
-			return ({ tool, input }) => checkTool(tool, input, { env, operator }).ok;
+			return ({ tool, input }) => checkTool(tool, input, { env, operator, replay: true }).ok;
 		},
 		// A question card in a thread the principal is writing in waits `activeHold.windowMinutes` for them before it wakes the Steward (on by default).
 		activeHold: parseActiveHold(cfg(CONF, "activeHold")),
