@@ -20,13 +20,17 @@ export const DIGITS = /^\d{1,6}$/;
 export const TIME = /^[\w:. +-]{1,40}$/;
 export const UNIT = /^[A-Za-z0-9@_.:-]{1,100}$/;
 export const WORD = /^[A-Za-z0-9_.@:-]{1,64}$/;
-export const REPO = /^[\w.-]{1,60}\/[\w.-]{1,100}$/;
+/** `owner/name`, never a path: the owner cannot start with `.` (`./x`, `../etc`) and the name cannot be `..`. */
+export const REPO = /^(?!\.)(?![^/]*\/\.\.$)[\w.-]{1,60}\/[\w.-]{1,100}$/;
 /**
  * A git revision or range: `main`, `origin/main`, `v1.2.0`, `HEAD~3..HEAD`, `main...topic`, `HEAD@{1}`. Never a filesystem path: no leading
  * `/` and no `/`-separated part that begins with `.` (git forbids both in a ref name), so `/dev/null`, `../x`, `a/../b`, `.env` and `sub/.env`
  * are refused. `git diff A B` compares two files on disk when either is outside the work tree (git's implicit --no-index).
  */
 export const REF = /^(?!\/)(?!(?:.*\/)?\.)[A-Za-z0-9._/@~^{}-]{1,100}$/;
+/** `o[k]` when `o` has `k` as its own key; never a prototype member (`constructor`, `toString`, `__proto__`). */
+export const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined =>
+	o !== undefined && Object.hasOwn(o, k) ? o[k] : undefined;
 
 /**
  * Parses the WHOLE argument list against a spec, never one flag at a time: a flag that is not in the spec is refused, a flag given twice (in any
@@ -60,10 +64,10 @@ function takeFlag(
 ): Verdict | undefined {
 	const eq = a.startsWith("--") ? a.indexOf("=") : -1;
 	const name = eq > 0 ? a.slice(0, eq) : a;
-	const rule = spec.flags[name];
+	const rule = own(spec.flags, name);
 	if (rule === undefined) return no(`${what}: the flag ${name} is not on the allowlist`);
-	const key = spec.same?.[name] ?? name;
-	if (key in flag) return no(`${what}: the flag ${key} is given more than once`);
+	const key = own(spec.same, name) ?? name;
+	if (Object.hasOwn(flag, key)) return no(`${what}: the flag ${key} is given more than once`);
 	if (rule === "bool") {
 		if (eq > 0) return no(`${what}: ${name} takes no value`);
 		flag[key] = true;

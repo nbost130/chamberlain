@@ -104,7 +104,13 @@ function parseSame(raw: Record<string, unknown>, out: ShapeBody): string | undef
 	if (!isObj(raw.same)) return "has `same` that is not an object";
 	const same: Record<string, string> = {};
 	for (const [k, v] of Object.entries(raw.same)) {
-		if (typeof v !== "string" || !FLAG.test(k) || !out.flags || !(k in out.flags) || !(v in out.flags))
+		if (
+			typeof v !== "string" ||
+			!FLAG.test(k) ||
+			!out.flags ||
+			!Object.hasOwn(out.flags, k) ||
+			!Object.hasOwn(out.flags, v)
+		)
 			return `has a \`same\` entry (${JSON.stringify(k.slice(0, 40))}) that does not join two flags it lists`;
 		same[k] = v;
 	}

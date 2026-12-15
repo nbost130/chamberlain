@@ -19,9 +19,6 @@ export abstract class WatcherHandoffs extends WatcherDrafts {
 	/** Queued LIVE→LIVE handoffs awaiting confirmation after the debounce (interval + causing successor). */
 	protected pendingHandoffs = new Map<string, HandoffRecord>();
 
-	/** Debounce a candidate into a fire (implemented by Watcher). */
-	protected abstract schedule(c: Candidate): void;
-
 	/** A committed notification-log claim (never the process-local staged set). */
 	protected durableClaim(key: string): boolean {
 		return (this.core.store.items.get(NOTIFICATION_LOG, key)?.notificationCount ?? 0) > 0;

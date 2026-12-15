@@ -176,14 +176,14 @@ export class Watcher extends WatcherHandoffs {
 		this.schedule({ kind: "failed", thread: th, key: `${threadId}:failed:recover:${Date.now()}` });
 	}
 
-	protected schedule(c: Candidate) {
+	protected schedule(c: Candidate, ms = this.core.t.debounceMs) {
 		clearTimeout(this.timers.get(c.key));
 		this.timers.set(
 			c.key,
 			setTimeout(() => {
 				this.timers.delete(c.key);
 				this.fire(c).catch((e) => this.log("fire-error", { server: this.srv.name, error: String(e) }));
-			}, this.core.t.debounceMs),
+			}, ms),
 		);
 	}
 

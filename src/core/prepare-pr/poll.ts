@@ -2,8 +2,8 @@
  * Poll configured repos for parked prepare-pr runs and emit sweep findings.
  * Local exec only (same host as the daemon). Fail closed on discovery/status errors.
  */
-import { spawn } from "node:child_process";
 import type { Finding } from "../items/source.ts";
+import { spawnBounded } from "../sweep/spawn-bounded.ts";
 import { type AxiParkedRun, isValidAxiOverview, parseAxiStatus } from "./axi-parse.ts";
 import { activeRunIdsFromAxiOverview, DEFAULT_REPOS, mergeActiveRunIds, type RepoTarget } from "./discover.ts";
 import { type PreparePrKindFilter, type PreparePrLink, preparePrFindings } from "./findings.ts";
@@ -13,29 +13,8 @@ type ExecFn = (cmd: string[], cwd: string, timeoutMs: number) => Promise<{ stdou
 async function defaultExec(cmd: string[], cwd: string, timeoutMs: number): Promise<{ stdout: string; code: number }> {
 	const [bin, ...args] = cmd;
 	if (!bin) throw Error("exec: empty command");
-	return new Promise((resolve, reject) => {
-		const child = spawn(bin, args, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
-		let stdout = "";
-		let _stderr = "";
-		const t = setTimeout(() => {
-			child.kill("SIGKILL");
-			reject(Error(`timed out after ${timeoutMs}ms: ${cmd.join(" ")}`));
-		}, timeoutMs);
-		child.stdout.on("data", (b: Buffer) => {
-			stdout += b.toString();
-		});
-		child.stderr.on("data", (b: Buffer) => {
-			_stderr += b.toString();
-		});
-		child.on("error", (e) => {
-			clearTimeout(t);
-			reject(e);
-		});
-		child.on("close", (code) => {
-			clearTimeout(t);
-			resolve({ stdout, code: code ?? 1 });
-		});
-	});
+	const { stdout, code } = await spawnBounded(bin, args, { ms: timeoutMs, cwd });
+	return { stdout, code: code ?? 1 };
 }
 
 export type PollOptions = {
