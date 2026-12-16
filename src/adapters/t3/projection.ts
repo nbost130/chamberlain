@@ -1,4 +1,4 @@
-import type { WaitingItem, WaitQuestion } from "../../core/adapter/adapter-waiting.ts";
+import type { WaitingItem, WaitingRead, WaitQuestion } from "../../core/adapter/adapter-waiting.ts";
 import { normalizeWaitKind } from "./state.ts";
 
 /**
@@ -138,4 +138,19 @@ function cardOf(id: string, c: { item: Record<string, unknown>; type: string }):
 		label: asText(c.item.label) || asText(c.item.prompt) || asText(questions[0]?.header),
 		questions,
 	};
+}
+
+/**
+ * Pure: a projection read as a `WaitingRead`. A projection in any other shape is `ok: false`; otherwise its card items are read
+ * one by one (`readCards`). The projection is a bounded window of the thread's history, so the read lists what it SAW, never
+ * everything the thread waits on.
+ */
+export function waitingOf(raw: unknown, threadId: string): WaitingRead {
+	let p: Projection;
+	try {
+		p = checkProjection(raw);
+	} catch (e) {
+		return { ok: false, reason: (e as Error).message };
+	}
+	return readCards(p.turnItems, threadId);
 }

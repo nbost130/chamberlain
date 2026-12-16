@@ -14,13 +14,16 @@ import { failedRead } from "../../core/ops/history.ts";
 import { compatWarning, readEnvironment, T3_TESTED } from "./compat.ts";
 import { failureOf, lookOf } from "./failure.ts";
 import { historyGet, lastCompletedText, readWhenConnected } from "./history.ts";
+import { openWithin } from "./ping.ts";
 import { readPrincipalLastWrite } from "./principal.ts";
-import { checkProjection, isObject, type Projection, readCards } from "./projection.ts";
+import { checkProjection, isObject, type Projection, waitingOf } from "./projection.ts";
 import { connect, fetchShellSnapshot, type Rpc } from "./rpc.ts";
 import type { T3Server } from "./server.ts";
 import { toState } from "./state.ts";
 
 const TOKEN_MAX_AGE_DAYS = 25;
+/** How long the watcher waits to connect, and for one projection, before it gives up on that call. */
+const DEADLINES = { connectMs: 15_000, projectionMs: 30_000 };
 
 export class T3Link {
 	rpc: Rpc | undefined;
@@ -28,6 +31,8 @@ export class T3Link {
 	constructor(
 		private env: AdapterEnv,
 		private srv: T3Server,
+		/** Tests shorten these. */
+		private deadlines = DEADLINES,
 	) {}
 
 	private token() {
@@ -79,8 +84,14 @@ export class T3Link {
 	): Promise<number | undefined> {
 		const token = this.token();
 		if (!token) throw Error(`no ${this.srv.tokenFile}`);
-		const conn = await connect(this.srv.origin, token);
-		const onAbort = () => conn.ws.close();
+		const open = (origin: string, t: string, deadline: AbortSignal) =>
+			connect(origin, t, AbortSignal.any([signal, deadline]));
+		const conn = await openWithin(open, this.srv.origin, token, this.deadlines.connectMs);
+		const onAbort = () => conn.drop();
+		if (signal.aborted) {
+			onAbort();
+			return afterSequence;
+		}
 		signal.addEventListener("abort", onAbort, { once: true });
 		this.rpc = conn;
 		sink.connected(true);
@@ -122,6 +133,7 @@ export class T3Link {
 					seq = await this.session(sink, signal, seq);
 					if (Date.now() - before > 30000) delay = 500;
 				} catch (e) {
+					if (signal.aborted) break;
 					sink.log("session-error", { server: this.srv.name, error: e instanceof Error ? e.message : String(e) });
 				}
 				if (signal.aborted) break;
@@ -166,7 +178,13 @@ export class T3Link {
 	private async projection(threadId: string): Promise<Projection> {
 		const rpc = this.rpc;
 		if (!rpc) throw Error(`${this.srv.name} is not connected: a projection is read only over a live socket`);
-		return checkProjection(await rpc.request("orchestration.getThreadProjection", { threadId }));
+		return checkProjection(await this.readProjection(rpc, threadId));
+	}
+
+	/** The socket can stay up while one read is never answered, and the caller's queue would wait behind it. */
+	private readProjection(rpc: Rpc, threadId: string): Promise<unknown> {
+		const deadline = { ms: this.deadlines.projectionMs, what: "projection read" };
+		return rpc.request("orchestration.getThreadProjection", { threadId }, deadline);
 	}
 
 	readonly inspector: Inspector = {
@@ -209,7 +227,7 @@ export class T3Link {
 			const rpc = this.rpc;
 			if (!rpc) return { ok: false, reason: `${this.srv.name} is not connected` };
 			try {
-				const read = waitingOf(await rpc.request("orchestration.getThreadProjection", { threadId }), threadId);
+				const read = waitingOf(await this.readProjection(rpc, threadId), threadId);
 				// The socket dropped or was replaced while the read was out: what came back cannot be told from a stale answer.
 				if (this.rpc !== rpc) return { ok: false, reason: `${this.srv.name} disconnected during the read` };
 				return read;
@@ -290,19 +308,4 @@ export class T3Link {
 				runId,
 			).catch((e) => failedRead(String(e).slice(0, 200))),
 	};
-}
-
-/**
- * Pure: a projection read as a `WaitingRead`. A projection in any other shape is `ok: false`; otherwise its card items are read
- * one by one (`readCards`). The projection is a bounded window of the thread's history, so the read lists what it SAW, never
- * everything the thread waits on.
- */
-export function waitingOf(raw: unknown, threadId: string): WaitingRead {
-	let p: Projection;
-	try {
-		p = checkProjection(raw);
-	} catch (e) {
-		return { ok: false, reason: (e as Error).message };
-	}
-	return readCards(p.turnItems, threadId);
 }

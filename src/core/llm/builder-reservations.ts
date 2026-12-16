@@ -22,9 +22,19 @@ const schema: Schema = {
 				CHECK ((status = 'confirmed') = (thread_id IS NOT NULL))
 			)`,
 		},
+		{
+			version: 2,
+			name: "reservation age",
+			// The age of a row made before this column is unknown, so it counts from the upgrade.
+			sql: `ALTER TABLE builder_reservations ADD COLUMN reserved_at INTEGER;
+				UPDATE builder_reservations SET reserved_at = unixepoch() * 1000`,
+		},
 	],
 	tooNew: (path, found) => Error(`builder reservation database ${path} has unsupported schema version ${found}`),
 };
+
+/** A pending claim older than this no longer counts as load on its host. The row stays, so its launch can still be recovered or confirmed. */
+export const PENDING_LOAD_MS = 30 * 60_000;
 
 export type BuilderReservation<Plan> = {
 	requestId: string;
@@ -32,6 +42,14 @@ export type BuilderReservation<Plan> = {
 	scope: string;
 	plan: Plan;
 } & ({ status: "pending" | "released"; threadId?: never } | { status: "confirmed"; threadId: string });
+
+/** A claim that has not been released or matched to a thread a host snapshot shows. */
+export type OutstandingReservation<Plan> = BuilderReservation<Plan> & {
+	binding: string;
+	/** Absent in a database this build has not upgraded yet. */
+	reservedAt?: number;
+	countsAsLoad: boolean;
+};
 
 type ObservedThreads = ReadonlyMap<string, ReadonlySet<string>>;
 type Probe = { observed: ObservedThreads; snapshotStartedAt: number };
@@ -47,12 +65,15 @@ function reservation<Plan>(row: Record<string, unknown>): BuilderReservation<Pla
 	return { ...base, status: row.status as "pending" | "released" };
 }
 
-function held<Plan>(db: Db, probe?: Probe): BuilderReservation<Plan>[] {
+const expired = (row: Record<string, unknown>, now: number): boolean =>
+	row.status === "pending" && typeof row.reserved_at === "number" && now - row.reserved_at > PENDING_LOAD_MS;
+
+function held<Plan>(db: Db, now: number, probe?: Probe): BuilderReservation<Plan>[] {
 	const { observed, snapshotStartedAt } = probe ?? {};
 	const rows = db.all("SELECT * FROM builder_reservations WHERE status <> 'released'");
 	return rows
 		.filter((row) => {
-			if (row.status !== "confirmed") return true;
+			if (row.status !== "confirmed") return !expired(row, now);
 			if (observed?.get(row.scope as string)?.has(row.thread_id as string)) return false;
 			// Older probes can arrive after reconciliation and still omit the new thread from their load.
 			return (
@@ -87,7 +108,10 @@ export class BuilderReservations<Plan> {
 	private readonly dir: string;
 	private readonly path: string;
 
-	constructor(state: string) {
+	constructor(
+		state: string,
+		private readonly now: () => number = Date.now,
+	) {
 		this.dir = join(state, "builder-reservations");
 		this.path = join(this.dir, "reservations.db");
 	}
@@ -117,7 +141,7 @@ export class BuilderReservations<Plan> {
 			const tables = db.all("SELECT name FROM sqlite_schema WHERE name IN ('migrations', 'builder_reservations')");
 			if (tables.length < 2) return empty();
 			const found = db.one("SELECT MAX(version) AS version FROM migrations")?.version as number;
-			if (found > 1) throw schema.tooNew(this.path, found);
+			if (found > schema.migrations.length) throw schema.tooNew(this.path, found);
 			return action(db);
 		} finally {
 			connection.close();
@@ -131,9 +155,28 @@ export class BuilderReservations<Plan> {
 		);
 	}
 
+	/** Every claim still open, oldest first. */
+	outstanding(): OutstandingReservation<Plan>[] {
+		return this.read(
+			(db) =>
+				db
+					.all(
+						`SELECT * FROM builder_reservations
+						WHERE status = 'pending' OR (status = 'confirmed' AND reconciled_at IS NULL) ORDER BY rowid`,
+					)
+					.map((row) => ({
+						...reservation<Plan>(row),
+						binding: row.binding as string,
+						...(typeof row.reserved_at === "number" ? { reservedAt: row.reserved_at } : {}),
+						countsAsLoad: !expired(row, this.now()),
+					})),
+			() => [],
+		);
+	}
+
 	preview<T>(choose: (rows: readonly BuilderReservation<Plan>[]) => T, probe?: Probe): T {
 		return this.read(
-			(db) => choose(held<Plan>(db, probe)),
+			(db) => choose(held<Plan>(db, this.now(), probe)),
 			() => choose([]),
 		);
 	}
@@ -150,18 +193,20 @@ export class BuilderReservations<Plan> {
 			return db.tx(() => {
 				const existing = lookup<Plan>(db, requestId, binding);
 				if (existing && existing.status !== "released") return { acquired: false, reservation: existing };
-				const { plan, scope } = choose(held<Plan>(db, probe));
+				const { plan, scope } = choose(held<Plan>(db, this.now(), probe));
 				const attemptId = randomUUID();
 				db.run(
-					`INSERT INTO builder_reservations (request_id, binding, attempt_id, scope, plan, status)
-					VALUES (?, ?, ?, ?, ?, 'pending')
+					`INSERT INTO builder_reservations (request_id, binding, attempt_id, scope, plan, status, reserved_at)
+					VALUES (?, ?, ?, ?, ?, 'pending', ?)
 					ON CONFLICT (request_id) DO UPDATE SET
-						attempt_id = excluded.attempt_id, scope = excluded.scope, plan = excluded.plan, status = excluded.status`,
+						attempt_id = excluded.attempt_id, scope = excluded.scope, plan = excluded.plan, status = excluded.status,
+						reserved_at = excluded.reserved_at`,
 					requestId,
 					binding,
 					attemptId,
 					scope,
 					JSON.stringify(plan),
+					this.now(),
 				);
 				return { acquired: true, reservation: { requestId, attemptId, scope, plan, status: "pending" } };
 			});

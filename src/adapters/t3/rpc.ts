@@ -1,4 +1,6 @@
 /** Minimal Effect-RPC client over T3 /ws. */
+import { within } from "../../core/within.ts";
+
 /** A thread as the shell stream carries it: the fields the adapter reads, and whatever else T3 sends. */
 export type ShellThreadRecord = {
 	id?: string;
@@ -61,6 +63,9 @@ export class TicketRefused extends Error {
 	}
 }
 
+/** Ends a socket now, with no closing handshake: its close event fires at once. Bun's `terminate` is not in the DOM type. */
+const drop = (ws: WebSocket) => (ws as WebSocket & { terminate(): void }).terminate();
+
 // ---- minimal Effect-RPC client over /ws -------------------------------------------------------
 export class Rpc {
 	next = 100;
@@ -79,7 +84,8 @@ export class Rpc {
 		ws.addEventListener("close", () => this.fail());
 		this.pinger = setInterval(() => {
 			try {
-				if (Date.now() - this.last > 20000) ws.close();
+				// A peer that went silent never answers a close, so `close()` would wait on it with no close event: drop the socket.
+				if (Date.now() - this.last > 20000) drop(ws);
 				else ws.send(JSON.stringify({ _tag: "Ping" }));
 			} catch {
 				this.fail();
@@ -133,8 +139,16 @@ export class Rpc {
 			this.ws.send(JSON.stringify({ _tag: "Request", id, tag, payload, headers: [] }));
 		});
 	}
-	request(tag: string, payload: unknown) {
-		return this.call(tag, payload);
+	/** One call. With a deadline, a call that outlives it rejects and is forgotten, so an unanswered one leaves nothing behind on a live socket. */
+	request(tag: string, payload: unknown, deadline?: { ms: number; what: string }) {
+		const id = String(this.next);
+		const answer = this.call(tag, payload);
+		if (!deadline) return answer;
+		return within(answer, deadline.ms, deadline.what).finally(() => this.pending.delete(id));
+	}
+	/** Ends the socket now, whether or not the peer still answers. */
+	drop() {
+		drop(this.ws);
 	}
 	fail(error: Error = new RpcDisconnected("socket closed")) {
 		for (const p of this.pending.values()) p.reject(error);
@@ -143,16 +157,38 @@ export class Rpc {
 	}
 }
 
-/** Open an authenticated socket (ticket from a bearer token) and return the client. */
-export async function connect(origin: string, token: string): Promise<Rpc> {
+/** Resolves when `ws` opens. A handshake that fails, outlives `ms` or is aborted rejects, and its socket is dropped: no caller holds it yet. */
+async function opened(ws: WebSocket, ms: number, signal?: AbortSignal): Promise<void> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let onAbort = () => {};
+	try {
+		await new Promise<void>((res, rej) => {
+			timer = setTimeout(() => rej(new RpcDisconnected("ws handshake timed out")), ms);
+			onAbort = () => rej(new RpcDisconnected("connect aborted"));
+			signal?.addEventListener("abort", onAbort, { once: true });
+			ws.addEventListener("open", () => res());
+			ws.addEventListener("error", () => rej(new RpcDisconnected("ws error")));
+		});
+	} catch (e) {
+		drop(ws);
+		throw e;
+	} finally {
+		clearTimeout(timer);
+		signal?.removeEventListener("abort", onAbort);
+	}
+}
+
+/** Open an authenticated socket (ticket from a bearer token) and return the client. An abort of `signal` ends the attempt, whichever step it is at. */
+export async function connect(origin: string, token: string, signal?: AbortSignal, handshakeMs = 15_000): Promise<Rpc> {
 	const endpoint = new URL("/api/auth/websocket-ticket", origin);
 	const t = await fetch(endpoint, {
 		method: "POST",
 		headers: { Authorization: `Bearer ${token}` },
-		signal: AbortSignal.timeout(10000),
+		signal: AbortSignal.any([AbortSignal.timeout(10000), ...(signal ? [signal] : [])]),
 	});
 	if (!t.ok) throw new TicketRefused(t.status);
 	const { ticket } = (await t.json()) as { ticket: string };
+	signal?.throwIfAborted();
 	const url = new URL("/ws", origin);
 	url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
 	url.searchParams.set("orchestrationProtocol", "2");
@@ -160,10 +196,7 @@ export async function connect(origin: string, token: string): Promise<Rpc> {
 	const ws = new WebSocket(url.href);
 	let done!: () => void;
 	const closed = new Promise<void>((r) => (done = r));
-	await new Promise<void>((res, rej) => {
-		ws.addEventListener("open", () => res());
-		ws.addEventListener("error", () => rej(new RpcDisconnected("ws error")));
-	});
+	await opened(ws, handshakeMs, signal);
 	ws.addEventListener("close", done);
 	return new Rpc(ws, closed);
 }

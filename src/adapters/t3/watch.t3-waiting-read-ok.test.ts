@@ -10,10 +10,9 @@ import { questionStates } from "../../core/items/questions.ts";
 import { heldOpen } from "../../core/ops/afk-held.ts";
 import { approval, asCardRead, card, link } from "../../testing/adapters-t3-watch-fixtures.ts";
 import { memStore } from "../../testing/store.ts";
-import { TERMINAL_CARD_STATUSES } from "./projection.ts";
+import { TERMINAL_CARD_STATUSES, waitingOf } from "./projection.ts";
 import { toState } from "./state.ts";
 import { createT3Waiting } from "./waiting.ts";
-import { waitingOf } from "./watch.ts";
 
 describe("T3 waiting read: ok: true only for a projection in the expected shape over a live socket", () => {
 	test("a malformed {} projection, and every other malformed projection shape, is ok: false", async () => {

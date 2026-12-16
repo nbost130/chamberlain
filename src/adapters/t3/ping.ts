@@ -147,15 +147,16 @@ export type RpcPingDeps = {
 	timeoutMs?: number;
 };
 
-/** Opens a connection with a deadline. One that arrives after it is closed at once, so no socket or timer lingers. */
+/** Opens a connection with a deadline, which aborts the attempt. One that arrives late all the same is closed at once, so no socket or timer lingers. */
 export function openWithin<T extends Pick<Rpc, "request"> & { ws: { close(): void } }>(
-	conn: (origin: string, token: string) => Promise<T>,
+	conn: (origin: string, token: string, signal: AbortSignal) => Promise<T>,
 	origin: string,
 	token: string,
 	ms: number,
 ) {
 	let late = false;
-	const p = conn(origin, token);
+	const attempt = new AbortController();
+	const p = conn(origin, token, attempt.signal);
 	p.then(
 		(rpc) => {
 			if (late) rpc.ws.close();
@@ -164,6 +165,7 @@ export function openWithin<T extends Pick<Rpc, "request"> & { ws: { close(): voi
 	);
 	return within(p, ms, "connect").catch((e) => {
 		late = true;
+		attempt.abort();
 		throw e;
 	});
 }
