@@ -31,8 +31,8 @@ export class WatcherReads {
 	oldCards = new Map<string, Set<string>>();
 	/** Card items the adapter skipped, already logged: one line per thread and reason. */
 	ignoredLogged = new Set<string>();
-	/** A note recovery asks the next failed wake of a thread to carry, when its retry could not be made. */
-	forced = new Map<string, string>();
+	/** A note recovery asks the next failed wake of a thread to carry, when its retry could not be made, and the key of the fire it scheduled. */
+	forced = new Map<string, { key: string; note: string }>();
 	protected readonly inspect: Inspector | undefined;
 	constructor(
 		protected readonly core: Core,

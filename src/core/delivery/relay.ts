@@ -100,6 +100,7 @@ function relayContext(d: RelayDeps): Ctx {
 		waitingOn: new Set(),
 		reported: new Set(),
 		preflightReasons: new Map(),
+		freshnessWaits: new Map(),
 		run: {
 			lockLost: false,
 			queueTail: Promise.resolve(),

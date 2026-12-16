@@ -278,7 +278,7 @@ export abstract class WatcherDrafts extends WatcherReads {
 		const forced = this.forced.get(live.id);
 		if (forced) {
 			this.forced.delete(live.id);
-			return { note: forced };
+			return { note: forced.note };
 		}
 		const recovery = this.core.recovery;
 		if (

@@ -7,6 +7,7 @@ import {
 	selectUndelivered,
 	type UndeliveredSource,
 	undeliveredConfig,
+	undeliveredPrior,
 	undeliveredSource,
 } from "../decide/undelivered.ts";
 import type { Outbox } from "../delivery/deliver.ts";
@@ -42,6 +43,7 @@ export function createUndelivered({ store, log, outbox, conf, sources, skip, now
 			const source = undeliveredSource({
 				cfg,
 				select: () => selectUndelivered(sources(), cfg.maxDurationSeconds * 1000, skip()),
+				prior: () => undeliveredPrior(store),
 			});
 			const evaluation = await evaluateSource(source);
 			outbox.commit(() => {

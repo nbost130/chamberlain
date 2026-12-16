@@ -192,6 +192,8 @@ export type Ctx = {
 	reported: Set<string>;
 	/** Most recent reported preflight reason per pending row. */
 	preflightReasons: Map<number, PrepareReason>;
+	/** Pending rows `validateWake` said wait for: how many reads in a row, for the backoff and the one log line (relay-gate.ts). */
+	freshnessWaits: Map<number, number>;
 	/** The fresh-context lane (relay-fresh-lane.ts): absent while `freshContext` is off and nothing is unresolved, which is the whole of the off path. */
 	fresh?: FreshLane;
 	/** The one POST of a row to its lane's transport. Optional target pins the generation snapshot's wake URL (B1). */

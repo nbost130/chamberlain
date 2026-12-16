@@ -87,7 +87,8 @@ describe("D: through the item system", () => {
 			store,
 			undeliveredSource({
 				cfg: UNDELIVERED_DEFAULTS,
-				select: async () => hits,
+				select: async () => ({ hits, unreadable: [] }),
+				prior: () => [],
 			}),
 			{ now: Date.parse("2026-11-15T12:35:00Z") },
 		);
@@ -96,9 +97,17 @@ describe("D: through the item system", () => {
 			undeliveredText("omar", "mcp:launch:bcdef802", "Pilot B", B_RUN.id!),
 		);
 		expect(String(first.notified[0]!.payload.text)).toContain("message delivered but the model never ran; resend");
-		const again = await runSource(store, undeliveredSource({ cfg: UNDELIVERED_DEFAULTS, select: async () => hits }), {
-			now: Date.parse("2026-11-15T12:36:00Z"),
-		});
+		const again = await runSource(
+			store,
+			undeliveredSource({
+				cfg: UNDELIVERED_DEFAULTS,
+				select: async () => ({ hits, unreadable: [] }),
+				prior: () => [],
+			}),
+			{
+				now: Date.parse("2026-11-15T12:36:00Z"),
+			},
+		);
 		expect(again.notified).toEqual([]);
 		expect(undeliveredFindings(hits)[0]!.dedupKey).toContain(B_RUN.id!);
 	});
