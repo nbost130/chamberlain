@@ -26,6 +26,7 @@ import { historyGet, readInstruction } from "./history.ts";
 import { recordingSql, schemaOnly, uncompiled } from "./internals-probe.ts";
 import { t3Meter } from "./meter.ts";
 import { messageCommand } from "./ping.ts";
+import { waitingOf } from "./projection.ts";
 import { readStewardQueue } from "./queue.ts";
 import { readRuns } from "./queue-waits-analysis.ts";
 import { findReceipt, rpcWakeLanded } from "./receipts.ts";
@@ -33,7 +34,6 @@ import { connect, fetchShellSnapshot } from "./rpc.ts";
 import { isWaitKind, toState } from "./state.ts";
 import { t3Probe } from "./steward.ts";
 import { resolveSteward } from "./transcript.ts";
-import { waitingOf } from "./watch.ts";
 
 const env = process.env;
 const on = env.CHAMBERLAIN_T3_CONTRACT === "1";

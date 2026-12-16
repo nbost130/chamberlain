@@ -1,8 +1,9 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BuilderReservations } from "./builder-reservations.ts";
+import { BuilderReservations, PENDING_LOAD_MS } from "./builder-reservations.ts";
 
 const dirs: string[] = [];
 function state(): string {
@@ -112,4 +113,61 @@ test("concurrent processes claim the same request once and then reserve against 
 	expect(same.map((result) => result.plan)).toEqual([0, 0]);
 	const different = await Promise.all([reserve("different-a"), reserve("different-b")]);
 	expect(different.map((result) => result.plan).sort()).toEqual([1, 2]);
+});
+
+test("a pending claim stops counting as load after 30 minutes and its launch can still be recovered", () => {
+	let now = 1_000_000;
+	const store = new BuilderReservations<string>(state(), () => now);
+	const { attemptId } = store.reserve("request", "worker/project", first).reservation;
+	const load = () => store.preview((held) => held.length);
+	now += PENDING_LOAD_MS;
+	expect(load()).toBe(1);
+	expect(store.outstanding()).toMatchObject([{ requestId: "request", reservedAt: 1_000_000, countsAsLoad: true }]);
+	now += 1;
+	expect(load()).toBe(0);
+	expect(
+		store.reserve("other", "worker/project", (held) => ({ ...first(), plan: `${held.length} held` })),
+	).toMatchObject({ acquired: true, reservation: { plan: "0 held" } });
+	expect(store.outstanding()).toMatchObject([
+		{ requestId: "request", attemptId, status: "pending", countsAsLoad: false },
+		{ requestId: "other", countsAsLoad: true },
+	]);
+	// A repeat replays the recorded launch under the same attempt, and does not restart the clock.
+	expect(store.reserve("request", "worker/project", first)).toMatchObject({
+		acquired: false,
+		reservation: { attemptId },
+	});
+	expect(load()).toBe(1);
+	// A launch confirmed late counts until a host snapshot shows its thread.
+	store.complete("request", attemptId, "thread");
+	expect(load()).toBe(2);
+});
+
+test("a claim made again after a release starts a new 30 minutes", () => {
+	let now = 1_000_000;
+	const store = new BuilderReservations<string>(state(), () => now);
+	store.release("request", store.reserve("request", "worker/project", first).reservation.attemptId);
+	expect(store.outstanding()).toEqual([]);
+	now += PENDING_LOAD_MS + 1;
+	store.reserve("request", "worker/project", first);
+	expect(store.preview((held) => held.length)).toBe(1);
+	expect(store.outstanding()).toMatchObject([{ reservedAt: now }]);
+});
+
+test("a database from before the age column is readable, and its claims expire 30 minutes after the upgrade", () => {
+	const dir = state();
+	new BuilderReservations<string>(dir).reserve("old", "worker/project", first);
+	const db = new Database(join(dir, "builder-reservations", "reservations.db"));
+	db.exec("ALTER TABLE builder_reservations DROP COLUMN reserved_at; DELETE FROM migrations WHERE version = 2");
+	db.close();
+	let now = Date.now() + 10 * PENDING_LOAD_MS;
+	const store = new BuilderReservations<string>(dir, () => now);
+	expect(store.preview((held) => held.length)).toBe(1);
+	expect(store.outstanding()).toMatchObject([{ requestId: "old", countsAsLoad: true }]);
+	expect(store.outstanding()[0]).not.toHaveProperty("reservedAt");
+	now = Date.now();
+	store.reserve("new", "worker/project", first);
+	expect(store.preview((held) => held.length)).toBe(2);
+	now += PENDING_LOAD_MS + 5_000;
+	expect(store.preview((held) => held.length)).toBe(0);
 });

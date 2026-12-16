@@ -61,6 +61,9 @@ export class TicketRefused extends Error {
 	}
 }
 
+/** Ends a socket now, with no closing handshake: its close event fires at once. Bun's `terminate` is not in the DOM type. */
+const drop = (ws: WebSocket) => (ws as WebSocket & { terminate(): void }).terminate();
+
 // ---- minimal Effect-RPC client over /ws -------------------------------------------------------
 export class Rpc {
 	next = 100;
@@ -79,7 +82,8 @@ export class Rpc {
 		ws.addEventListener("close", () => this.fail());
 		this.pinger = setInterval(() => {
 			try {
-				if (Date.now() - this.last > 20000) ws.close();
+				// A peer that went silent never answers a close, so `close()` would wait on it with no close event: drop the socket.
+				if (Date.now() - this.last > 20000) drop(ws);
 				else ws.send(JSON.stringify({ _tag: "Ping" }));
 			} catch {
 				this.fail();
@@ -144,7 +148,7 @@ export class Rpc {
 }
 
 /** Open an authenticated socket (ticket from a bearer token) and return the client. */
-export async function connect(origin: string, token: string): Promise<Rpc> {
+export async function connect(origin: string, token: string, handshakeMs = 15_000): Promise<Rpc> {
 	const endpoint = new URL("/api/auth/websocket-ticket", origin);
 	const t = await fetch(endpoint, {
 		method: "POST",
@@ -161,8 +165,19 @@ export async function connect(origin: string, token: string): Promise<Rpc> {
 	let done!: () => void;
 	const closed = new Promise<void>((r) => (done = r));
 	await new Promise<void>((res, rej) => {
-		ws.addEventListener("open", () => res());
-		ws.addEventListener("error", () => rej(new RpcDisconnected("ws error")));
+		// A handshake never answered is dropped here: no caller holds this socket yet, and the watcher opens another on each retry.
+		const timer = setTimeout(() => {
+			rej(new RpcDisconnected("ws handshake timed out"));
+			drop(ws);
+		}, handshakeMs);
+		ws.addEventListener("open", () => {
+			clearTimeout(timer);
+			res();
+		});
+		ws.addEventListener("error", () => {
+			clearTimeout(timer);
+			rej(new RpcDisconnected("ws error"));
+		});
 	});
 	ws.addEventListener("close", done);
 	return new Rpc(ws, closed);

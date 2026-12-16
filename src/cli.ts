@@ -56,7 +56,8 @@ const ABOUT: Record<CommandName, string> = {
 	ask: "put one question on the decision queue ('<json>' or - for stdin)",
 	note: "a thread's report to the Steward, held for its next idle moment: --from <title> [--thread <id>] [--server <name>] '<text>' (or - for stdin)",
 	decisions: "decisions repost: post the pinned Decisions view again in its thread (the view key only; no question)",
-	models: "models import | selection <role> | confirm | release: model selection and builder placement",
+	models:
+		"models import | selection <role> | confirm | release | reservations [release <request-id>]: model selection and builder placement",
 	afk: "away mode and the held ledger: enter|status|hold|held|note|close|close-card|brief|exit",
 	loops:
 		"Steward open-loops ledger: list [--json]|set <key> <summary> [--rounds <n>] [--owner <who>]|close <key> [how]|cutover",

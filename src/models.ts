@@ -106,10 +106,36 @@ async function selection(role: LaunchRole, args: string[]) {
 	return planBuilder({ t3Environments, role, conf: CONF, profile, models, project, reservations, binding, requestId });
 }
 
+/** The claims still open, or one pending claim released by its request ID alone. */
+function reservationsCommand(args: string[]) {
+	const store = new BuilderReservations<BuilderPlan>(STATE);
+	const rows = store.outstanding();
+	const [verb, requestId] = args;
+	if (!args.length) {
+		const listed = rows.map(({ plan, scope: _scope, reservedAt, binding, ...row }) => {
+			const [role, project] = JSON.parse(binding) as string[];
+			const ageMinutes = reservedAt === undefined ? null : Math.floor((Date.now() - reservedAt) / 60_000);
+			return { ...row, role, project, server: plan.server, ageMinutes };
+		});
+		console.log(JSON.stringify(listed, null, 2));
+		return;
+	}
+	if (verb !== "release" || !requestId || args.length !== 2)
+		throw Error("usage: models reservations [release <request-id>]");
+	const row = rows.find((r) => r.requestId === requestId);
+	if (!row) throw Error(`no outstanding builder reservation ${requestId}`);
+	store.release(requestId, row.attemptId);
+	console.log(`Released builder reservation ${requestId} on ${row.plan.server}`);
+}
+
 export async function main(argv = process.argv.slice(2)) {
 	const [action, server, ...extra] = argv;
 	if (action === "selection" && server && isLaunchRole(server)) {
 		console.log(JSON.stringify(await selection(server, extra)));
+		return;
+	}
+	if (action === "reservations") {
+		reservationsCommand(argv.slice(1));
 		return;
 	}
 	const [attemptId, threadId] = extra;
@@ -123,7 +149,7 @@ export async function main(argv = process.argv.slice(2)) {
 	}
 	if (action !== "import" || !server || extra.some((v) => v !== "--dry-run"))
 		throw Error(
-			`usage: models import <configured-server> [--dry-run] | models selection <${LAUNCH_ROLES.join("|")}> [--project <project> --request-id <id>|--explain] | models confirm <request-id> <attempt-id> <thread-id> | models release <request-id> <attempt-id>`,
+			`usage: models import <configured-server> [--dry-run] | models selection <${LAUNCH_ROLES.join("|")}> [--project <project> --request-id <id>|--explain] | models confirm <request-id> <attempt-id> <thread-id> | models release <request-id> <attempt-id> | models reservations [release <request-id>]`,
 		);
 	const dryRun = extra.includes("--dry-run");
 	console.log(
