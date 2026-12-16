@@ -118,7 +118,7 @@ export function useCoreEngineExtraFixtures(makeEngine: (d: EngineDeps) => Engine
 			fake.emit({ kind: "state", thread: thread(id, "running", { latestRunId: runId, ...over }) });
 			fake.emit({ kind: "state", thread: thread(id, "failed", { latestRunId: runId, ...over }) });
 		};
-		return { fake, events, asked, judgeCalls, until, failRun, store, quiet: (ms = 120) => Bun.sleep(ms) };
+		return { fake, engine, events, asked, judgeCalls, until, failRun, store, quiet: (ms = 120) => Bun.sleep(ms) };
 	}
 
 	const waitingOn = (r: ReturnType<typeof rig>, id: string, req: string) => {

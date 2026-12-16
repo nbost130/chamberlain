@@ -44,7 +44,7 @@ async function api(path, body) {
 	if (r.status === 401) { location.reload(); throw new Error("this page needs its link"); }
 	let j;
 	try { j = await r.json(); } catch (e) { throw new Error(r.ok ? `unreadable reply: ${e.message}` : `HTTP ${r.status}`); }
-	if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+	if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
 	return j;
 }
 let toastTimer;
@@ -64,8 +64,11 @@ function parseRoute() {
 function go(path, replace) { (replace ? history.replaceState : history.pushState).call(history, {}, "", path); load(); }
 window.addEventListener("popstate", load);
 
-async function load() {
+// `opts.keep` (a reload nobody asked for: the page came back into view, a snooze ran out) keeps the selected item or ruling by its id, not its
+// place, and puts the cursor back in the field being typed in. popstate passes its event here, which has no `keep`.
+async function load(opts) {
 	const r = parseRoute();
+	const keep = opts?.keep ? selectedId() : undefined;
 	try {
 		if (r.route === "rulings") {
 			const j = await api("/api/rulings");
@@ -90,7 +93,53 @@ async function load() {
 			S.sel = Math.min(S.sel, Math.max(0, visible().length - 1));
 		}
 	} catch (e) { toast(`Could not load: ${e.message}`, true); }
+	if (keep) reselect(keep);
+	const typed = opts?.keep ? typingNow() : undefined;
 	render();
+	if (typed) retype(typed);
+}
+
+// ---- staying current ----
+// The page reads the queue again when it comes back into view (a phone's home-screen app resumed hours later, a tab brought forward, a page
+// restored from the back-forward cache) and when an answer is refused with 409 (settled elsewhere). No timer: each read redraws the whole page,
+// which would close an open Details, reset a scrolled list and stop a playing demo video under someone looking at it.
+const selectedId = () => (S.route === "rulings" ? rvisible()[S.rsel]?.id : current()?.id);
+function reselect(id) {
+	if (S.route === "rulings") { const k = rvisible().findIndex((x) => x.id === id); if (k >= 0) S.rsel = k; return; }
+	const k = visible().findIndex((i) => i.id === id);
+	if (k >= 0) S.sel = k;
+}
+// The text field being typed in, if any: which one, for which item, its text and where the cursor is. The text itself is also in S (note,
+// wording, rwording, the batch's wording), so a redraw writes it back; only the custom snooze time lives in the field alone.
+function typingNow() {
+	const el = document.activeElement;
+	if (!el || !(el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type !== "radio" && el.type !== "checkbox"))) return undefined;
+	const bw = el.dataset?.bwording;
+	const sel = el.id ? `#${el.id}` : bw ? `[data-bwording="${bw.replace(/["\\]/g, "\\$&")}"]` : undefined;
+	return sel && { sel, owner: selectedId(), value: el.value, start: el.selectionStart, end: el.selectionEnd, scroll: el.scrollTop };
+}
+function retype(t) {
+	if (selectedId() !== t.owner) return; // the item it was typed for is no longer the one shown
+	const el = app.querySelector(t.sel);
+	if (!el) return;
+	if (el.value !== t.value) el.value = t.value;
+	el.focus();
+	try { el.setSelectionRange(t.start, t.end); } catch { /* a date-time field has no text cursor */ }
+	el.scrollTop = t.scroll;
+}
+let refreshing = false;
+async function refresh() {
+	if (S.busy || refreshing) return; // an action in flight reads the queue itself when it is done
+	refreshing = true;
+	try { await load({ keep: true }); } finally { refreshing = false; }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
+window.addEventListener("pageshow", (ev) => { if (ev.persisted) refresh(); });
+// A refused action: a 409 means the item or card was settled elsewhere, so read the queue again and it leaves the page; otherwise redraw.
+const conflict = (err) => err?.status === 409;
+function failed(err) {
+	toast(err.message, true);
+	if (conflict(err)) load(); else render();
 }
 
 // ---- queue ----
@@ -99,7 +148,7 @@ let returnTimer;
 function scheduleReturn() {
 	clearTimeout(returnTimer);
 	const next = S.snoozed.map((i) => Date.parse(i.snooze?.until)).filter(Number.isFinite).sort((a, b) => a - b)[0];
-	if (next !== undefined) returnTimer = setTimeout(load, Math.min(Math.max(next - Date.now() + 1000, 1000), 2147483000));
+	if (next !== undefined) returnTimer = setTimeout(refresh, Math.min(Math.max(next - Date.now() + 1000, 1000), 2147483000));
 }
 // An approval, a secret and a card pointer are always urgent, whatever their `urgent` field says (questions.ts alwaysUrgent).
 // A flagged risk declaration (the server's riskView, src/core/items/risk.ts) is always urgent too: the flag only ever adds urgency.
@@ -394,7 +443,7 @@ async function answerCurrent() {
 		await load();
 		const next = current();
 		if (onItem) go(next ? `/item/${next.id}` : "/", true);
-	} catch (e) { S.busy = false; toast(e.message, true); render(); }
+	} catch (e) { S.busy = false; failed(e); }
 }
 // Direction, Dismiss and Snooze each leave the queue the way an answer does. On a phone the item screen goes on to the next one.
 async function afterSettle(onItem) {
@@ -419,7 +468,7 @@ async function settleCurrent(kind) {
 		if (!S.ideaTab) S.done++;
 		toast(kind === "direction" ? `Direction sent on “${i.title}”. The Steward reads your note; no option was chosen.` : `Dismissed “${i.title}”. It is off the queue and nothing was answered.`);
 		await afterSettle(S.route === "item");
-	} catch (e) { S.busy = false; toast(e.message, true); render(); }
+	} catch (e) { S.busy = false; failed(e); }
 }
 async function snoozeCurrent(at) {
 	const i = current();
@@ -430,7 +479,7 @@ async function snoozeCurrent(at) {
 		delete S.panel[i.id];
 		toast(`Snoozed “${i.title}” until ${when(r.until)}. It comes back by itself.`);
 		await afterSettle(S.route === "item");
-	} catch (e) { S.busy = false; toast(e.message, true); render(); }
+	} catch (e) { S.busy = false; failed(e); }
 }
 // A custom time is read in this browser's own time zone; the server checks it is ahead of now and within a year.
 function snoozeCustom() {
@@ -440,12 +489,12 @@ function snoozeCustom() {
 	snoozeCurrent(at);
 }
 async function unsnooze(id) {
-	try { await api(`/api/items/${encodeURIComponent(id)}/unsnooze`, {}); toast("Back on the active list."); await load(); } catch (e) { toast(e.message, true); }
+	try { await api(`/api/items/${encodeURIComponent(id)}/unsnooze`, {}); toast("Back on the active list."); await load(); } catch (e) { failed(e); }
 }
 async function notNow() {
 	const i = current();
 	if (!i) return;
-	try { await api(`/api/items/${encodeURIComponent(i.id)}/not-now`, {}); toast("Moved to the end of the queue."); await load(); } catch (e) { toast(e.message, true); }
+	try { await api(`/api/items/${encodeURIComponent(i.id)}/not-now`, {}); toast("Moved to the end of the queue."); await load(); } catch (e) { failed(e); }
 }
 // Accept all opens a review first: each item's recommended answer, and for each one that proposes a ruling, the offer to save it with its
 // wording and scope. Nothing is saved unless its box is ticked. Only-you items and secrets never batch.
@@ -493,7 +542,7 @@ async function batchGo() {
 		toast(`Accepted ${r.answered.length}.${saved ? ` Saved ${saved} ruling${saved === 1 ? "" : "s"}.` : ""}${r.skipped.length ? ` Left ${r.skipped.length} for you.` : ""}`);
 		S.busy = false;
 		await load();
-	} catch (e) { S.busy = false; toast(e.message, true); render(); }
+	} catch (e) { S.busy = false; failed(e); }
 }
 
 // ---- cards waiting in other threads ----
@@ -535,7 +584,7 @@ async function cardAct(act, id) {
 			delete S.carm[id];
 			S.cards = S.cards.filter((x) => x.id !== id);
 			toast("Dismissed from these views. The thread request is unchanged.");
-		} catch (e) { toast(e.message, true); } finally { delete S.cbusy[id]; render(); }
+		} catch (e) { toast(e.message, true); if (conflict(e)) load(); } finally { delete S.cbusy[id]; render(); }
 		return;
 	}
 	const choice = c ? cardPick(c) : -1;
@@ -554,7 +603,7 @@ async function cardAct(act, id) {
 			S.cards = S.cards.filter((x) => x.id !== id);
 			toast(`${r.choice || "Answered"}. It goes to its thread.`);
 		}
-	} catch (e) { delete S.carm[id]; toast(e.message, true); } finally { delete S.cbusy[id]; render(); }
+	} catch (e) { delete S.carm[id]; toast(e.message, true); if (conflict(e)) load(); } finally { delete S.cbusy[id]; render(); }
 }
 
 // ---- rulings ----
@@ -632,7 +681,7 @@ async function rulingAct(action) {
 		delete S.rscope[r.id];
 		toast({ confirm: `${r.id} confirmed and in force.`, edit: `${r.id} wording saved.`, scope: `${r.id} now applies to ${scopeLabel(scope ?? r.scope)}.`, once: `${r.id} settled its one case and is no longer a ruling.`, retire: `${r.id} retired.` }[action]);
 		await load();
-	} catch (e) { toast(e.message, true); }
+	} catch (e) { failed(e); }
 }
 
 function render() { if (S.route === "rulings") renderRulings(); else renderQueue(); }

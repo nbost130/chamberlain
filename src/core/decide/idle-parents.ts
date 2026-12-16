@@ -84,13 +84,16 @@ const RANK: Record<string, number> = { escalate: 0, nudge: 1, unknown: 2 };
 /** What the check holds as items, open or resolved. */
 export type PriorFinding = { dedupKey: string; text: string; resolved?: boolean };
 
-/** The check's items as `PriorFinding`s. */
-export const idlePrior = (store: Pick<Store, "items">): PriorFinding[] =>
-	store.items.list({ source: IDLE_PARENTS_SOURCE }).map((i) => ({
+/** One item source's items as `PriorFinding`s. */
+export const priorOf = (store: Pick<Store, "items">, source: string): PriorFinding[] =>
+	store.items.list({ source }).map((i) => ({
 		dedupKey: i.dedupKey,
 		text: String(i.payload.text ?? i.dedupKey),
 		resolved: i.status === "resolved",
 	}));
+
+/** The check's items as `PriorFinding`s. */
+export const idlePrior = (store: Pick<Store, "items">): PriorFinding[] => priorOf(store, IDLE_PARENTS_SOURCE);
 
 /** Open (triggered or acknowledged) idle-parents findings, for a Steward hand-off replay. */
 export const openIdleParents = (store: Pick<Store, "items">): PriorFinding[] =>
@@ -201,7 +204,11 @@ function reportedThreads({
 	return out;
 }
 
-function keptOpen(
+/**
+ * The open findings (keys `<server>:<threadId>:...`) of threads that could not be read, re-reported as they were, so a failed read
+ * keeps them open instead of resolving them. Shared by every check that reads threads one by one (idle-parents, undelivered-message).
+ */
+export function keptOpen(
 	unreadable: IdleSelection["unreadable"],
 	prior: readonly PriorFinding[],
 	out: readonly Finding[],
