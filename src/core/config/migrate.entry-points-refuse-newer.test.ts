@@ -55,6 +55,18 @@ describe("entry points refuse a newer schema with exit code 3", () => {
 		expect(d.code).toBe(3);
 		expect(d.err).toContain("newer Chamberlain");
 	});
+	test("a bad models section is a clean refusal, exit 2 and one line, not a stack trace", async () => {
+		const w = world();
+		put(`${w.conf}/config.json`, JSON.stringify({ schemaVersion: 1, models: { steward: { adapter: "nope" } } }));
+		for (const script of ["../ops/afk.ts", "../../daemon.ts"]) {
+			const r = await run(script, w, ...(script.includes("afk") ? ["held"] : []));
+			expect([script, r.code, r.err]).toEqual([
+				script,
+				2,
+				"chamberlain: models.steward: pinned threads require the t3 adapter\n",
+			]);
+		}
+	});
 	test("migrate.ts upgrades an old config directory from the command line", async () => {
 		const w = world();
 		oldInstall(w);

@@ -83,10 +83,32 @@ describe("a launch whose outcome is lost is not launched twice", () => {
 		expect(stateOf(r).investigations[0]).toMatchObject({ status: "closed", closedBy: "launch-failed" });
 		expect(stateOf(r).investigations[0]?.brief).toBeUndefined();
 		expect(r.logs.map((l) => l.event)).toEqual(["overhead-checked", "overhead-error"]);
+		expect(r.logs[1]?.fields.error).toEqual(expect.stringContaining("launch selection unavailable; nothing launched"));
 		r.t3.refuse = false;
 		r.advance(25 * HOUR);
 		await r.tick();
 		expect(stateOf(r).investigations.at(-1)).toMatchObject({ status: "open" });
+	});
+
+	test("a launch or reconcile error is logged as its redacted text, never the raw Error (which serialises as {} or with its URL)", async () => {
+		const r = rig({ cfg: quick() });
+		const fetchFailure = () =>
+			Object.assign(Error("Unable to connect to https://t3.example.test/rpc?token=SECRET"), {
+				path: "https://t3.example.test/rpc?token=SECRET",
+			});
+		r.t3.investigator.launch = async () => {
+			throw fetchFailure();
+		};
+		r.t3.investigator.inspect = async () => {
+			throw fetchFailure();
+		};
+		await r.tick();
+		r.advance(2 * HOUR);
+		await r.tick();
+		const errors = r.logs.filter((l) => l.event === "overhead-error").map((l) => l.fields);
+		expect(errors.map((f) => f.stage)).toEqual(["launch-unconfirmed", "reconcile"]);
+		for (const f of errors) expect(f.error).toBe("Error: Unable to connect to <url>");
+		expect(JSON.stringify(r.logs)).not.toContain("SECRET");
 	});
 
 	test("with no investigator configured the crossing reserves nothing: there is no thread to reconcile a reservation against", async () => {

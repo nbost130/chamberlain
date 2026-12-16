@@ -60,7 +60,7 @@ After a migration a secret is read only from `secrets/`: a file written at the o
 
 **Scalar keys.** Each can be overridden by an environment variable, and **one rule names it: `CHAMBERLAIN_` + the key in UPPER_SNAKE_CASE**
 (`stallMs` is `CHAMBERLAIN_STALL_MS`, `t3StateDb` is `CHAMBERLAIN_T3_STATE_DB`). The environment wins, then `config.json`, then the default.
-A number that is not usable (`CHAMBERLAIN_MAX_ATTEMPTS=soon`) is ignored, not read as zero. A list is comma-separated, and a switch is `1` (on) or `0` (off): any other value is ignored.
+A blank variable (`CHAMBERLAIN_GH=`) is unset, whatever its kind. A number that is not usable (`CHAMBERLAIN_MAX_ATTEMPTS=soon`) is ignored, not read as zero. A list is comma-separated, and a switch is `1` (on) or `0` (off): any other value is ignored. An ignored variable is named once on stderr (never its value), and `chamberlain config show` names it beside its key.
 
 | Key | Environment | Default | Meaning |
 | --- | --- | --- | --- |

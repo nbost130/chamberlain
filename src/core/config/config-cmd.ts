@@ -148,7 +148,7 @@ function settingLines(conf: string, env: Record<string, string | undefined>): st
 		if (src === "default") continue;
 		const e = env[envName(k)];
 		const v = src.startsWith("env ") ? e : (configValue(conf, k)?.value as unknown);
-		out.push(`  ${k.padEnd(22)} ${JSON.stringify(v)}   (${src})`);
+		out.push(`  ${k.padEnd(22)} ${v === undefined ? "(default)" : JSON.stringify(v)}   (${src})`); // a default shows only beside an ignored variable
 	}
 	return out;
 }

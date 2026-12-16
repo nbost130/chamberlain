@@ -200,8 +200,8 @@ export function parseConfigDoc(raw: unknown): Record<string, unknown> {
 	checkSchemaVersion(raw.schemaVersion);
 	for (const k of Object.keys(raw)) checkKey(raw, k);
 	checkThreads(raw.threads);
-	const models = parseModels(raw.models);
 	try {
+		const models = parseModels(raw.models);
 		checkBuilderProfiles(raw, models);
 		const steward = models.steward;
 		parseOverhead(raw.overhead, steward?.adapter === "t3" ? steward.model : undefined);
