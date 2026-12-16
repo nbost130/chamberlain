@@ -120,6 +120,17 @@ describe("createRpcCommandSend", () => {
 			text: "x",
 		});
 		expect(conflict.kind).toBe("failed");
+		// T3's own reason is what is logged, not the head of the wire envelope (which cut it off)
+		const busy =
+			"The current session is still running background agents or commands, and a fresh session would end them.";
+		const refusal = exitOf({ name: "OrchestratorCommandRejectedError", message: busy }, { commandId: id });
+		expect(
+			await via(() => Promise.reject(new RpcFailure(`rpc failure: ${JSON.stringify(refusal)}`, refusal)))({
+				seed,
+				threadId: "th",
+				text: "x",
+			}),
+		).toEqual({ kind: "failed", detail: `T3 refused: ${busy}` });
 		// the words in a plain error are no proof
 		const words = await via(() => Promise.reject(new RpcFailure(`rpc failure: ${REJECTED}`)))({
 			seed,

@@ -9,7 +9,7 @@ import {
 	redact,
 	within,
 } from "./ping.ts";
-import { type CommandAnswer, previouslyRejected } from "./rejection.ts";
+import { type CommandAnswer, previouslyRejected, refusalReason } from "./rejection.ts";
 import { connect, RpcFailure } from "./rpc.ts";
 
 /**
@@ -35,9 +35,10 @@ export function createRpcCommandSend(
 				closePing(rpc);
 			}
 		} catch (e) {
-			if (e instanceof RpcFailure && previouslyRejected(e.exit, command.commandId as string, command.type as string))
-				return { kind: "rejected" };
-			return { kind: "failed", detail: redact(String(e), [token]).slice(0, 200) };
+			const [id, type] = [command.commandId as string, command.type as string];
+			if (e instanceof RpcFailure && previouslyRejected(e.exit, id, type)) return { kind: "rejected" };
+			const why = e instanceof RpcFailure ? refusalReason(e.exit, id, type) : undefined;
+			return { kind: "failed", detail: redact(why ? `T3 refused: ${why}` : String(e), [token]).slice(0, 200) };
 		}
 	};
 }
