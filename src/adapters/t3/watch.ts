@@ -14,7 +14,7 @@ import { failedRead } from "../../core/ops/history.ts";
 import { compatWarning, readEnvironment, T3_TESTED } from "./compat.ts";
 import { failureOf, lookOf } from "./failure.ts";
 import { historyGet, lastCompletedText, readWhenConnected } from "./history.ts";
-import { openWithin, within } from "./ping.ts";
+import { openWithin } from "./ping.ts";
 import { readPrincipalLastWrite } from "./principal.ts";
 import { checkProjection, isObject, type Projection, waitingOf } from "./projection.ts";
 import { connect, fetchShellSnapshot, type Rpc } from "./rpc.ts";
@@ -84,8 +84,14 @@ export class T3Link {
 	): Promise<number | undefined> {
 		const token = this.token();
 		if (!token) throw Error(`no ${this.srv.tokenFile}`);
-		const conn = await openWithin(connect, this.srv.origin, token, this.deadlines.connectMs);
-		const onAbort = () => conn.ws.close();
+		const open = (origin: string, t: string, deadline: AbortSignal) =>
+			connect(origin, t, AbortSignal.any([signal, deadline]));
+		const conn = await openWithin(open, this.srv.origin, token, this.deadlines.connectMs);
+		const onAbort = () => conn.drop();
+		if (signal.aborted) {
+			onAbort();
+			return afterSequence;
+		}
 		signal.addEventListener("abort", onAbort, { once: true });
 		this.rpc = conn;
 		sink.connected(true);
@@ -127,6 +133,7 @@ export class T3Link {
 					seq = await this.session(sink, signal, seq);
 					if (Date.now() - before > 30000) delay = 500;
 				} catch (e) {
+					if (signal.aborted) break;
 					sink.log("session-error", { server: this.srv.name, error: e instanceof Error ? e.message : String(e) });
 				}
 				if (signal.aborted) break;
@@ -176,11 +183,8 @@ export class T3Link {
 
 	/** The socket can stay up while one read is never answered, and the caller's queue would wait behind it. */
 	private readProjection(rpc: Rpc, threadId: string): Promise<unknown> {
-		return within(
-			rpc.request("orchestration.getThreadProjection", { threadId }),
-			this.deadlines.projectionMs,
-			"projection read",
-		);
+		const deadline = { ms: this.deadlines.projectionMs, what: "projection read" };
+		return rpc.request("orchestration.getThreadProjection", { threadId }, deadline);
 	}
 
 	readonly inspector: Inspector = {

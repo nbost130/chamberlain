@@ -6,12 +6,9 @@ import type { CardThreadRead } from "../core/items/card-reconcile.ts";
 
 export const approval = { type: "approval_request", status: "waiting", requestId: "a1", label: "deploy" };
 
-export const link = (
-	request: (tag: string, payload: unknown) => Promise<unknown>,
-	deadlines?: ConstructorParameters<typeof T3Link>[2],
-) => {
+export const link = (request: (tag: string, payload: unknown) => Promise<unknown>) => {
 	const server = { name: "main", adapter: "t3", origin: "http://127.0.0.1:1", tokenFile: "read-token" } as const;
-	const l = new T3Link({} as AdapterEnv, server, deadlines);
+	const l = new T3Link({} as AdapterEnv, server);
 	l.rpc = { request } as unknown as Rpc;
 	return l;
 };
