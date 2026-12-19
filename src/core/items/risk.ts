@@ -18,12 +18,17 @@ const APPROVAL_TAG = /^\s*(approval|release|deploy|review)\s*$/i;
 const PR_URL = /https?:\/\/[^\s)>\]]+\/(?:pull|pulls|merge_requests)\/\d+/i;
 const PR_TITLE = /\b(?:PR|pull request|MR|merge request)\s*#\d+/i;
 
-// A PR or a ref: "PR 12", "#12", "owner/repo#12", "v0.7", main or master, a branch under a usual prefix, or a commit SHA.
+// An environment is a ref only when it ends the ask or hands on to the next word ("deploy staging?", "deploy staging to production", "deploy
+// production now"), never as an adjective: "the production budget", "a production-ready icon", "non-prod".
+const ENV = String.raw`(?<![\w-])(?:staging|production|prod)(?![\w-])(?=\s*(?:[?.!,;:)]|$|(?:to|into|and|now|today|tonight|tomorrow|first|please|next|is|ready|be|get)\b))`;
+// A PR or a ref: "PR 12", "pull request number 12", "#12", "owner/repo#12", "v0.7", main or master, an environment, a branch under a usual
+// prefix, or a commit SHA.
 const REF = [
-	String.raw`(?:PR|pull request|MR|merge request)\s*#?\d+`,
+	String.raw`(?:PR|pull request|MR|merge request)(?:\s+(?:number|no\.?))?\s*#?\d+`,
 	String.raw`(?:[\w.-]+/[\w.-]+)?#\d+`,
 	String.raw`v\d+(?:\.\d+)*`,
 	"main|master",
+	ENV,
 	String.raw`(?:feat|feature|fix|chore|refactor|docs|release|hotfix|steward)/[\w./-]+`,
 	String.raw`(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}`,
 ].join("|");
@@ -40,22 +45,41 @@ const ASKS_OF = new RegExp(
 	"i",
 );
 
+// A clause that only sets the scene ("After we merge PR #179, ..."): what follows its comma is the question, and what it names is background.
+const SCENE =
+	/^\s*(?:[-*•]\s+)?(?:after|before|once|when(?!\s+(?:should|can|could|do|does|did|will|would|shall|may|might|are|is)\b)|whenever|if|until|since|because|while|now that|given that|assuming)\b[^,]*,\s*/i;
+
+const NAMES_REF = new RegExp(String.raw`(?<![\w/-])(?:${REF})(?![\w/-])`, "i");
+const ASKS_IT = /\b(?:merge|approve|release|deploy)\b[^?]*\b(?:it|this|that|them)\b/i;
+
+/**
+ * What a sentence asks once its scene-setting clause is set aside. A clause that names the PR or ref stays when the question only says what to
+ * do with "it": "Once PR #179 is green, should we merge it?".
+ */
+function question(s: string): string {
+	const m = SCENE.exec(s);
+	if (!m) return s;
+	const rest = s.slice(m[0].length);
+	return NAMES_REF.test(m[0]) && ASKS_IT.test(rest) ? s : rest;
+}
+
 /**
  * Pure: whether the title, or a question in the context (a sentence ending "?"), asks outright to merge, approve, release or deploy a PR
- * or ref. Statements in the context are background and never count.
+ * or ref. Statements in the context are background and never count, and neither does a scene-setting clause in front of the real question.
  */
 function asksOutright(q: { title?: string | undefined; context?: string | undefined }): boolean {
 	const plain = (s: string) => s.replace(/[`*"']/g, "");
 	const questions = (q.context ?? "")
-		.split(/\n|(?<=[.?!])\s+/)
+		.split(/\n|(?<=[.?!])(?<!\bno\.)\s+/i)
 		.map(plain)
 		.filter((s) => /\?[\s)\]]*$/.test(s));
-	return [plain(q.title ?? ""), ...questions].some((s) => ASKS_TO.test(s) || ASKS_OF.test(s));
+	return [plain(q.title ?? ""), ...questions].map(question).some((s) => ASKS_TO.test(s) || ASKS_OF.test(s));
 }
 
 /**
  * Pure: whether a question is an approval and so needs a risk declaration: its tag is Approval, Release, Deploy or Review, it points at
- * a pull request (a PR address in its title, context, details or a link, or "PR #n" in its title), or it asks outright (`asksOutright`).
+ * a pull request (a PR address in its title, context, details or a link, or "PR #n" in its title, past any scene-setting clause), or it asks
+ * outright (`asksOutright`).
  */
 export function isApprovalAsk(q: {
 	tag?: string | undefined;
@@ -68,7 +92,7 @@ export function isApprovalAsk(q: {
 }
 
 function pointsAtPr(q: Parameters<typeof isApprovalAsk>[0]): boolean {
-	if (PR_TITLE.test(q.title ?? "")) return true;
+	if (PR_TITLE.test(question((q.title ?? "").replace(/[`*"']/g, "")))) return true;
 	return [q.title, q.context, q.details, ...(q.evidence ?? []).map((e) => e.url)].some(
 		(s) => typeof s === "string" && PR_URL.test(s),
 	);

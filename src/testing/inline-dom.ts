@@ -74,6 +74,7 @@ export class El {
 		return x;
 	}
 	insertBefore(x: El, ref?: El) {
+		x.remove(); // a node in the page is moved, never copied, as the real DOM does
 		x.parent = this;
 		const i = ref ? this.children.indexOf(ref) : -1;
 		i < 0 ? this.children.push(x) : this.children.splice(i, 0, x);
