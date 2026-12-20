@@ -20,6 +20,7 @@ const LOAD: Record<CommandName, () => Promise<Tool>> = {
 	decisions: () => import("./decisions.ts"),
 	afk: () => import("./core/ops/afk.ts"),
 	loops: () => import("./core/ops/loops-cli.ts"),
+	reported: () => import("./core/ops/reported-cli.ts"),
 	decided: () => import("./core/ops/decided.ts"),
 	ruling: () => import("./core/ops/ruling.ts"),
 	rulings: () => import("./core/ops/rulings-cli.ts"),
@@ -61,6 +62,8 @@ const ABOUT: Record<CommandName, string> = {
 	afk: "away mode and the held ledger: enter|status|hold|held|note|close|close-card|brief|exit",
 	loops:
 		"Steward open-loops ledger: list [--json]|set <key> <summary> [--rounds <n>] [--owner <who>]|close <key> [how]|cutover",
+	reported:
+		"cross-tick already-reported ledger: check|record|ack|list (--source <src> --policy escalating|on-change|daily|once --mode shadow|live)",
 	decided: "log a self-answer, or list the last ones",
 	ruling: "propose a ruling, record one stated in chat, change its scope, or list them",
 	rulings:

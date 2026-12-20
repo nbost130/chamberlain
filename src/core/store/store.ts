@@ -10,6 +10,7 @@
  * through the store inside `tx` commits together or not at all, across processes (the file is opened in WAL mode with a
  * busy timeout, and a transaction takes the write lock when it starts).
  */
+import type { NotificationReason } from "../items/notification.ts";
 import type { Butler } from "../ops/butler.ts";
 import type { Ruling } from "../ops/rulings.ts";
 import type { StewardSql } from "./sqlite-steward.ts";
@@ -63,6 +64,11 @@ export type Item = {
 	/** Shadow mode: notifications that would have gone out. Kept apart, so going live never counts one as sent. */
 	shadowNotificationCount: number;
 	shadowNextNotificationAt: number | null;
+	/** Signature of the content last reported (live vs shadow kept apart). */
+	reportedSig: string | null;
+	shadowReportedSig: string | null;
+	lastReportedAt: number | null;
+	shadowLastReportedAt: number | null;
 	subject: Subject | null;
 	payload: Record<string, unknown>;
 };
@@ -80,9 +86,20 @@ export type Observation = {
 	repeat?: RepeatPolicy;
 	/** A new item is learned silently: it starts acknowledged and notifies nobody. */
 	baseline?: boolean;
+	/** Canonical signature of material fields; paired with `rearmOnChange` to fire immediately on change. */
+	contentSig?: string;
+	/** Re-arm immediately when `contentSig` differs from the last reported signature. */
+	rearmOnChange?: boolean;
 	now?: number;
 };
-export type Observed = { item: Item; created: boolean; reopened: boolean; notify: boolean; wouldNotify: boolean };
+export type Observed = {
+	item: Item;
+	created: boolean;
+	reopened: boolean;
+	notify: boolean;
+	wouldNotify: boolean;
+	reason: NotificationReason;
+};
 export type ItemFilter = { source?: string; kind?: string; status?: ItemStatus | ItemStatus[]; subject?: Subject };
 
 interface ItemStore {
@@ -92,6 +109,8 @@ interface ItemStore {
 	 * writer of the notification columns.
 	 */
 	observe(o: Observation): Observed;
+	/** Read-only evaluation through `decideNotification` without mutating the database. */
+	preview(o: Observation): Omit<Observed, "item"> & { item: Item | undefined };
 	get(source: string, dedupKey: string): Item | undefined;
 	list(f?: ItemFilter): Item[];
 	/** Moves an item to resolved (idempotent), merging `patch` into its payload. Returns it, or undefined when there is none. */

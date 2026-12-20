@@ -725,6 +725,19 @@ CREATE TRIGGER rulings_retired_reason_update BEFORE UPDATE OF retired_reason, re
 BEGIN SELECT RAISE(ABORT, 'retired_reason must be superseded, duplicate, expired or until-closed, on a retired row'); END;
 `,
 	},
+	{
+		version: 24,
+		name: "reported content signature tracking",
+		sql: `
+-- Cross-tick "already reported" ledger on the one item system: tracks the last reported content signature
+-- and timestamp separately for live vs shadow mode so unchanged items suppress per RepeatPolicy while
+-- material content changes re-arm immediately.
+ALTER TABLE items ADD COLUMN reported_sig TEXT;
+ALTER TABLE items ADD COLUMN shadow_reported_sig TEXT;
+ALTER TABLE items ADD COLUMN last_reported_at INTEGER;
+ALTER TABLE items ADD COLUMN shadow_last_reported_at INTEGER;
+`,
+	},
 ];
 const lastMigration = MIGRATIONS.at(-1);
 if (!lastMigration) throw Error("MIGRATIONS lists no migration");

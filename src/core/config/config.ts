@@ -45,6 +45,7 @@ export const COMMANDS = {
 	decisions: "src/decisions.ts",
 	afk: "src/core/ops/afk.ts",
 	loops: "src/core/ops/loops-cli.ts",
+	reported: "src/core/ops/reported-cli.ts",
 	decided: "src/core/ops/decided.ts",
 	ruling: "src/core/ops/ruling.ts",
 	rulings: "src/core/ops/rulings-cli.ts",

@@ -18,6 +18,10 @@ const toItem = (r: Row): Item => ({
 	nextNotificationAt: (r.next_notification_at as number | null) ?? null,
 	shadowNotificationCount: r.shadow_notification_count as number,
 	shadowNextNotificationAt: (r.shadow_next_notification_at as number | null) ?? null,
+	reportedSig: (r.reported_sig as string | null) ?? null,
+	shadowReportedSig: (r.shadow_reported_sig as string | null) ?? null,
+	lastReportedAt: (r.last_reported_at as number | null) ?? null,
+	shadowLastReportedAt: (r.shadow_last_reported_at as number | null) ?? null,
 	subject:
 		r.subject_kind === null || r.subject_kind === undefined
 			? null
@@ -57,7 +61,7 @@ type ItemAt = { id: unknown; mode: string; now: number };
 
 function reopenItem(c: Db, o: Observation, { id, mode, now }: ItemAt): void {
 	c.run(
-		"UPDATE items SET state = ?, mode = ?, kind = ?, first_seen = ?, last_seen = ?, resolved_at = NULL, notification_count = 0, next_notification_at = NULL, shadow_notification_count = 0, shadow_next_notification_at = NULL, subject_kind = ?, subject_id = ?, payload = ? WHERE id = ?",
+		"UPDATE items SET state = ?, mode = ?, kind = ?, first_seen = ?, last_seen = ?, resolved_at = NULL, notification_count = 0, next_notification_at = NULL, shadow_notification_count = 0, shadow_next_notification_at = NULL, reported_sig = NULL, shadow_reported_sig = NULL, last_reported_at = NULL, shadow_last_reported_at = NULL, subject_kind = ?, subject_id = ?, payload = ? WHERE id = ?",
 		o.baseline ? "acknowledged" : "triggered",
 		mode,
 		o.kind,
@@ -83,16 +87,37 @@ function touchItem(c: Db, o: Observation, { id, mode, now }: ItemAt): void {
 }
 
 /** Records what the policy decided: the live counters when it notifies, the shadow ones when it only would have. */
-function recordNotification(c: Db, id: number, d: ReturnType<typeof decideNotification>): void {
-	if (d.notify)
-		c.run("UPDATE items SET notification_count = ?, next_notification_at = ? WHERE id = ?", d.count, d.nextAt, id);
-	else if (d.wouldNotify)
+function recordNotification(c: Db, id: number, d: ReturnType<typeof decideNotification>, now: number): void {
+	if (d.notify) {
+		if (d.reason === "sig-changed") {
+			c.run(
+				"UPDATE items SET state = 'triggered', notification_count = ?, next_notification_at = ?, reported_sig = ?, last_reported_at = ? WHERE id = ?",
+				d.count,
+				d.nextAt,
+				d.sig,
+				now,
+				id,
+			);
+		} else {
+			c.run(
+				"UPDATE items SET notification_count = ?, next_notification_at = ?, reported_sig = ?, last_reported_at = ? WHERE id = ?",
+				d.count,
+				d.nextAt,
+				d.sig,
+				now,
+				id,
+			);
+		}
+	} else if (d.wouldNotify) {
 		c.run(
-			"UPDATE items SET shadow_notification_count = ?, shadow_next_notification_at = ? WHERE id = ?",
+			"UPDATE items SET shadow_notification_count = ?, shadow_next_notification_at = ?, shadow_reported_sig = ?, shadow_last_reported_at = ? WHERE id = ?",
 			d.count,
 			d.nextAt,
+			d.sig,
+			now,
 			id,
 		);
+	}
 }
 
 function observeItem(c: Db, o: Observation): Observed {
@@ -111,16 +136,42 @@ function observeItem(c: Db, o: Observation): Observed {
 			reopenItem(c, o, { id: prior.id, mode, now });
 		} else touchItem(c, o, { id: prior.id, mode, now });
 		const cur = currentItem(c, o.source, o.dedupKey);
-		const d = decideNotification(cur, policy, now);
-		recordNotification(c, cur.id, d);
+		const d = decideNotification(cur, policy, now, { contentSig: o.contentSig, rearmOnChange: o.rearmOnChange });
+		recordNotification(c, cur.id, d, now);
 		return {
 			item: currentItem(c, o.source, o.dedupKey),
 			created,
 			reopened,
 			notify: d.notify,
 			wouldNotify: d.wouldNotify,
+			reason: d.reason,
 		};
 	});
+}
+
+function previewItem(c: Db, o: Observation): Omit<Observed, "item"> & { item: Item | undefined } {
+	const now = o.now ?? Date.now();
+	const mode = o.mode ?? "live";
+	const policy = o.repeat ?? NOTIFY_ONCE;
+	const priorRow = itemRow(c, o.source, o.dedupKey);
+	const prior = priorRow ? toItem(priorRow) : undefined;
+	const created = !prior;
+	const reopened = prior?.status === "resolved";
+	const state =
+		created || reopened
+			? {
+					status: (o.baseline ? "acknowledged" : "triggered") as ItemStatus,
+					mode,
+					notificationCount: 0,
+					nextNotificationAt: null,
+					shadowNotificationCount: 0,
+					shadowNextNotificationAt: null,
+					reportedSig: null,
+					shadowReportedSig: null,
+				}
+			: { ...prior, mode };
+	const d = decideNotification(state, policy, now, { contentSig: o.contentSig, rearmOnChange: o.rearmOnChange });
+	return { item: prior, created, reopened, notify: d.notify, wouldNotify: d.wouldNotify, reason: d.reason };
 }
 
 function listItems(c: Db, f: ItemFilter = {}): Item[] {
@@ -234,6 +285,7 @@ function pruneItems(c: Db, before: number, keepSources = ["queue"]): number {
 
 export const makeItems = (c: Db): Store["items"] => ({
 	observe: (o) => observeItem(c, o),
+	preview: (o) => previewItem(c, o),
 	get: (source, dedupKey) => {
 		const r = itemRow(c, source, dedupKey);
 		return r ? toItem(r) : undefined;

@@ -22,6 +22,7 @@ import { type Ctx, cardView, view } from "./app-ctx.ts";
 import { fail, json } from "./app-http.ts";
 import { rulingRoute, rulingsView } from "./app-rulings.ts";
 import { ITEM_ACTIONS } from "./queue-actions.ts";
+import { reportedGetRoute, reportedPostRoute } from "./reported-routes.ts";
 import { type Authority, keyUsed, mayDo } from "./view-key.ts";
 import { viewKeyCardAnswer } from "./view-key-cards.ts";
 import { checkCard, needsConfirmation, UNCONFIRMED_CARD_TYPES } from "./waiting.ts";
@@ -72,7 +73,7 @@ function recentResponse(ctx: Ctx): Response {
 }
 
 /** The GET routes. Undefined for a path that is none of them. */
-function apiRead(ctx: Ctx, url: URL, parts: string[]): Response | undefined {
+function apiRead(ctx: Ctx, url: URL, parts: string[], authority: Authority): Response | undefined {
 	if (url.pathname === "/api/queue") return queueResponse(ctx);
 	if (parts[1] === "items" && parts[2] && parts.length === 3) {
 		const i = ctx.state().get(parts[2]);
@@ -80,6 +81,7 @@ function apiRead(ctx: Ctx, url: URL, parts: string[]): Response | undefined {
 	}
 	if (url.pathname === "/api/rulings") return json({ rulings: rulingsView(ctx) });
 	if (url.pathname === "/api/recent") return recentResponse(ctx);
+	if (url.pathname === "/api/reported") return reportedGetRoute(ctx, url, authority);
 	return undefined;
 }
 
@@ -229,9 +231,21 @@ const pathParts = (pathname: string) =>
 			}
 		});
 
+async function apiFullAuthorityPost(ctx: Ctx, call: Call): Promise<Response> {
+	const { url, parts, body } = call;
+	if (parts[1] === "items" && parts[2] && parts[3] === "not-now") return notNowRoute(ctx, parts[2], "page");
+	if (url.pathname === "/api/accept-all") {
+		const r = await acceptAll(ctx, body.ids, body.rulings);
+		return json(r.body, r.status);
+	}
+	if (parts[1] === "rulings" && parts[2] && parts[3]) return rulingRoute(ctx, parts[2], parts[3], body);
+	if (parts[1] === "reported" && parts[2] && parts.length === 3) return reportedPostRoute(ctx, parts[2], body);
+	return fail(404, "not found");
+}
+
 /** The POST routes. `body` is the parsed JSON object. */
 async function apiPost(ctx: Ctx, call: Call): Promise<Response> {
-	const { url, parts, body, authority } = call;
+	const { parts, body, authority } = call;
 	if (parts[1] === "cards" && parts[2] && parts[3] === "dismiss" && parts.length === 4)
 		return dismissCardRoute(ctx, parts[2], call);
 	if (parts[1] === "cards" && parts[2] && (parts[3] === "answer" || parts[3] === "confirm") && parts.length === 4)
@@ -252,18 +266,12 @@ async function apiPost(ctx: Ctx, call: Call): Promise<Response> {
 	// and key gates, so a route added to a list by mistake still does not reach one of these.
 	if (authority !== "full")
 		return fail(403, "refused: this needs the page's own link, not the key an inline view holds");
-	if (parts[1] === "items" && parts[2] && parts[3] === "not-now") return notNowRoute(ctx, parts[2], "page");
-	if (url.pathname === "/api/accept-all") {
-		const r = await acceptAll(ctx, body.ids, body.rulings);
-		return json(r.body, r.status);
-	}
-	if (parts[1] === "rulings" && parts[2] && parts[3]) return rulingRoute(ctx, parts[2], parts[3], body);
-	return fail(404, "not found");
+	return apiFullAuthorityPost(ctx, call);
 }
 
 export async function api(ctx: Ctx, req: Request, url: URL, authority: Authority): Promise<Response> {
 	const parts = pathParts(url.pathname);
-	const read = req.method === "GET" ? apiRead(ctx, url, parts) : undefined;
+	const read = req.method === "GET" ? apiRead(ctx, url, parts, authority) : undefined;
 	if (read) return read;
 	if (req.method !== "POST") return fail(404, "not found");
 	const body = (await req.json().catch(() => undefined)) as Record<string, unknown> | undefined;

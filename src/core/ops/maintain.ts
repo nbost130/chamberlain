@@ -22,8 +22,11 @@ import { DELIVERED_KEEP_MS } from "../delivery/deliver.ts";
 import { NOTIFICATION_LOG } from "../items/notification.ts";
 import { handoffKey } from "../store/sqlite-handoffs.ts";
 import type { Store } from "../store/store.ts";
+import { REPORT_KIND, REPORT_SOURCE_PREFIX } from "./reported.ts";
 
 export const ITEM_KEEP_MS = 30 * 24 * 3600_000;
+/** Reported-ledger items not re-observed for 45 days resolve automatically (covers monthly digests). */
+const REPORTED_KEEP_MS = 45 * 24 * 3600_000;
 /** Fresh wake commands are kept this long after their wake ended (the operator's retry window for a dead letter has its own rule: a wake that is still live keeps every command). */
 const FRESH_COMMANDS_KEEP_MS = 3 * 24 * 3600_000;
 export const EVENT_KEEP_MS = 90 * 24 * 3600_000;
@@ -73,6 +76,12 @@ export function maintain(store: Store, now = Date.now()): Maintained {
 					store.items.resolve(source, i.dedupKey, now);
 					resolved++;
 				}
+			}
+		}
+		for (const i of store.items.list({ kind: REPORT_KIND, status: ["triggered", "acknowledged"] })) {
+			if (i.source.startsWith(REPORT_SOURCE_PREFIX) && now - i.lastSeen > REPORTED_KEEP_MS) {
+				store.items.resolve(i.source, i.dedupKey, now);
+				resolved++;
 			}
 		}
 		return {
