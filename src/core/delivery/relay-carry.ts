@@ -7,7 +7,7 @@ import { scrubSecretHeldMessages } from "../items/questions-claim.ts";
 import { encodedSendBytes, TRANSFER_DIGEST_MAX_BYTES } from "../steward/steward-types.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import { DELIVERY_ID_LINE } from "./deliver.ts";
-import { digestOf, land } from "./relay-compose.ts";
+import { digestOf, land, pruneHeld } from "./relay-compose.ts";
 import type { Carried, Ctx, Landing, Lane } from "./relay-ctx.ts";
 
 /** Room kept in the POST for the full rights, which may ride in it too (the largest block in use was 9 KB). */
@@ -21,10 +21,11 @@ const immediate = (row: OutboxRow) => row.members.length === 1 && row.members[0]
 /** The held news (never a transfer) that fits beside this row and its rights in one POST, or undefined. Writes nothing. */
 export function previewCarry(r: Ctx, l: Lane, row: OutboxRow): Carried | undefined {
 	if (l.desk || (row.kind && NOT_CARRYING.has(row.kind)) || !immediate(row)) return undefined;
+	const now = r.clock();
+	pruneHeld(r, l, now);
 	const held = r.store.wakes.held(l.name).filter((h) => h.kind !== "transfer");
 	const room = TRANSFER_DIGEST_MAX_BYTES - encodedSendBytes(row.message, row.deliveryId) - RIGHTS_RESERVE_BYTES;
 	if (!held.length || room <= 0) return undefined;
-	const now = r.clock();
 	try {
 		const c = digestOf(l, scrubSecretHeldMessages(r.store, held), now, {
 			onKept: () => {},

@@ -107,6 +107,7 @@ A blank variable (`CHAMBERLAIN_GH=`) is unset, whatever its kind. A number that 
 | `operatingRules` | Operating rules copied into the hand-off: excerpts of your own files. See below. |
 | `mail` | The optional email triage module. Off by default. See [Email triage](#email-triage-optional) below. |
 | `activeHold` | Whether a question card in a thread the principal is writing in waits for them before it wakes the Steward: `{"enabled": true, "windowMinutes": 5}`, both optional (the values shown are the defaults; `windowMinutes` is a whole number from 1 to 60). When a card is raised in a thread where the principal sent a message within `windowMinutes`, the wake is held until that message plus the window. If the card is still unanswered then, the Steward is woken as for any needs_input wake, and the wake says the principal had their window, so the Steward answers it under its decision rights or queues it as a Decision for them; if T3's record shows every one of its cards resolved (by anyone: T3 does not record who resolved a card), or its thread is archived, settled or snoozed, the wake is dropped, at the next tick after that rather than at the due time. A card that is merely missing from T3's bounded snapshot is not evidence of anything: it wakes the Steward at its time. A card released at its time goes through the same routing a fresh card gets: if the principal has gone away meanwhile and it is a card only they can clear (an approval, a secret, a machine link), the daemon holds it for their return and the Steward is not woken. A thread the principal has not written in, a card raised while they are away (and every held card when they go away), and the Steward's, Decisions and Alert Desk threads wake at once, as before. Only a message from T3's `web` or `mobile` client counts as the principal's; a message with any other or no source (the daemon's and tools' posts as them included) does not. If the principal's activity cannot be read for a thread (the server is down, a token is refused, the read takes over 5 seconds), the card wakes the Steward at once; the same 5 seconds bound every read the engine makes later to settle a parked card, and one card never holds up another, exactly as without this setting, and `active-hold-unavailable` is logged with the error class and the server. It works on every configured server, each read over that server's own address and token. Held cards live in the database, so a restart releases one past its time at once. Logged as `active-hold-held`, `active-hold-released` (`due` or `away`) and `active-hold-dropped` (`answered`, `left` or `held-for-return`). `"enabled": false` is the old behaviour. An unknown key or a non-positive window refuses the file. |
+| `fleetReplenish` | Opt-in overnight / AFK-gated low-watermark fleet replenishment wake. Off by default. See [Fleet replenishment](#fleet-replenishment-optional) below. |
 | `judge` | Which backend judges each trigger, with backend names of your own: `{"triggers": {"stalled-recovery": {"backend": "small-model"}}, "backends": {"small-model": {"command": [...]}}}`. A backend's command takes the system prompt and the user prompt as its last two arguments and prints `{"verdict", "reason"}`. There is **no default**: without it nothing is judged, the daemon logs `judge-off` with why at start, and a second failure goes to the Steward unjudged. Only error text, scrubbed, is ever sent. |
 
 Errors from a section still name the old file the section came from (`web.json: no bind address`, `sweep.json: check disk needs ...`): read that as the `web` or `sweep` section of `config.json`.
@@ -631,6 +632,43 @@ reading model (a configured `models.mailDriver`, `models.mailEscalate` or `model
 | `cleanup.unattended` | `{minApproval: 0.95, shadowDays: 14, minBatches: 10, sampleRate: 0.25, sampleWindow: 8}` | The numbers of the unattended-archive mode, which is **off on every install and has no switch here**: it is turned on only by a measured shadow trial and the Steward's confirmation (EMAIL-TRIAGE.md, sections 5 and 8). The first three are floors: a weaker value is refused. |
 
 `chamberlain mail` (or `mail status`) says the module is off, or prints what is in force and makes `mail.db`.
+
+### Fleet replenishment (optional)
+
+`fleetReplenish` adds an opt-in low-watermark wake (`[chamberlain] fleet-low:`) to the daemon's housekeeping tick so freed builder capacity can be refilled during overnight or away/AFK periods without backfilling during active daytime hours.
+
+```json
+{
+  "fleetReplenish": {
+    "enabled": true,
+    "minActive": 4,
+    "targetActive": 6,
+    "cooldownMinutes": 45,
+    "whenAway": true,
+    "overnightWindow": { "start": "22:00", "end": "07:00", "timezone": "UTC" },
+    "excludeServers": ["laptop"],
+    "excludeProjects": []
+  }
+}
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Opt-in switch. When `false` or absent, the check does nothing. Setting `enabled: true` requires `whenAway: true` or an `overnightWindow`. |
+| `minActive` | `4` | Low-watermark floor (positive whole number). Emits a wake when active non-Steward top-level builder threads across included servers fall strictly below this count. |
+| `targetActive` | none | Optional target builder count (whole number `>= minActive`) reported alongside the floor in the wake text. |
+| `cooldownMinutes` | `45` | Minimum whole minutes between replenishment wakes. Persisted in `state` (`fleet-replenish`) atomically with the outbox row and paired with a cooldown-bucketed `deliveryId` (`fleet-low:<minutes>m:<bucket>`). |
+| `whenAway` | `true` | Opens the replenishment gate whenever the operator is in away/AFK posture (`chamberlain afk enter`). |
+| `overnightWindow` | none | Optional local wall-clock window `{ "start": "HH:MM", "end": "HH:MM", "timezone"?: "<IANA zone>" }`, evaluated as half-open `[start, end)`. Supports windows crossing midnight (`start > end`, such as `22:00` to `07:00`). When `timezone` is omitted, uses the host's local time zone. |
+| `excludeServers` | `[]` | Configured server names to exclude from active-builder counting and reachability gating (for example, a laptop that sleeps overnight). |
+| `excludeProjects` | `[]` | Project IDs or project titles whose threads are excluded from the active-builder count. |
+
+**Gating and safety controls:**
+
+- **Strict daytime suppression.** Never wakes unless `whenAway` is active while `away` is set, or the current local time falls inside `overnightWindow`. Held or pending wakes are re-checked before composition, carry, and delivery and dropped/cancelled if the gate closes or active builders recover above `minActive`.
+- **Active builder count.** Counts only top-level (`parentThreadId === null`), non-archived, non-settled, non-snoozed threads in `running`, `waiting`, `starting`, `queued`, or `preparing` status, excluding Chamberlain's own threads (`steward`, `decisions`, `desk`), `exclude`, and `excludeProjects`.
+- **Fail closed on server errors.** If any included server is disconnected, has not finished syncing a complete non-partial snapshot, or is unreadable (or no servers remain after `excludeServers`), the pass skips replenishment instead of treating an unreachable server as zero active builders, logging `fleet-replenish` once per outage episode.
+- **Steward busy gate and deduplication.** Wakes use kind `fleet_replenish`, which is holdable and debounced like `sweep`: they wait while the Steward is busy, never pile up a second wake while one is already held, pending (including inside a digest), or claimed by an unresolved fresh-context command, and deduplicate by `deliveryId` in the outbox.
 
 ## State directory `~/.local/state/chamberlain` (`CHAMBERLAIN_STATE`)
 

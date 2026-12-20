@@ -7,7 +7,7 @@ import type { FreshConfig } from "../steward/fresh-context.ts";
 import type { RightsState } from "../steward/rights-sent.ts";
 import type { GenSnapshot } from "../steward/steward-gens.ts";
 import type { Store } from "../store/store.ts";
-import type { Composed, HoldClock, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
+import type { Composed, HeldItem, HoldClock, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
 import type { WakeResult, WakeTransport } from "./deliver.ts";
 import type { PrepareReason } from "./preflight.ts";
 import type { FreshLane } from "./relay-fresh-lane.ts";
@@ -43,8 +43,10 @@ export type RelayDeps = {
 	compact?: WakeTransport;
 	/** The Steward's thread, read fresh: held wakes are composed when it is idle (or at the ceiling). */
 	gate: () => Gate;
-	/** Fresh source-state check for queued failures. A recovered source cancels its obsolete wake. */
+	/** Fresh source-state check for queued failures or gated wakes. A stale source cancels its obsolete wake. */
 	validateWake?: (row: OutboxRow) => Promise<"send" | "wait" | "cancel">;
+	/** Pre-composition validity check for held wakes on the Steward lane: returning false drops the held item before composition or carry. */
+	keepHeld?: (item: HeldItem, now: number) => boolean;
 	log: (event: string, data?: Record<string, unknown>) => void;
 	alarm: (key: string, title: string, summary: string) => void;
 	/**

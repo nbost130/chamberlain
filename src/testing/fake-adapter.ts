@@ -144,6 +144,7 @@ export function createFakeAdapter(opts: FakeOptions = {}): FakeAdapter {
 			fake.connected = true;
 			s.connected(true, { version: "fake-1" });
 			for (const e of early.splice(0)) s.event(e);
+			if (opts.synced !== false) s.synced?.(true);
 			return new Promise<void>((resolve) => {
 				const done = () => {
 					fake.connected = false;
@@ -275,6 +276,9 @@ export function createFakeAdapter(opts: FakeOptions = {}): FakeAdapter {
 		setConnected(up: boolean) {
 			fake.connected = up;
 			sink?.connected(up);
+		},
+		setSynced(ready: boolean) {
+			sink?.synced?.(ready);
 		},
 		setBusy(g: Gate) {
 			busy = g;

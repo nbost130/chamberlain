@@ -105,6 +105,8 @@ export interface WakeStore {
 	unpark(deliveryId: string, now: number, message: string): OutboxRow | undefined;
 	/** Drops a parked wake: its card was answered. False when none is parked under that id. */
 	dropParked(deliveryId: string): boolean;
+	/** Drops an unclaimed non-parked held wake whose condition no longer holds before composition. False when not held or claimed. */
+	dropHeld(deliveryId: string): boolean;
 	/**
 	 * The relay's composition, ONE transaction: `compose` picks the row from the items held now; the row is inserted with its members bound
 	 * (a member already bound to another row is refused by the primary key, and the whole composition with it) and they leave the held store.

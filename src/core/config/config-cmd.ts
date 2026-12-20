@@ -172,6 +172,7 @@ function sectionLines(conf: string): string[] {
 		"operatingRules",
 		"judge",
 		"ideas",
+		"fleetReplenish",
 	] as const) {
 		const v = configValue(conf, k);
 		if (!v) continue;

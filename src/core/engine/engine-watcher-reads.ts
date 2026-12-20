@@ -19,6 +19,8 @@ export class WatcherReads {
 	states = new Map<string, ThreadState>();
 	timers = new Map<string, ReturnType<typeof setTimeout>>();
 	connected = false;
+	/** True only after the backend has delivered a complete, non-partial thread snapshot on the current connection. */
+	synced = false;
 	/** Counts every change of `connected`: a read whose epoch moved while it was out spanned a disconnect, so it is not believed. */
 	epoch = 0;
 	version: string | undefined;

@@ -151,9 +151,18 @@ function heldToCompose(r: Ctx, l: Lane): HeldItem[] {
 	return held.some((h) => [...r.landing.values()].some((g) => g.carried?.members.includes(h.deliveryId))) ? [] : held;
 }
 
+/** Drops held wakes on the Steward lane whose pre-composition check says they no longer apply, skipping any already landing. */
+export function pruneHeld(r: Ctx, l: Lane, now: number): void {
+	if (l.desk || !r.d.keepHeld) return;
+	const inLanding = new Set([...r.landing.values()].flatMap((g) => g.carried?.members ?? []));
+	for (const h of r.store.wakes.held(l.name))
+		if (!inLanding.has(h.deliveryId) && !r.d.keepHeld(h, now)) r.store.wakes.dropHeld(h.deliveryId);
+}
+
 /** A receiver's held wakes become ONE row when that receiver may take a wake. */
 export function compose(r: Ctx, l: Lane, now: number) {
 	const { d, store } = r;
+	pruneHeld(r, l, now);
 	if (!store.wakes.held(l.name).length) return;
 	// Oversized solo transfers never enter a batch: dead-letter with alarm before compose (R2).
 	deadLetterOversizedTransfers(r, l, now);
