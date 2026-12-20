@@ -20,7 +20,14 @@ export type Gate = "idle" | "busy" | "unknown";
  * wait on the desk's own gate, never held behind the Steward), a decision-queue answer, and a thread's note (note.ts). Everything else (a
  * question or approval, a failure, any kind not named here) goes out at once: a thread waiting on the Steward is blocked until it does.
  */
-const HOLDABLE_KINDS: ReadonlySet<string> = new Set(["turn_ended", "sweep", "alert_desk", "answer", "note"]);
+const HOLDABLE_KINDS: ReadonlySet<string> = new Set([
+	"turn_ended",
+	"sweep",
+	"fleet_replenish",
+	"alert_desk",
+	"answer",
+	"note",
+]);
 export const holdable = (meta: WakeMeta | undefined): boolean => Boolean(meta && HOLDABLE_KINDS.has(meta.kind));
 /**
  * Kinds that are never folded: each answer settles its own item and each note is its own report, so a later one about the same thread
@@ -34,7 +41,7 @@ const NEVER_FOLDED: ReadonlySet<string> = new Set(["answer", "note"]);
  * a transfer (a switch is in progress) or any wake of another kind held beside them sends the whole batch at once; a wake that is not holdable at all
  * (needs_input, a failure, a message) is never held and never waits.
  */
-const DEBOUNCED_KINDS: ReadonlySet<string> = new Set(["turn_ended", "note", "sweep"]);
+const DEBOUNCED_KINDS: ReadonlySet<string> = new Set(["turn_ended", "note", "sweep", "fleet_replenish"]);
 /** How long the daemon lets idle news wait for company (`wakeDebounceMs`; 0 turns it off). */
 export const DEFAULT_WAKE_DEBOUNCE_MS = 3 * 60_000;
 

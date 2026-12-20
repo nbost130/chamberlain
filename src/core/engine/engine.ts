@@ -23,6 +23,7 @@ import { openRightsSent } from "../steward/rights-sent.ts";
 import type { Store } from "../store/store.ts";
 import type { ActiveHold } from "./engine-active-hold.ts";
 import { CoreWork } from "./engine-core-work.ts";
+import type { createFleetReplenish } from "./engine-fleet-replenish.ts";
 import type { createIdleParents } from "./engine-idle.ts";
 import type { createPreparePr } from "./engine-prepare-pr.ts";
 import {
@@ -36,7 +37,6 @@ import {
 import { createSweep } from "./engine-sweep.ts";
 import type { createUndelivered } from "./engine-undelivered.ts";
 import { Watcher } from "./engine-watcher.ts";
-import { failureFreshness } from "./failure-freshness.ts";
 
 export class Core extends CoreWork {
 	readonly conf: string;
@@ -61,6 +61,7 @@ export class Core extends CoreWork {
 	protected readonly idleParents: ReturnType<typeof createIdleParents>;
 	protected readonly undelivered: ReturnType<typeof createUndelivered>;
 	protected readonly preparePr: ReturnType<typeof createPreparePr>;
+	protected readonly fleetReplenish: ReturnType<typeof createFleetReplenish>;
 	protected readonly heartbeat: () => void;
 	protected readonly healthTick: (() => Promise<unknown>) | undefined;
 	protected readonly usageTick: (() => Promise<unknown>) | undefined;
@@ -109,6 +110,7 @@ export class Core extends CoreWork {
 		this.idleParents = this.makeIdleParents();
 		this.undelivered = this.makeUndelivered();
 		this.preparePr = this.makePreparePr();
+		this.fleetReplenish = this.makeFleetReplenish();
 		this.heartbeat = this.makeHeartbeat();
 		this.healthTick = this.makeHealthTick();
 		this.usageTick = this.makeUsageTick();
@@ -133,10 +135,8 @@ export class Core extends CoreWork {
 			...this.d.relay,
 			...(deskLane ? { receivers: { [DESK_RECEIVER]: { wake: deskLane.wake, gate: () => deskLane.isBusy() } } } : {}),
 			rightsNow: (o) => this.rightsNow(o),
-			validateWake: async (row) =>
-				row.kind === "failed" && row.thread
-					? failureFreshness(this.watcherOf(row.thread)?.adapter.inspect, row.thread)
-					: "send",
+			validateWake: this.validateWakeRow,
+			keepHeld: this.keepHeldWake,
 			onDelivered: (id) => recordAnswerDelivered(this.store, id),
 			threadNews: (thread) => {
 				const w = this.watcherOf(thread);

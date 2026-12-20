@@ -42,6 +42,7 @@ export const KIND = f(
 		"turn_ended",
 		"compact",
 		"sweep",
+		"fleet_replenish",
 		"digest",
 		"alert",
 		"question",

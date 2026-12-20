@@ -23,6 +23,7 @@ const WAKE_KINDS = [
 	"steward-handoff",
 	"handoff",
 	"idle-parents",
+	"fleet-low",
 	"fresh",
 	"alert_desk",
 	"note",

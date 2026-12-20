@@ -207,7 +207,10 @@ export async function connect(origin: string, token: string, signal?: AbortSigna
  * Resolves only with a snapshot that carries a thread list, so a short or empty answer is a failure, never "no threads"; one that
  * marks itself partial (`partial`, `complete: false`, `truncated`, `hasMore`, a `nextCursor`) rejects.
  */
-export function shellSnapshot(rpc: Rpc, ms = 15000): Promise<{ threads: ShellThreadRecord[] }> {
+export function shellSnapshot(
+	rpc: Rpc,
+	ms = 15000,
+): Promise<{ threads: ShellThreadRecord[]; projects?: readonly unknown[] }> {
 	return new Promise((resolve, reject) => {
 		const timer = setTimeout(() => {
 			reject(Error("snapshot timed out"));
@@ -220,7 +223,7 @@ export function shellSnapshot(rpc: Rpc, ms = 15000): Promise<{ threads: ShellThr
 					clearTimeout(timer);
 					// A snapshot that says it is not whole is refused, never read as "these are all the threads".
 					if (isPartialShell(v.snapshot)) reject(Error("partial snapshot"));
-					else resolve({ threads });
+					else resolve({ threads, ...(Array.isArray(v.snapshot.projects) ? { projects: v.snapshot.projects } : {}) });
 					rpc.ws.close();
 				}
 			})
@@ -232,7 +235,7 @@ export async function fetchShellSnapshot(
 	origin: string,
 	token: string,
 	ms = 15000,
-): Promise<{ threads: ShellThreadRecord[] }> {
+): Promise<{ threads: ShellThreadRecord[]; projects?: readonly unknown[] }> {
 	const rpc = await connect(origin, token);
 	try {
 		return await shellSnapshot(rpc, ms);

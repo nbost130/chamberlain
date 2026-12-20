@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { t3ServerLine } from "./index.ts";
-import { isWaitKind, normalizeWaitKind, toState } from "./state.ts";
+import { applyShellValue, isWaitKind, normalizeWaitKind, toState } from "./state.ts";
 
 describe("toState", () => {
 	test("toState reads lineage, pending request, settled and snooze", () => {
@@ -19,6 +19,49 @@ describe("toState", () => {
 		);
 		expect(s).toMatchObject({ parentThreadId: "p", pendingRequestId: "r", settled: true, snoozed: true });
 		expect(toState({ id: "x", settledAt: "a", unsettledAt: "b" }, now).settled).toBe(false);
+	});
+
+	test("applyShellValue records project titles, marks complete snapshots synced, and rejects partial snapshots", () => {
+		const projects = new Map<string, string>();
+		const emitted: ReturnType<typeof toState>[] = [];
+		const res1 = applyShellValue(
+			{
+				kind: "snapshot",
+				snapshot: {
+					snapshotSequence: 7,
+					projects: [{ id: "proj-1", title: "Core App" }],
+					threads: [{ id: "t1", title: "Work", status: "running", projectId: "proj-1" }],
+				},
+			},
+			undefined,
+			projects,
+			(t) => emitted.push(t),
+		);
+		expect(res1).toEqual({ seq: 7, synced: true });
+		expect(emitted[0]).toMatchObject({ id: "t1", projectId: "proj-1", project: "Core App" });
+		const res2 = applyShellValue(
+			{
+				kind: "thread.updated",
+				sequence: 8,
+				thread: { id: "t2", title: "Followup", status: "queued", projectId: "proj-1" },
+			},
+			res1.seq,
+			projects,
+			(t) => emitted.push(t),
+		);
+		expect(res2).toEqual({ seq: 8 });
+		expect(emitted[1]).toMatchObject({ id: "t2", projectId: "proj-1", project: "Core App" });
+
+		// Empty complete snapshot is synced; partial snapshots are NOT synced.
+		expect(applyShellValue({ kind: "snapshot", snapshot: { threads: [] } }, 8, projects, () => {})).toEqual({
+			seq: 8,
+			synced: true,
+		});
+		for (const partial of [{ partial: true }, { complete: false }, { hasMore: true }, { nextCursor: "c1" }]) {
+			expect(
+				applyShellValue({ kind: "snapshot", snapshot: { threads: [], ...partial } }, 8, projects, () => {}),
+			).toEqual({ seq: 8, synced: false });
+		}
 	});
 });
 

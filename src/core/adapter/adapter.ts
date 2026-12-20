@@ -62,6 +62,10 @@ export type ThreadState = {
 	backgroundWork: number;
 	/** The id of the thread's newest run, when the backend names one. A failure is told apart from the last one by it (src/core/decide/decide.ts). */
 	latestRunId?: string | null;
+	/** The project id the thread belongs to, when the backend reports one. */
+	projectId?: string | null;
+	/** The project title/name the thread belongs to, when the backend reports one. */
+	project?: string | null;
 };
 
 /** What an adapter hands over: the three fields every backend has, and any of the rest it can fill in. */
@@ -85,6 +89,8 @@ export const normalizeThread = (t: ThreadInput): ThreadState => ({
 	backgroundTasks: t.backgroundTasks ?? 0,
 	backgroundWork: t.backgroundWork ?? 0,
 	latestRunId: t.latestRunId ?? null,
+	...(t.projectId !== undefined ? { projectId: t.projectId } : {}),
+	...(t.project !== undefined ? { project: t.project } : {}),
 });
 
 // ---- watch ---------------------------------------------------------------------------------------
@@ -105,6 +111,8 @@ export type WatchSink = {
 	event(e: ThreadEvent): void;
 	/** The connection to the backend came up or went down. `version` is whatever the backend calls its version. */
 	connected(up: boolean, info?: { version?: string }): void;
+	/** Whether the watcher's thread table reflects a complete, non-partial server state. Cleared on disconnect. */
+	synced?(ready: boolean): void;
 	log(event: string, data?: Record<string, unknown>): void;
 };
 

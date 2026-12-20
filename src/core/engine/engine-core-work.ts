@@ -9,12 +9,14 @@ import { obsFor } from "../log.ts";
 import { alarms } from "../messages.ts";
 import { activeHoldFor } from "./engine-active-hold.ts";
 import { CoreSteward } from "./engine-core-steward.ts";
+import { FLEET_REPLENISH_KIND, fleetReplenishFor } from "./engine-fleet-replenish.ts";
 import { createHeartbeat } from "./engine-heartbeat.ts";
 import { createIdleParents } from "./engine-idle.ts";
 import { createPreparePr } from "./engine-prepare-pr.ts";
 import { createRulingsPasses } from "./engine-rulings.ts";
 import { clip, closeCardCommand } from "./engine-support.ts";
 import { createUndelivered } from "./engine-undelivered.ts";
+import { failureFreshness } from "./failure-freshness.ts";
 
 export abstract class CoreWork extends CoreSteward {
 	private rulingsPasses?: ReturnType<typeof createRulingsPasses>;
@@ -105,6 +107,20 @@ export abstract class CoreWork extends CoreSteward {
 			...(d.relay?.now ? { now: d.relay.now } : {}),
 		});
 	}
+
+	protected makeFleetReplenish() {
+		return fleetReplenishFor(this, this.d, () => this.chamberlainSkip());
+	}
+
+	protected keepHeldWake = (item: { kind?: string }, now: number): boolean =>
+		item.kind !== FLEET_REPLENISH_KIND || Boolean(this.fleetReplenish?.stillValid(now));
+
+	protected validateWakeRow = async (row: { kind?: string; thread?: string }) =>
+		row.kind === "failed" && row.thread
+			? failureFreshness(this.watcherOf(row.thread)?.adapter.inspect, row.thread)
+			: !this.keepHeldWake(row, this.d.relay?.now?.() ?? Date.now())
+				? "cancel"
+				: "send";
 
 	protected makeHeartbeat() {
 		return createHeartbeat({
@@ -274,6 +290,7 @@ export abstract class CoreWork extends CoreSteward {
 		checks.push(this.idleParents.tick().catch(failed("idle-parents-error")));
 		checks.push(this.undelivered.tick().catch(failed("undelivered-message-error")));
 		checks.push(this.preparePr.tick().catch(failed("prepare-pr-error")));
+		checks.push(this.fleetReplenish.tick().catch(failed("fleet-replenish-error")));
 		checks.push(
 			this.sweep.tick().catch((e) => {
 				log("sweep-error", { error: String(e) });

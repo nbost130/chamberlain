@@ -135,6 +135,26 @@ export const routineSweepHead = () =>
 export const routineSweepAsk = () =>
 	`Anything on the ASK list goes to ${principalPoss()} queue first, with \`${selfCommand("ask")} '<json>'\` (add \`"urgent": false\` when it can wait), never to ${principal()} mid-sweep as a message. Hold it only afterwards, with \`${selfCommand("afk")} hold ... --item <the Q-id ask.ts printed>\`; a hold with no queue item is refused, and so is anything already settled.`;
 
+/** The slim Steward wake emitted when active builder count falls below the configured overnight/away floor. */
+export function fleetLowWake(info: {
+	active: number;
+	minActive: number;
+	targetActive?: number;
+	gate: string;
+	perServer: readonly { server: string; active: number }[];
+}): string {
+	const counts = info.perServer.map((s) => `${fenced(s.server)}=${s.active}`).join(", ");
+	const goal =
+		info.targetActive !== undefined
+			? `floor: ${info.minActive}, target: ${info.targetActive}`
+			: `floor: ${info.minActive}`;
+	return [
+		`[chamberlain] fleet-low: ${info.active} active top-level builder${info.active === 1 ? "" : "s"} (${goal}; gate: ${info.gate}).`,
+		`Per-server active: ${counts}.`,
+		"Check unblocked backlog and backfill builder threads within your target, capacity, and quota limits. Follow your decision rights and any active away-mode holds; if no unblocked work is ready, reply briefly and do not invent work.",
+	].join("\n");
+}
+
 /** The wake that lists idle top-level threads (src/core/engine/engine-idle.ts). `block` is the findings' lines, already fenced. */
 export const idleThreadsWake = (count: number, block: string, classified = false) =>
 	[

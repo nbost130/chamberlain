@@ -225,6 +225,13 @@ export const makeWakes = (c: Db, claims: Claims): Store["wakes"] => ({
 	parked: (lane) => heldWakes(c, claims, lane, true),
 	unpark: (id, now, message) => unparkWake(c, id, now, message),
 	dropParked: (id) => c.run("DELETE FROM held_wakes WHERE delivery_id = ? AND parked IS NOT NULL", id).changes === 1,
+	dropHeld: (id) =>
+		c.run(
+			claims.active
+				? `DELETE FROM held_wakes WHERE delivery_id = ? AND parked IS NULL AND delivery_id NOT IN (${CLAIMED_SQL})`
+				: "DELETE FROM held_wakes WHERE delivery_id = ? AND parked IS NULL",
+			id,
+		).changes === 1,
 	compose: (now, compose, lane) => composeHeld(c, now, compose, () => heldWakes(c, claims, lane)),
 	rows: (status, lane) => outboxRows(c, status, lane),
 	find: (id) => findWake(c, id),

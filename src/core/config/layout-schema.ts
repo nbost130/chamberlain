@@ -8,6 +8,7 @@ import { configDir } from "../state-dir.ts";
 import { SchemaTooNewError } from "../store/schema.ts";
 import { parseActiveHold } from "./active-hold-config.ts";
 import { parseContextGuard, parseGuardedThreads } from "./context-guard.ts";
+import { parseFleetReplenish } from "./fleet-replenish-config.ts";
 import { parseIdeas } from "./ideas-config.ts";
 import { parseRulingsConfig } from "./rulings-config.ts";
 import { parseSettledMatch } from "./settings-parse.ts";
@@ -84,6 +85,7 @@ export const SECTIONS = [
 	"guardedThreads",
 	"ideas",
 	"rulings",
+	"fleetReplenish",
 ] as const;
 export const THREADS = ["steward", "decisions", "desk"] as const;
 export type ThreadKey = (typeof THREADS)[number];
@@ -150,6 +152,7 @@ function checkSection(k: string, val: unknown): void {
 		if (k === "guardedThreads") parseGuardedThreads(val);
 		if (k === "ideas") parseIdeas(val);
 		if (k === "rulings") parseRulingsConfig(val);
+		if (k === "fleetReplenish") parseFleetReplenish(val);
 	} catch (e) {
 		throw new ConfigFileError((e as Error).message);
 	}

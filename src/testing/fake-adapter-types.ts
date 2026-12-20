@@ -58,6 +58,8 @@ export type FakeOptions = {
 	wakeReady?: boolean;
 	/** The status the wake transport answers with. Default 202. */
 	wakeStatus?: (deliveryId: string) => number;
+	/** Whether the fake adapter marks its initial snapshot synced on connect. Default true. */
+	synced?: boolean;
 };
 
 /** The adapter, plus the handles a test drives it and reads it with. Scalar handles are read live, so assigning them takes effect. */
@@ -90,6 +92,8 @@ export type FakeAdapter = Adapter & {
 	unlist(id: string): void;
 	/** The watcher's connection drops (false) or comes back (true), as a real server's socket does; `watch` keeps running. */
 	setConnected(up: boolean): void;
+	/** Marks whether the fake adapter's thread table reflects a complete, non-partial snapshot. */
+	setSynced(ready: boolean): void;
 	setBusy(g: Gate): void;
 	setDeskBusy(g: Gate): void;
 	setDeskReady(ready: boolean): void;

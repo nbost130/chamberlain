@@ -19,7 +19,7 @@ import { readPrincipalLastWrite } from "./principal.ts";
 import { checkProjection, isObject, type Projection, waitingOf } from "./projection.ts";
 import { connect, fetchShellSnapshot, type Rpc } from "./rpc.ts";
 import type { T3Server } from "./server.ts";
-import { toState } from "./state.ts";
+import { subscribeShellStream, toState } from "./state.ts";
 
 const TOKEN_MAX_AGE_DAYS = 25;
 /** How long the watcher waits to connect, and for one projection, before it gives up on that call. */
@@ -28,6 +28,7 @@ const DEADLINES = { connectMs: 15_000, projectionMs: 30_000 };
 export class T3Link {
 	rpc: Rpc | undefined;
 	private compatChecked = false;
+	private readonly projectNames = new Map<string, string>();
 	constructor(
 		private env: AdapterEnv,
 		private srv: T3Server,
@@ -96,22 +97,17 @@ export class T3Link {
 		this.rpc = conn;
 		sink.connected(true);
 		void this.checkCompat(sink);
-		let seq = afterSequence;
-		sink.log("connected", { server: this.srv.name, resumeFrom: seq ?? null });
-		conn
-			.call("orchestration.subscribeShell", seq === undefined ? {} : { afterSequence: seq }, (v) => {
-				if (v.kind === "snapshot" && v.snapshot) {
-					seq = v.snapshot.snapshotSequence ?? seq;
-					for (const th of v.snapshot.threads ?? []) sink.event({ kind: "state", thread: toState(th) });
-				} else if (v.kind === "thread.updated" && v.thread) {
-					if (typeof v.sequence === "number") seq = v.sequence;
-					sink.event({ kind: "state", thread: toState(v.thread) });
-				}
-			})
-			.then(
-				() => conn.ws.close(),
-				() => conn.ws.close(),
-			);
+		sink.log("connected", { server: this.srv.name, resumeFrom: afterSequence ?? null });
+		const seq = subscribeShellStream({
+			conn,
+			origin: this.srv.origin,
+			token,
+			afterSequence,
+			projects: this.projectNames,
+			sink,
+			signal,
+			isCurrent: () => this.rpc === conn,
+		});
 		await conn.closed;
 		signal.removeEventListener("abort", onAbort);
 		conn.fail();
@@ -119,7 +115,7 @@ export class T3Link {
 		sink.connected(false);
 		sink.log("disconnected", { server: this.srv.name });
 		if (conn.fault) sink.log("session-error", { server: this.srv.name, error: conn.fault.message });
-		return seq;
+		return seq();
 	}
 
 	async watch(sink: WatchSink, signal: AbortSignal) {

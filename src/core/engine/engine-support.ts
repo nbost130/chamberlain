@@ -5,6 +5,7 @@ import type { WaitingItem } from "../adapter/adapter-waiting.ts";
 import type { ClassifyDeps } from "../classifier/classify.ts";
 import type { ActiveHoldConfig } from "../config/active-hold-config.ts";
 import { PrincipalPoss, principal, selfCommand } from "../config/config.ts";
+import type { FleetReplenishConfig } from "../config/fleet-replenish-config.ts";
 import { setting } from "../config/layout.ts";
 import type { ServerEntry } from "../config/servers.ts";
 import type { Candidate } from "../decide/decide.ts";
@@ -97,6 +98,10 @@ export type EngineDeps = {
 	housekeeping?: boolean;
 	/** Whether a question card in a thread the principal is writing in waits for them before it wakes the Steward, and for how long (engine-active-hold.ts). Absent: never. The daemon passes `activeHold` from config.json (default on, 5 minutes). */
 	activeHold?: ActiveHoldConfig;
+	/** Opt-in overnight / AFK-gated low-watermark fleet replenishment override (tests; defaults to `fleetReplenish` in config.json). */
+	fleetReplenish?: FleetReplenishConfig;
+	/** Fallback IANA time zone for `fleetReplenish.overnightWindow` when omitted (tests; defaults to host local zone). */
+	fleetReplenishTimezone?: string;
 	/** A test knob: how long the principal-activity read may take before the card wakes the Steward at once (default 5 seconds). */
 	activeHoldReadMs?: number;
 	/** Stalled-thread recovery (src/core/ops/recover.ts). OFF unless asked: `true` turns it on for an adapter that can read a failure, look at a thread and send; an object turns it on and overrides its timing (tests). The production launcher turns it on with CHAMBERLAIN_RECOVER=1. */
