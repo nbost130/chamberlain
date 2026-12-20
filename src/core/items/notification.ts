@@ -46,6 +46,24 @@ export type NotificationState = {
 	nextNotificationAt: number | null;
 	shadowNotificationCount: number;
 	shadowNextNotificationAt: number | null;
+	reportedSig?: string | null;
+	shadowReportedSig?: string | null;
+};
+
+export type NotificationReason =
+	| "new"
+	| "sig-changed"
+	| "repeat-due"
+	| "suppressed"
+	| "acknowledged"
+	| "resolved"
+	| "silenced";
+
+export type NotificationInput = {
+	/** Canonical signature of the item's material fields (excluding volatile timestamps/run IDs). */
+	contentSig?: string;
+	/** When true, a changed contentSig re-arms and notifies immediately (even under NOTIFY_ONCE or active cooldown). */
+	rearmOnChange?: boolean;
 };
 
 export type NotificationDecision = {
@@ -56,28 +74,93 @@ export type NotificationDecision = {
 	/** The counters to store after this decision, for the mode's own pair. Unchanged when nothing is sent. */
 	count: number;
 	nextAt: number | null;
+	/** Signature to record if notified (unchanged when idle). */
+	sig: string | null;
+	/** Machine-readable reason for the decision. */
+	reason: NotificationReason;
 };
 
+function nextStepMs(policy: RepeatPolicy, count: number): number | undefined {
+	if (count >= policy.maxNotifications || !policy.intervalsMs.length) return undefined;
+	return policy.intervalsMs[Math.min(count - 1, policy.intervalsMs.length - 1)];
+}
+
+function isSigChanged(input: NotificationInput | undefined, prevSig: string | null): boolean {
+	return Boolean(
+		input?.rearmOnChange && input.contentSig !== undefined && prevSig !== null && input.contentSig !== prevSig,
+	);
+}
+
+type FireInput = {
+	live: boolean;
+	count: number;
+	step: number | undefined;
+	now: number;
+	sig: string | null;
+	reason: NotificationReason;
+};
+
+function fireDecision(f: FireInput): NotificationDecision {
+	return {
+		notify: f.live,
+		wouldNotify: !f.live,
+		count: f.count,
+		nextAt: f.step === undefined ? null : f.now + f.step,
+		sig: f.sig,
+		reason: f.reason,
+	};
+}
+
+function blockedReason(
+	s: NotificationState,
+	policy: RepeatPolicy,
+	sigChanged: boolean,
+): NotificationReason | undefined {
+	if (s.mode === "silenced") return "silenced";
+	if (s.status === "resolved") return "resolved";
+	if (s.status === "acknowledged" && !sigChanged) return "acknowledged";
+	if (policy.maxNotifications < 1) return "suppressed";
+	return undefined;
+}
+
+function isRepeatDue(policy: RepeatPolicy, count: number, due: number | null, now: number): boolean {
+	if (count >= policy.maxNotifications) return false;
+	return (due !== null && now >= due) || (due === null && policy.intervalsMs.length > 0);
+}
+
 /**
- * Pure. Whether the item notifies at `now`: never while it is acknowledged or resolved or its mode is silenced; the first
- * time it is seen; then again once `nextNotificationAt` has passed, until the policy's maximum is reached.
+ * Pure. Whether the item notifies at `now`: never while it is resolved or its mode is silenced; the first
+ * time it is seen; immediately when `rearmOnChange` is set and `contentSig` changed from the previously
+ * reported signature; otherwise once `nextNotificationAt` has passed, until the policy's maximum is reached
+ * (never while acknowledged unless `rearmOnChange` sees a material signature change).
  */
-export function decideNotification(s: NotificationState, policy: RepeatPolicy, now: number): NotificationDecision {
+export function decideNotification(
+	s: NotificationState,
+	policy: RepeatPolicy,
+	now: number,
+	input?: NotificationInput,
+): NotificationDecision {
 	const live = s.mode === "live";
 	const count = live ? s.notificationCount : s.shadowNotificationCount;
 	const due = live ? s.nextNotificationAt : s.shadowNextNotificationAt;
-	const idle: NotificationDecision = { notify: false, wouldNotify: false, count, nextAt: due };
-	if (s.mode === "silenced" || s.status === "acknowledged" || s.status === "resolved" || policy.maxNotifications < 1)
-		return idle;
-	// count>0 with nextAt null usually means "done" (NOTIFY_ONCE). When the policy now has a repeat interval and
-	// room under max, it is due again (an item first notified under NOTIFY_ONCE, then observed with repeatEvery).
-	const rearmed = count > 0 && due === null && policy.intervalsMs.length > 0 && count < policy.maxNotifications;
-	const fires = count === 0 || (due !== null && now >= due && count < policy.maxNotifications) || rearmed;
-	if (!fires) return idle;
-	const n = count + 1;
-	const step =
-		n < policy.maxNotifications && policy.intervalsMs.length
-			? policy.intervalsMs[Math.min(n - 1, policy.intervalsMs.length - 1)]
-			: undefined;
-	return { notify: live, wouldNotify: !live, count: n, nextAt: step === undefined ? null : now + step };
+	const prevSig = live ? (s.reportedSig ?? null) : (s.shadowReportedSig ?? null);
+	const idle = (reason: NotificationReason): NotificationDecision => ({
+		notify: false,
+		wouldNotify: false,
+		count,
+		nextAt: due,
+		sig: prevSig,
+		reason,
+	});
+	const sigChanged = isSigChanged(input, prevSig);
+	const blocked = blockedReason(s, policy, sigChanged);
+	if (blocked) return idle(blocked);
+	const sig = input?.contentSig ?? prevSig;
+	if (sigChanged) {
+		const step = policy.maxNotifications > 1 ? policy.intervalsMs[0] : undefined;
+		return fireDecision({ live, count: count + 1, step, now, sig, reason: "sig-changed" });
+	}
+	if (count === 0) return fireDecision({ live, count: 1, step: nextStepMs(policy, 1), now, sig, reason: "new" });
+	if (!isRepeatDue(policy, count, due, now)) return idle("suppressed");
+	return fireDecision({ live, count: count + 1, step: nextStepMs(policy, count + 1), now, sig, reason: "repeat-due" });
 }

@@ -66,6 +66,10 @@ export const shellArg = (s: string): string => (/^[\w./:@+-]+$/.test(s) ? s : `'
 export const loopsCommand = (state: string, o?: { repo?: string }): string =>
 	`CHAMBERLAIN_STATE=${shellArg(state)} ${selfCommand("loops", o)}`;
 
+/** The reported-ledger CLI command bound explicitly to `state` so the Steward checks what was already surfaced. */
+const reportedCommand = (state: string, o?: { repo?: string }): string =>
+	`CHAMBERLAIN_STATE=${shellArg(state)} ${selfCommand("reported", o)}`;
+
 /** True when a legacy `steward-open-loops.md` exists with real content (neither empty nor the old starter placeholder). */
 function hasLegacyOpenLoops(state: string): boolean {
 	const path = openLoopsPath(state);
@@ -138,11 +142,13 @@ const LOOPS_ARE =
 /** Pure: the block a fresh wake carries, after the rights: live DB read pointer and recent-conversation file. */
 export function freshPointer(state: string): string {
 	const loops = loopsCommand(state);
+	const reported = reportedCommand(state);
 	const cmd = selfCommand("loops");
 	return [
 		"[chamberlain] fresh context: this wake starts a new session, so nothing of the earlier conversation is in your context.",
-		"Read both FIRST, before anything else in this wake:",
+		"Read these FIRST, before anything else in this wake:",
 		`- open loops (live DB): run \`${loops} list\``,
+		`- recently reported to the operator: run \`${reported} list --since 24h\``,
 		`- recent conversation: ${recentConversationPath(state)} (at most ${RECENT_CONVERSATION_CAP} bytes)`,
 		`Update open loops as you act (use \`export CHAMBERLAIN_STATE=${shellArg(state)}\` and chain \`${cmd} set <key> "<summary>" [--rounds <n>] [--owner <who>]\` / \`${cmd} close <key> ["<how>"]\` with \`&&\`) for ${LOOPS_ARE}. After each exchange with the operator, update the recent-conversation file (about 20 lines). Never put a token, password, key or credential URL in either.`,
 	].join("\n");

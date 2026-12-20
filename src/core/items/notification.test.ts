@@ -21,7 +21,7 @@ const HOUR = 3600_000;
 describe("decideNotification: the one function that says whether an item alerts", () => {
 	test("a new item alerts once, and a ladder with no steps never again", () => {
 		const first = decideNotification(fresh(), NOTIFY_ONCE, 1000);
-		expect(first).toEqual({ notify: true, wouldNotify: false, count: 1, nextAt: null });
+		expect(first).toMatchObject({ notify: true, wouldNotify: false, count: 1, nextAt: null });
 		expect(decideNotification(fresh({ notificationCount: 1 }), NOTIFY_ONCE, 9e9).notify).toBe(false);
 	});
 
@@ -87,7 +87,7 @@ describe("decideNotification: the one function that says whether an item alerts"
 
 	test("log mode counts would-alerts in its own columns and alerts nobody", () => {
 		const d = decideNotification(fresh({ mode: "shadow" }), repeatEvery(HOUR), 0);
-		expect(d).toEqual({ notify: false, wouldNotify: true, count: 1, nextAt: HOUR });
+		expect(d).toMatchObject({ notify: false, wouldNotify: true, count: 1, nextAt: HOUR });
 		// The live counters are what live mode reads: a month of would-alerts leaves the first real alert still due.
 		const live = decideNotification(
 			fresh({ mode: "live", notificationCount: 0, shadowNotificationCount: 30, shadowNextNotificationAt: 99 }),
