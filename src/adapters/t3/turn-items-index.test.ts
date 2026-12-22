@@ -55,10 +55,10 @@ test("the desk's reads keep to its threads when the planner has statistics, and 
 			for (let i = 0; i < 399; i++) add.run("fixture-run", i, "reasoning", "{}");
 			add.run("fixture-run", 399, "command_execution", '{"input":"pwd"}');
 			add.run("a-run-that-sorts-first", 400, "subagent", "{}");
-			// the desk's own thread holds nearly every row, which is when statistics argue for a scan
+			// other threads hold nearly every row, as on a live database
 			for (let i = 0; i < 20_000; i++)
 				db.query(
-					`INSERT INTO ${TABLE} VALUES ('old', 'old-turn', 'fixture-thread', ?, 'reasoning', 'completed', '{}', 't0')`,
+					`INSERT INTO ${TABLE} VALUES ('old', 'old-turn', 'thread-' || (?1 % 40), ?1, 'reasoning', 'completed', '{}', 't0')`,
 				).run(i);
 		})();
 		db.run("ANALYZE");
