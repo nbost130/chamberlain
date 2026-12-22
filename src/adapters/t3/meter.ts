@@ -6,13 +6,16 @@ import { threadReadKey } from "./transcript.ts";
 
 const ITEM_LIMIT = 2048;
 const ITEM_BUDGET = 12_000;
-/** Thread/type lookups would scan the whole thread for every turn. Keep this on the turn's index. */
+/**
+ * One turn's tool calls, found by the run they are filed under. T3 dropped its index on `provider_turn_id` (migration 136), so a lookup by turn
+ * alone reads the whole table, once per turn, on the daemon's only thread (#202); the thread's own indexes would read the whole thread each time.
+ */
 const ITEMS = `SELECT type, json_extract(payload_json, '$.toolName') AS tool,
 	case when length(json_extract(payload_json, '$.input')) <= 16384
 		then json_extract(payload_json, '$.input') end AS input,
 	json_extract(payload_json, '$.startedAt') AS started
 	FROM orchestration_v2_projection_turn_items
-	WHERE provider_turn_id = ? AND +thread_id = ?
+	WHERE run_id = ? AND +provider_turn_id = ? AND +thread_id = ?
 	AND +type IN ('dynamic_tool', 'command_execution')
 	ORDER BY ordinal LIMIT ?`;
 
@@ -130,12 +133,13 @@ function readMeter(db: Database, thread: string, since: number, quality: boolean
 			.all(thread, JSON.stringify(selected.map((t) => t.id)))
 			.map((row) => row.turn),
 	);
-	const items = db.query<Item, [string, string, number]>(ITEMS);
+	const items = db.query<Item, [string, string, string, number]>(ITEMS);
 	let remaining = ITEM_BUDGET;
 	const records = selected.map((t) => {
 		// Quality is judged on the active session alone, so an older session's items are not read: on a live database that was 18 s of cold reads.
-		const limit = quality && t.session !== active?.session ? 0 : Math.min(ITEM_LIMIT, remaining);
-		const rows = limit > 0 ? items.all(t.id, thread, limit + 1) : [];
+		// A turn with no run has no lookup that is not a scan: its items are not read, and the row says so.
+		const limit = !t.run || (quality && t.session !== active?.session) ? 0 : Math.min(ITEM_LIMIT, remaining);
+		const rows = t.run && limit > 0 ? items.all(t.run, t.id, thread, limit + 1) : [];
 		remaining = Math.max(0, remaining - rows.length);
 		return inspectTurn(t, rows, limit, compacted.has(t.id));
 	});

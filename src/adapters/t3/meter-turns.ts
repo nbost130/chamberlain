@@ -13,7 +13,7 @@ const TURNS = `WITH recent AS MATERIALIZED (
 )
 SELECT t.provider_turn_id AS id, t.provider_thread_id AS session, t.ordinal,
 	t.started_at AS started, t.completed_at AS completed, r.requested_at AS requested,
-	p.driver AS driver, json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS nativeSession,
+	a.run_id AS run, p.driver AS driver, json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS nativeSession,
 	json_extract(t.payload_json, '$.turnTokenUsage') AS usage,
 	coalesce(json_extract(t.payload_json, '$.executedModel'), json_extract(a.payload_json, '$.executedModel')) AS model,
 	case when length(m.payload_json) <= ?4 then json_extract(m.payload_json, '$.text') end AS prompt,
@@ -28,6 +28,8 @@ ORDER BY t.started_at DESC, t.provider_turn_id DESC`;
 
 export type MeterTurn = {
 	id: string;
+	/** The run the turn's items are filed under; null when T3 recorded no run attempt for the turn. */
+	run: string | null;
 	session: string;
 	ordinal: number;
 	started: string;

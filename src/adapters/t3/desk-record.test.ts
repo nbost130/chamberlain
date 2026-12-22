@@ -26,7 +26,7 @@ function world(over: { worktree?: string } = {}) {
 	);
 	db.run(`create table ${p}_subagents (thread_id text, child_thread_id text)`);
 	db.run(
-		`create table ${p}_turn_items (provider_turn_id text, type text, status text, payload_json text, updated_at text)`,
+		`create table ${p}_turn_items (thread_id text, provider_turn_id text, type text, status text, payload_json text, updated_at text)`,
 	);
 	db.run(`insert into ${p}_threads values ('desk', ?)`, [
 		JSON.stringify({ projectId: "pr", worktreePath: over.worktree ?? null }),
@@ -37,12 +37,10 @@ function world(over: { worktree?: string } = {}) {
 	const items = (id: string, rows: Item[]) =>
 		db.transaction(() => {
 			for (const [type, status, payload] of rows)
-				db.run(`insert into ${p}_turn_items values (?, ?, ?, ?, 't0')`, [
-					id,
-					type,
-					status,
-					typeof payload === "string" ? payload : JSON.stringify(payload),
-				]);
+				db.run(
+					`insert into ${p}_turn_items select thread_id, ?1, ?2, ?3, ?4, 't0' from ${p}_provider_turns where provider_turn_id = ?1`,
+					[id, type, status, typeof payload === "string" ? payload : JSON.stringify(payload)],
+				);
 		})();
 	let session = "session";
 	const turn = (id: string, thread: string, at: string | null, rows: Item[] = []) => {

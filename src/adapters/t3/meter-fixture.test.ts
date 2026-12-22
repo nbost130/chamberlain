@@ -27,7 +27,7 @@ function projection(db: Database, bare = false, shape?: "current" | "legacy") {
 		CREATE TABLE ${base}run_attempts (attempt_id, thread_id, run_id, provider_instance_id, payload_json);
 		CREATE TABLE ${base}runs (run_id, thread_id, provider_instance_id, requested_at, payload_json);
 		CREATE TABLE ${base}messages (message_id, thread_id, role, payload_json);
-		CREATE TABLE ${base}turn_items (provider_turn_id, thread_id, ordinal, type, status, payload_json);
+		CREATE TABLE ${base}turn_items (run_id, provider_turn_id, thread_id, ordinal, type, status, payload_json);
 		INSERT INTO ${base}threads VALUES ('fixture-thread', 'fixture-provider');
 		INSERT INTO ${base}run_attempts VALUES ('fixture-attempt', 'fixture-thread', 'fixture-run', 'fixture-instance', '{}');
 	`);
@@ -64,7 +64,7 @@ export function turn(db: Database, driver: string, session = "fixture-provider",
 			driver === "codex"
 				? { input: "chamberlain debug peek local sample-thread" }
 				: { toolName: "mcp__t3_code__t3_thread_read", input: { threadId: "sample-thread" } };
-		db.run(`INSERT INTO ${base}turn_items VALUES (?, 'fixture-thread', ?, ?, 'completed', ?)`, [
+		db.run(`INSERT INTO ${base}turn_items VALUES ('fixture-run', ?, 'fixture-thread', ?, ?, 'completed', ?)`, [
 			session,
 			i,
 			driver === "codex" ? "command_execution" : "dynamic_tool",

@@ -16,7 +16,7 @@ test("a direct hand-off command exempts its own transcript reads", () =>
 		db.run(`DELETE FROM ${base}turn_items`);
 		for (let ordinal = 0; ordinal < 3; ordinal++)
 			db.run(
-				`INSERT INTO ${base}turn_items VALUES ('fixture-provider', 'fixture-thread', ?, 'command_execution', 'completed', ?)`,
+				`INSERT INTO ${base}turn_items VALUES ('fixture-run', 'fixture-provider', 'fixture-thread', ?, 'command_execution', 'completed', ?)`,
 				[ordinal, JSON.stringify({ startedAt: START, input: "head fixture-native.jsonl" })],
 			);
 		const meter = t3Meter(path, "fixture-thread", before, true);
@@ -32,9 +32,9 @@ test("a compaction beyond the tool cap still resets reread quality", () =>
 	fixture(async (db, path) => {
 		turn(db, "claudeAgent");
 		db.run(`WITH RECURSIVE seq(n) AS (SELECT 5 UNION ALL SELECT n + 1 FROM seq WHERE n < 2049)
-			INSERT INTO ${base}turn_items SELECT 'fixture-provider', 'fixture-thread', n, 'command_execution', 'completed', '{"input":"pwd"}' FROM seq`);
+			INSERT INTO ${base}turn_items SELECT 'fixture-run', 'fixture-provider', 'fixture-thread', n, 'command_execution', 'completed', '{"input":"pwd"}' FROM seq`);
 		db.run(
-			`INSERT INTO ${base}turn_items VALUES ('fixture-provider', 'fixture-thread', 2050, 'compaction', 'completed', '{}')`,
+			`INSERT INTO ${base}turn_items VALUES ('fixture-run', 'fixture-provider', 'fixture-thread', 2050, 'compaction', 'completed', '{}')`,
 		);
 		const meter = t3Meter(path, "fixture-thread", before, true);
 		expect(meter).toMatchObject({ rows: [{ compactions: 1 }], quality: { threadRereads: 0, boundary: END } });
@@ -181,7 +181,7 @@ test("automatic compaction inside a wake keeps its delivery and resets quality h
 	fixture((db, path) => {
 		turn(db, "cursor");
 		db.run(
-			`INSERT INTO ${base}turn_items VALUES ('fixture-provider', 'fixture-thread', 10, 'compaction', 'completed', '{}')`,
+			`INSERT INTO ${base}turn_items VALUES ('fixture-run', 'fixture-provider', 'fixture-thread', 10, 'compaction', 'completed', '{}')`,
 		);
 		expect(t3Meter(path, "fixture-thread", before, true)).toMatchObject({
 			rows: [{ kind: "sweep", deliveryId: deliver, compactions: 1 }],
@@ -219,7 +219,7 @@ test("per-turn and batch item bounds never turn partial counts into observations
 			);
 			db.run(
 				`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < ?)
-				INSERT INTO ${base}turn_items SELECT ?, 'fixture-thread', n, 'command_execution', 'completed', ? FROM seq`,
+				INSERT INTO ${base}turn_items SELECT 'fixture-run', ?, 'fixture-thread', n, 'command_execution', 'completed', ? FROM seq`,
 				[count, id, JSON.stringify({ startedAt: START, input: "chamberlain debug peek local sample-thread" })],
 			);
 		}
@@ -241,7 +241,7 @@ test("repeat reads honor the ten-minute boundary and own-delivery lookups do not
 		db.run(`DELETE FROM ${base}turn_items`);
 		for (const [index, offset] of [0, 600_000, 1_200_001].entries())
 			db.run(
-				`INSERT INTO ${base}turn_items VALUES ('fixture-provider', 'fixture-thread', ?, 'dynamic_tool', 'completed', ?)`,
+				`INSERT INTO ${base}turn_items VALUES ('fixture-run', 'fixture-provider', 'fixture-thread', ?, 'dynamic_tool', 'completed', ?)`,
 				[
 					index,
 					JSON.stringify({
@@ -253,7 +253,7 @@ test("repeat reads honor the ten-minute boundary and own-delivery lookups do not
 			);
 		for (const [index, input] of [`rg ${deliver} fixture-native.jsonl`, "head fixture-native.jsonl"].entries())
 			db.run(
-				`INSERT INTO ${base}turn_items VALUES ('fixture-provider', 'fixture-thread', ?, 'command_execution', 'completed', ?)`,
+				`INSERT INTO ${base}turn_items VALUES ('fixture-run', 'fixture-provider', 'fixture-thread', ?, 'command_execution', 'completed', ?)`,
 				[index + 3, JSON.stringify({ startedAt: START, input })],
 			);
 		db.run(`UPDATE ${base}provider_turns SET completed_at = '2030-01-01T12:21:00.000Z'`);

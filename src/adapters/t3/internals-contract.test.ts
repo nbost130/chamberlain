@@ -22,8 +22,9 @@ import { join } from "node:path";
 import { compatWarning, readEnvironment, T3_TESTED } from "./compat.ts";
 import { readContext } from "./context.ts";
 import { readTokenFile, scratchGuard } from "./contract-env.ts";
+import { deskTurns } from "./desk-record.ts";
 import { historyGet, readInstruction } from "./history.ts";
-import { recordingSql, schemaOnly, uncompiled } from "./internals-probe.ts";
+import { fullScans, recordingSql, schemaOnly, uncompiled } from "./internals-probe.ts";
 import { t3Meter } from "./meter.ts";
 import { messageCommand } from "./ping.ts";
 import { waitingOf } from "./projection.ts";
@@ -161,6 +162,11 @@ describe.skipIf(!on)("the T3 internals Chamberlain reads (live, opt-in)", () => 
 			const { result, sql } = recordingSql(() => ({
 				queue: readStewardQueue(stateDb, stateThread),
 				meter: t3Meter(stateDb, stateThread, 0, true),
+				desk: (() => {
+					const desk = deskTurns(stateDb, () => stateThread);
+					const list = desk.list({ after: "", until: new Date().toISOString(), limit: 3 });
+					return { list, read: desk.read({ id: list?.[0]?.id ?? "", at: "", items: 0, rev: "" }) };
+				})(),
 				probe: t3Probe(stateDb, stateThread),
 				landed: rpcWakeLanded(stateDb, stateThread, "contract-never-sent"),
 				runs: readRuns(stateDb, stateThread, 0),
@@ -192,6 +198,8 @@ describe.skipIf(!on)("the T3 internals Chamberlain reads (live, opt-in)", () => 
 			// an unreadable database reads as unknown or undefined, never as an empty one: so a schema change shows here as a failure
 			expect(result.queue).toBeDefined();
 			expect(result.meter).not.toHaveProperty("unknown");
+			expect(result.desk.list).toBeDefined();
+			expect(result.desk.read).toBeDefined();
 			expect(result.probe.readable).toBe(true);
 			expect(result.landed).toBe("no");
 			expect(Array.isArray(result.runs)).toBe(true);
@@ -202,6 +210,8 @@ describe.skipIf(!on)("the T3 internals Chamberlain reads (live, opt-in)", () => 
 			expect(TABLES.filter((t) => !text.includes(t))).toEqual([]);
 			using live = new Database(stateDb, { readonly: true });
 			expect(uncompiled(live, sql)).toEqual([]);
+			// it compiles and still may read the whole of the largest table: T3 dropped an index these readers relied on (#202)
+			expect(fullScans(live, sql, "orchestration_v2_projection_turn_items")).toEqual([]);
 			if (schemaFile) expect(uncompiled(schemaOnly(readFileSync(schemaFile, "utf8")), sql)).toEqual([]);
 		},
 	);
