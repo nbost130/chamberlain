@@ -105,6 +105,7 @@ export abstract class CoreWork extends CoreSteward {
 				return ids;
 			},
 			sshHostOf: (name) => d.servers.find((x) => x.server.name === name)?.server.sshHost,
+			...(nm?.ssh ? { ssh: nm.ssh } : {}),
 			...(d.relay?.now ? { now: d.relay.now } : {}),
 		});
 	}

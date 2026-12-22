@@ -50,7 +50,8 @@ export function useFleetReplenishFixtures(makeEngine: (d: EngineDeps) => Engine)
 		store?: Store;
 		fleetReplenish?: FleetReplenishConfig;
 		configDoc?: Record<string, unknown>;
-		servers?: { name: string; adapter: FakeAdapter }[];
+		servers?: { name: string; adapter: FakeAdapter; sshHost?: string }[];
+		preparePrNm?: EngineDeps["preparePrNm"];
 		debounceMs?: number;
 	}) {
 		const root = trackDir(mkdtempSync(join(tmpdir(), "chamberlain-fleet-")));
@@ -74,7 +75,8 @@ export function useFleetReplenishFixtures(makeEngine: (d: EngineDeps) => Engine)
 			housekeeping: true,
 			...(o.fleetReplenish ? { fleetReplenish: o.fleetReplenish } : {}),
 			fleetReplenishTimezone: "UTC",
-			servers: servers.map((s) => ({ server: { name: s.name, adapter: "fake" }, adapter: s.adapter })),
+			servers: servers.map(({ adapter, ...server }) => ({ server: { ...server, adapter: "fake" }, adapter })),
+			...(o.preparePrNm ? { preparePrNm: o.preparePrNm } : {}),
 			timing: { debounceMs: 5, lagMs: 5, quietMs: 5, tickMs: 3_600_000 },
 			relay: { retryAfterMs: () => 10, debounceMs: o.debounceMs ?? 0, rightsInline: true, now: () => clock.t },
 			log: (event, data = {}) => events.push({ event, ...data }),

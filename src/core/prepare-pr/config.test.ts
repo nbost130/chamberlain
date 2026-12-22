@@ -35,12 +35,25 @@ describe("parsePreparePr", () => {
 		["a path this machine would expand", { repos: [{ name: "r", path: "~/r" }] }, "absolute path"],
 		["a name that is not one", { name: "-oProxyCommand=x y" }, "hosts[0].name"],
 		["a relative stateDb", { stateDb: "state.sqlite" }, "hosts[0].stateDb"],
-	])("refuses a host with %s", (_name, over, message) => {
-		const host = { name: "builder-2", repos: [{ name: "r", path: "/srv/r" }], ...over };
-		expect(() => parsePreparePr({ hosts: [host] })).toThrow(message);
+	])("leaves out a host with %s, says why, and keeps the rest", (_name, over, message) => {
+		const good = { name: "builder-1", repos: [{ name: "r", path: "/srv/r" }] };
+		const c = parsePreparePr({
+			enabled: true,
+			oneWayMode: "live",
+			hosts: [{ ...good, name: "builder-2", ...over }, good],
+		});
+		expect(c).toMatchObject({ enabled: true, oneWayMode: "live", hosts: [{ name: "builder-1" }] });
+		expect(c.hostProblems).toEqual([
+			{ host: expect.stringContaining("hosts[0]"), error: expect.stringContaining(message) },
+		]);
 	});
-	test("refuses two hosts of one name", () => {
+	test("keeps the first of two hosts with one name", () => {
 		const host = { name: "builder-2", repos: [{ name: "r", path: "/srv/r" }] };
-		expect(() => parsePreparePr({ hosts: [host, host] })).toThrow("two hosts");
+		const c = parsePreparePr({ hosts: [host, host] });
+		expect(c.hosts).toHaveLength(1);
+		expect(c.hostProblems).toEqual([{ host: "hosts[1] (builder-2)", error: expect.stringContaining("already") }]);
+	});
+	test("a mistake outside hosts still refuses the section", () => {
+		expect(() => parsePreparePr({ hosts: [], otherMode: "loud" })).toThrow("otherMode");
 	});
 });

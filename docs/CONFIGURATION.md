@@ -349,7 +349,10 @@ call. It reports the same states at the same ages as the table above, with these
   monitor; its agent has probably finished" when that monitor has had an agent repair the run and the run now waits at a step before CI.
 - A run still parked, and not covered by a question or hold, is told again every **2 hours**, one-way-door gates included.
 - A machine that cannot be read is one `could not check <name>` finding for the whole outage. Its earlier findings keep their state.
-- A run whose record cannot be read is a finding of its own, and the other runs are still reported.
+- A run whose record cannot be read is a finding of its own once it has not changed for 15 minutes, and the other runs are still reported.
+- A mistake in `hosts` leaves out only the entry it is in. It is told once, at the next pass, by the source `check:prepare-pr-hosts`, which
+  is always `live`: `could not check hosts[1] (laptop) …` and what is wrong. A name that is not in `servers`, or has no `sshHost`, is told
+  the same way. Nothing else in `sweep` is affected.
 - Link a run on another host with `--repo <repo>@<host>`. Under the plain repo name this host's check would look for it here and fail.
   There is no settled-thread finding for other hosts.
 

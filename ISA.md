@@ -253,6 +253,7 @@ Safety regressions cover stale recovered-source failures, unreadable source hold
 | PARKHOST-3 | A host that cannot be read clears its items, reads as clear, is told more than once an outage, or changes what another host (this one included) reports. `bun test src/core/engine/engine-prepare-pr.hosts-read.test.ts` |
 | PARKHOST-4 | One malformed run hides another, or is itself not reported. Same test. |
 | PARKHOST-5 | The daemon sends another host anything but a `SELECT` to a read-only `sqlite3`, or a host with no `mode` wakes anyone. Both tests. |
+| PARKHOST-6 | A bad `hosts` value changes a check that works without it (this host's parked runs, the good entries, the rest of `sweep`), or is not told at the next pass with what is wrong. `bun test src/core/engine/engine-prepare-pr.hosts-config.test.ts` |
 
 ## Fresh-context wakes (#151)
 

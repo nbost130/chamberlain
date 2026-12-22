@@ -9,6 +9,8 @@ import { DEFAULT_NO_MISTAKES_STATE, DEFAULT_REPOS, type RepoTarget } from "./dis
 
 export const PREPARE_PR = "prepare-pr";
 export const PREPARE_PR_OTHER = "prepare-pr-other";
+/** The source that tells mistakes in `hosts`. */
+export const PREPARE_PR_HOSTS = "prepare-pr-hosts";
 
 /** Another machine to look for parked runs on. */
 export type PreparePrHost = {
@@ -22,6 +24,9 @@ export type PreparePrHost = {
 	mode: ItemMode;
 };
 
+/** A mistake in `hosts`: the entry that was left out, and what is wrong with it. */
+type HostProblem = { host: string; error: string };
+
 export type PreparePrConfig = {
 	enabled: boolean;
 	/** Minutes between scans (housekeeping asks each minute). Default 1. */
@@ -34,6 +39,8 @@ export type PreparePrConfig = {
 	otherMode: ItemMode;
 	/** Other machines. Default none. */
 	hosts: readonly PreparePrHost[];
+	/** Entries of `hosts` that were left out. Told as findings (remote.ts), never thrown: they must not cost the checks that work. */
+	hostProblems: readonly HostProblem[];
 };
 
 export const PREPARE_PR_DEFAULTS: PreparePrConfig = {
@@ -44,6 +51,7 @@ export const PREPARE_PR_DEFAULTS: PreparePrConfig = {
 	oneWayMode: "shadow",
 	otherMode: "shadow",
 	hosts: [],
+	hostProblems: [],
 };
 
 const KEYS = ["enabled", "intervalMinutes", "stateDb", "repos", "oneWayMode", "otherMode", "hosts"];
@@ -89,13 +97,29 @@ function parseHost(raw: unknown, i: number): PreparePrHost {
 	return { name: o.name, repos, stateDb, mode: parseMode(o.mode, `${at}.mode`, "shadow") };
 }
 
-function parseHosts(raw: unknown): readonly PreparePrHost[] {
-	if (raw === undefined) return [];
-	if (!Array.isArray(raw)) throw Error("sweep.preparePr: hosts must be an array");
-	const hosts = raw.map(parseHost);
-	const twice = hosts.find((h, i) => hosts.findIndex((x) => x.name === h.name) !== i);
-	if (twice) throw Error(`sweep.preparePr: two hosts are named ${twice.name}`);
-	return hosts;
+/** Which entry a problem is about, with its name when it has one. */
+function hostLabel(raw: unknown, i: number): string {
+	const name = (raw as { name?: unknown } | null)?.name;
+	return typeof name === "string" && name ? `hosts[${i}] (${name.slice(0, 40)})` : `hosts[${i}]`;
+}
+
+/** Each entry stands alone, as each host does when it cannot be read: one that is wrong is a problem to tell, and the others are kept. */
+function parseHosts(raw: unknown): Pick<PreparePrConfig, "hosts" | "hostProblems"> {
+	const hosts: PreparePrHost[] = [];
+	const hostProblems: HostProblem[] = [];
+	if (raw !== undefined && !Array.isArray(raw))
+		hostProblems.push({ host: "other hosts", error: "sweep.preparePr: hosts must be an array" });
+	for (const [i, entry] of (Array.isArray(raw) ? raw : []).entries()) {
+		try {
+			const host = parseHost(entry, i);
+			if (hosts.some((h) => h.name === host.name))
+				throw Error(`sweep.preparePr: hosts[${i}]: ${host.name} is already listed`);
+			hosts.push(host);
+		} catch (e) {
+			hostProblems.push({ host: hostLabel(entry, i), error: (e as Error).message });
+		}
+	}
+	return { hosts, hostProblems };
 }
 
 function parseMode(raw: unknown, key: string, fallback: ItemMode): ItemMode {
@@ -112,7 +136,7 @@ function positiveMinutes(raw: unknown): number {
 	return raw;
 }
 
-/** Pure: the `sweep.preparePr` section, with defaults. Unknown keys throw. */
+/** Pure: the `sweep.preparePr` section, with defaults. Unknown keys throw; a mistake inside `hosts` is a `hostProblems` entry instead. */
 export function parsePreparePr(raw: unknown): PreparePrConfig {
 	if (raw === undefined) return { ...PREPARE_PR_DEFAULTS, repos: [...PREPARE_PR_DEFAULTS.repos] };
 	const o = section(raw, KEYS, "sweep.preparePr");
@@ -127,6 +151,6 @@ export function parsePreparePr(raw: unknown): PreparePrConfig {
 		repos: parseRepos(o.repos),
 		oneWayMode: parseMode(o.oneWayMode, "oneWayMode", PREPARE_PR_DEFAULTS.oneWayMode),
 		otherMode: parseMode(o.otherMode, "otherMode", PREPARE_PR_DEFAULTS.otherMode),
-		hosts: parseHosts(o.hosts),
+		...parseHosts(o.hosts),
 	};
 }

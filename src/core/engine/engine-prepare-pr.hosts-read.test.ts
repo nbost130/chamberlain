@@ -39,7 +39,6 @@ describe("a host that cannot be read", () => {
 			undefined,
 			"no repo at",
 		],
-		["a server without an sshHost", { name: "nowhere", mode: "live" }, undefined, "sshHost"],
 	])("%s is not a clear one", async (_name, host, answer, why) => {
 		const h = harness([host]);
 		if (answer) h.broken.set(`ada@${host.name}`, answer);
@@ -79,6 +78,14 @@ describe("a run that cannot be read", () => {
 			expect(h.wakes[0]).toContain(id);
 	});
 
+	test("one that changed in the last 15 minutes may be between two writes, however old its park, and waits", async () => {
+		const h = harness();
+		addRun(h.db(), { id: "BAD" });
+		h.db().run("UPDATE runs SET head_sha = NULL, updated_at = updated_at + 1200"); // 20 minutes into the park
+		expect(await h.ticks(35)).toBe(0);
+		expect(await h.ticks()).toBe(1);
+	});
+
 	test("a line that is not JSON does not hide the rest", async () => {
 		const h = harness();
 		const run = { repo: 0, id: "RUN1", branch: "b", head: "abc12345", since: "1", step: "test", status: "fix_review" };
@@ -102,6 +109,16 @@ describe("the read itself", () => {
 			expect(c.ms).toBeLessThanOrEqual(15_000);
 			for (const s of c.sql.split(/;\n/).filter((x) => x.trim())) expect(s).toMatch(/^SELECT /);
 		}
+	});
+
+	test("a quote in a repository path stays inside its SQL string", async () => {
+		const path = "/srv/it's; mine";
+		const h = harness([{ name: "alpha", mode: "live", repos: [{ name: "my-repo", path }] }]);
+		h.db().run("UPDATE repos SET working_path = ? WHERE id = 'r1'", [path]);
+		addRun(h.db(), { id: "RUN1" });
+		await h.ticks(16);
+		expect(h.wakes).toHaveLength(1);
+		expect(h.wakes[0]).toContain("RUN1");
 	});
 
 	test.skipIf(!Bun.which("sqlite3"))("works in a real shell and sqlite3, which refuses a write", async () => {

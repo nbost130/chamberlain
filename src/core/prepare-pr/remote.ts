@@ -7,7 +7,7 @@
 import type { Finding, ItemSource } from "../items/source.ts";
 import { exec, shellQuote } from "../sweep/sweep.ts";
 import { type AxiParkedRun, isParkedGateStatus } from "./axi-parse.ts";
-import { PREPARE_PR, type PreparePrHost } from "./config.ts";
+import { PREPARE_PR, PREPARE_PR_HOSTS, type PreparePrConfig, type PreparePrHost } from "./config.ts";
 import { type PreparePrLink, preparePrFindings } from "./findings.ts";
 import { OTHER_GATE_WAKE_MS, REMOTE_REPEAT_MS } from "./thresholds.ts";
 
@@ -62,9 +62,7 @@ function parseRow(line: string): Row {
 	return {};
 }
 
-async function readRows(host: PreparePrHost, deps: RemoteDeps): Promise<Row[]> {
-	const target = deps.sshHostOf(host.name);
-	if (!target) throw Error(`no server named ${host.name} with an sshHost in the servers list`);
+async function readRows(host: PreparePrHost, target: string, deps: RemoteDeps): Promise<Row[]> {
 	const command = `sqlite3 -batch -bail -init /dev/null -cmd '.timeout 3000' -list -noheader -readonly ${remotePath(host.stateDb)}`;
 	const sql = host.repos.map((r, i) => parkedRunsSql(i, r.path)).join("");
 	const out = await (deps.run ?? exec)("/usr/bin/ssh", [...SSH, "--", target, command], sql, READ_TIMEOUT_MS);
@@ -110,8 +108,8 @@ function parkedRun(row: Row, nowMs: number): AxiParkedRun {
 
 /** Pure: a run whose row cannot be read. One that changed in the last 15 minutes may only be between two writes, so it waits. */
 function unreadableFinding(label: string, row: Row, nowMs: number, error: string): Finding[] {
-	const changed = epochMs(row.since) ?? epochMs(row.updated);
-	if (changed !== null && nowMs - changed <= OTHER_GATE_WAKE_MS) return [];
+	const changed = Math.max(epochMs(row.since) ?? 0, epochMs(row.updated) ?? 0);
+	if (nowMs - changed <= OTHER_GATE_WAKE_MS) return [];
 	const id = text(row.id);
 	return [
 		{
@@ -144,17 +142,43 @@ function rowFindings(label: string, row: Row, nowMs: number, links: readonly Pre
 	}));
 }
 
+const couldNotCheck = (host: string, error: string) => `could not check ${host} for parked no-mistakes runs: ${error}`;
+
 /** Source `check:prepare-pr@<host>`: the runs parked on one other host. Its mode is the host's own. */
-export function preparePrHostSource(host: PreparePrHost, deps: RemoteDeps): ItemSource {
+function hostSource(host: PreparePrHost, target: string, deps: RemoteDeps): ItemSource {
 	return {
 		name: `check:${PREPARE_PR}@${host.name}`,
 		mode: host.mode,
-		onError: (error) => `could not check ${host.name} for parked no-mistakes runs: ${error}`,
+		onError: (error) => couldNotCheck(host.name, error),
 		run: async () => {
-			const rows = await readRows(host, deps);
+			const rows = await readRows(host, target, deps);
 			const links = deps.links();
 			const label = (row: Row) => `${host.repos[Number(row.repo ?? 0)]?.name ?? "unknown"}@${host.name}`;
 			return rows.flatMap((row) => rowFindings(label(row), row, deps.now(), links));
 		},
 	};
+}
+
+/**
+ * The sources of `sweep.preparePr.hosts`: one a host, and `check:prepare-pr-hosts` for the entries no host can be read from. That one is
+ * always live, whatever the hosts' modes: a mistake in the config that only shadow recorded would read as a clear host. It runs with
+ * nothing to tell too, so a mistake that was mended is cleared.
+ */
+export function preparePrHostSources(cfg: PreparePrConfig, deps: RemoteDeps): ItemSource[] {
+	const problems = [...cfg.hostProblems];
+	const sources: ItemSource[] = [];
+	for (const h of cfg.hosts) {
+		const target = deps.sshHostOf(h.name);
+		if (target) sources.push(hostSource(h, target, deps));
+		else problems.push({ host: h.name, error: "the servers list has no server of that name with an sshHost" });
+	}
+	const mistakes: ItemSource = {
+		name: `check:${PREPARE_PR_HOSTS}`,
+		run: async () =>
+			problems.map((p) => ({
+				dedupKey: `prepare-pr:hosts:${p.host}:${p.error}`,
+				text: couldNotCheck(p.host, p.error),
+			})),
+	};
+	return [mistakes, ...sources];
 }

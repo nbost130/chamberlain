@@ -48,17 +48,18 @@ export function addRun(db: Database, r: Run) {
 	if (ciCall) db.run("INSERT INTO agent_invocations (run_id, step_name) VALUES (?, 'ci')", [id]);
 }
 
-type HostConfig = { name: string; mode?: string; repos?: unknown };
+type HostConfig = { name: string; [key: string]: unknown };
 type Call = { cmd: string; args: string[]; sql: string; ms: number | undefined };
 
-export function harness(hosts: HostConfig[] = [{ name: "alpha", mode: "live" }]) {
+/** `written`: what config.json holds as `hosts`, when it is not `hosts` itself. */
+export function harness(hosts: HostConfig[] = [{ name: "alpha", mode: "live" }], written?: unknown) {
 	const conf = mkdtempSync(join(tmpdir(), "prep-pr-hosts-"));
 	const preparePr = {
 		enabled: true,
 		oneWayMode: "live",
 		otherMode: "live",
 		repos: [{ name: "my-repo", path: "/tmp/example" }],
-		hosts: hosts.map((h) => ({ repos: [{ name: "my-repo", path: REPO }], ...h })),
+		hosts: written ?? hosts.map((h) => ({ repos: [{ name: "my-repo", path: REPO }], ...h })),
 	};
 	writeFileSync(join(conf, "config.json"), JSON.stringify({ schemaVersion: 1, sweep: { preparePr } }), { mode: 0o600 });
 	const store = memStore();
@@ -119,7 +120,7 @@ export function harness(hosts: HostConfig[] = [{ name: "alpha", mode: "live" }])
 	};
 	const db = (host = "alpha") => dbs.get(`ada@${host}`)!;
 	const item = (key: string, host = "alpha") => store.items.get(`check:prepare-pr@${host}`, key);
-	return { store, prep, db, broken, calls, wakes, localRuns, ticks, item };
+	return { conf, store, prep, db, broken, calls, wakes, localRuns, ticks, item };
 }
 
 export const down = async (): Promise<string> => {

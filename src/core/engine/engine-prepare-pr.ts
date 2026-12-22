@@ -12,7 +12,7 @@ import { type PreparePrConfig, parsePreparePr } from "../prepare-pr/config.ts";
 import { quietCovered } from "../prepare-pr/covered.ts";
 import type { PreparePrLink } from "../prepare-pr/findings.ts";
 import type { PollOptions } from "../prepare-pr/poll.ts";
-import { preparePrHostSource, type RemoteDeps } from "../prepare-pr/remote.ts";
+import { preparePrHostSources, type RemoteDeps } from "../prepare-pr/remote.ts";
 import { preparePrOneWaySource, preparePrOtherSource } from "../prepare-pr/source.ts";
 import type { Store } from "../store/store.ts";
 import { fencedFindings } from "../sweep/sweep.ts";
@@ -50,7 +50,7 @@ export type PreparePrDeps = {
 	listRunning: (workingPath: string) => string[];
 	parkedSinceOf: (runIds: readonly string[]) => Map<string, number>;
 	settledThreadIds: () => ReadonlySet<string> | Promise<ReadonlySet<string>>;
-	/** Where `hosts[].name` is reached: that server's `sshHost`. Default: nowhere, so every host is in error. */
+	/** Where `hosts[].name` is reached: that server's `sshHost`. Default: nowhere, so every host is a mistake to tell. */
 	sshHostOf?: RemoteDeps["sshHostOf"];
 	now?: () => number;
 	/** Test seam: stub AXI exec. */
@@ -74,14 +74,12 @@ function passRunner({ store, log, outbox, conf, now = Date.now }: PreparePrDeps,
 		if (running) return;
 		const cfgPrep = preparePrConfig(conf);
 		if (!cfgPrep.enabled) return;
-		const sources = pass.sources(cfgPrep);
-		if (!sources.length) return;
 		const at = now();
 		const prior = store.state.get<Partial<Clock>>(pass.clock);
 		if (typeof prior?.lastAt === "number" && at - prior.lastAt < cfgPrep.intervalMinutes * 60_000) return;
 		running = true;
 		try {
-			const evaluations = await Promise.all(sources.map((s) => evaluateSource(s)));
+			const evaluations = await Promise.all(pass.sources(cfgPrep).map((s) => evaluateSource(s)));
 			outbox.commit(() => {
 				const { notified, errors } = applyPreparePrEvaluations(store, evaluations, at);
 				store.state.set(pass.clock, { lastAt: at } satisfies Clock);
@@ -129,7 +127,7 @@ export function createPreparePr(d: PreparePrDeps) {
 	const hosts = passRunner(d, {
 		id: "prepare-pr-hosts",
 		clock: HOSTS_CLOCK,
-		sources: (cfg) => cfg.hosts.map((h) => preparePrHostSource(h, remote)),
+		sources: (cfg) => preparePrHostSources(cfg, remote),
 		head: (n) => `[chamberlain] prepare-pr on other hosts: ${n} finding${n === 1 ? "" : "s"}.`,
 	});
 	return {
