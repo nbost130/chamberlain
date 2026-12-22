@@ -95,7 +95,11 @@ export abstract class CoreSteward extends CoreRights {
 			contextHandoff: () => this.contextFallback?.get(),
 			session: () => {
 				const probe = this.probe();
-				return { session: probe?.contextSession, pending: probe?.contextPending };
+				return {
+					session: probe?.contextSession,
+					pending: probe?.contextPending,
+					completedTurn: probe?.completedTurn,
+				};
 			},
 			// A compaction that did not bring the context under the line is not repeated: the Steward is handed off instead (steward-health-ticker.ts).
 			compactFailed: (h: Health) => {

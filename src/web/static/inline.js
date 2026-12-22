@@ -127,8 +127,12 @@
 			track.setAttribute("aria-hidden", "true"); fill.style.display = "block"; fill.style.width = `${Math.max(0, Math.min(100, h.tokens / limits.compactContext * 100))}%`; track.append(fill); mini.append(track);
 		}
 		const brief = el("span", "dq-health-brief");
-		const selfReads = h?.readingCoverage ? (h.readingCoverage.self ? h.selfReads : "not measured") : h?.tokens == null ? "—" : h.selfReads;
-		const threadRereads = h?.readingCoverage ? (h.readingCoverage.threads ? h.threadRereads : "not measured") : h?.tokens == null ? "—" : h.threadRereads;
+		// Why a read count is missing: the session's first turn is still running (nothing completed to count yet), or this Steward's provider keeps no
+		// transcript of its own to read (thread reads are counted there, its own are not). Anything else is simply not measured.
+		const cover = h?.readingCoverage, firstTurn = Boolean(cover && !cover.self && !cover.threads && h.contextPending && h.completedTurn == null);
+		const missing = (own) => firstTurn ? ["waiting", "for the first turn to end"] : own && cover.threads ? ["n/a", "not available on this provider"] : ["not measured", "since compaction"];
+		const reads = (key, n) => cover ? (cover[key] ? [n, "since compaction"] : missing(key === "self")) : [h?.tokens == null ? "—" : n, "since compaction"];
+		const [selfReads, selfNote] = reads("self", h?.selfReads), [threadRereads, threadNote] = reads("threads", h?.threadRereads);
 		if (h) { brief.append(el("span", "", `Slips ${h.replies ? `${h.breaks}/${h.replies}` : "—"}`), el("span", "", `Reads ${selfReads} self · ${threadRereads} repeat`)); }
 		brief.append(age);
 		top.append(name, badge, mini, el("span", "dq-health-chevron", "›"), brief); root.replaceChildren(top);
@@ -136,7 +140,7 @@
 		if (stale) { root.style.setProperty?.("--health-tone", "var(--warning)"); root.append(el("div", "dq-health-warning", `Last known status: ${h.verdict}. Waiting for a fresh check.`)); }
 		const known = Number.isFinite(h.tokens), hard = limits?.compactContext;
 		const context = el("div", "dq-health-context", h.contextPending ? "Last measured context" : "Context used");
-		context.append(el("span", "dq-health-value", known ? `${short(h.tokens)}${hard ? ` / ${short(hard)}` : " tokens"}` : "Unavailable")); root.append(context);
+		context.append(el("span", "dq-health-value", known ? `${short(h.tokens)}${hard ? ` / ${short(hard)}` : " tokens"}` : h.contextPending ? "After this turn" : "Unavailable")); root.append(context);
 		if (known && hard > 0) {
 			const track = el("div", "dq-health-track");
 			track.setAttribute("role", "meter"); track.setAttribute("aria-label", "Context tokens"); track.setAttribute("aria-valuemin", "0"); track.setAttribute("aria-valuemax", String(hard)); track.setAttribute("aria-valuenow", String(Math.min(hard, h.tokens))); track.setAttribute("aria-valuetext", `${h.tokens.toLocaleString()} tokens; compact at ${hard.toLocaleString()}`);
@@ -148,8 +152,8 @@
 		const signals = el("div", "dq-health-signals");
 		for (const [label, value, note, elevated] of [
 			["Format slips", h.replies ? `${h.breaks} / ${h.replies}` : "—", h.replies ? (h.replySessions > 1 ? `recent replies · ${h.replySessions} sessions` : "recent replies") : "No reply samples", h.elevated?.includes("format")],
-			["Self reads", selfReads, "since compaction", limits && selfReads >= limits.selfReads],
-			["Repeat reads", threadRereads, "since compaction", limits && threadRereads >= limits.threadRereads],
+			["Self reads", selfReads, selfNote, limits && selfReads >= limits.selfReads],
+			["Repeat reads", threadRereads, threadNote, limits && threadRereads >= limits.threadRereads],
 		]) { const tile = el("div", "dq-health-signal"); tile.append(el("span", "dq-health-label", label), el("strong", "", value), el("span", "dq-health-note", elevated ? "↑ Above threshold" : note)); signals.append(tile); }
 		root.append(signals);
 		// Which session was measured and how long ago it began, so a reading of a session that is over, or one only minutes old, shows.
@@ -282,7 +286,8 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 	const returnsAt = (iso) => { const d = new Date(iso); return isNaN(d) ? "later" : d.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
 	// A link out of this view to one of the page's own addresses. T3 Code's web and desktop clients show this view in a sandboxed frame that opens only an
 	// http(s) link (it hands it to the app's browser), so that is what a frame gets. NO DEAD ENDS: every link this view shows must open something that works
-	// in a browser holding nothing but the address (a phone's in-app browser has no cookie of ours), so it links only to what the view key opens by `?k=`:
+	// in a browser holding nothing but the address (a phone's in-app browser has no cookie of ours), so it links only to what the view key opens by `?k=`, with one
+	// exception that says so beside it (confirmLink, the Rulings tab):
 	// the thread (`/open`, here) and an evidence file (evidence()). Never the queue page or an item: the weak view key cannot sign a browser in, and they
 	// would show "This page needs its link" (src/web/inline-links.test.ts follows every link this view renders and fails on that page).
 	const linkOut = (text, path, cls = "dq-pill dq-sec") => { const a = el("a", cls, text); a.href = `${BASE}${path}${kq}`; a.target = "_blank"; a.rel = "noopener"; return a; };
@@ -915,18 +920,30 @@ count.textContent = items.length ? `${items.length} waiting` : "clear";
 				count.textContent = "?"; if (!cards.size) bad(panes.Waiting, e);
 			}
 		}
+		// Confirming puts a ruling in force, which the view key may never do (src/web/view-key.ts), so the button opens that ruling on the full page. This is
+		// the ONE link here that needs a browser signed in to the page (Nathan, 2026-12-22); the pane says so, and it carries no key.
+		function confirmLink(id) {
+			const row = el("div", "dq-actions"), a = el("a", "dq-pill rec", "Review and confirm");
+			a.href = `${BASE}/rulings#${encodeURIComponent(id)}`; a.target = "_blank"; a.rel = "noopener"; a.setAttribute("aria-label", `Review and confirm ${id} on the full page`);
+			row.append(a); return row;
+		}
 		async function rulings() {
 			try {
 				const r = (await (await authFetch(`${BASE}/api/rulings`, { cache: "no-store" })).json()).rulings || [];
 				const live = r.filter((x) => x.status !== "retired");
-				live.sort((a, b) => (a.status === b.status ? 0 : a.status === "in-force" ? -1 : 1));
+				// The ones waiting for the principal come first, under their own heading: a proposal binds no one until it is confirmed.
+				const waits = live.filter((x) => x.status === "proposed"), rest = live.filter((x) => x.status !== "proposed");
 				if (!live.length) { panes.Rulings.replaceChildren(el("div", "dq-empty", "No rulings in force.")); return; }
-				panes.Rulings.replaceChildren(...live.map((x) => {
+				const ruling = (x) => {
 					const row = el("div", "dq-row");
 					const meta = `${x.id} · ${x.expired ? `expired ${x.expires}` : x.status === "in-force" ? (x.confirmed ? "in force" : "in force, unconfirmed") : "proposed"}${x.cited ? ` · cited ${x.cited}×` : ""}${x.scope && x.scope !== "steward" ? ` · applies to ${x.scope === "everywhere" ? "every agent" : x.scope.replace(/^repo:/, "")}` : ""}${x.untilClosed ? ` · until ${x.untilClosed} closes` : ""}`;
 					row.append(el("div", "dq-meta", meta), el("div", "dq-ctx", x.decides));
+					if (x.status === "proposed") { if (x.words) row.append(el("div", "dq-meta", `Your words: “${x.words}”`)); row.append(confirmLink(x.id)); }
 					return row;
-				}), el("div", "dq-meta", "Change a ruling on the queue page."));
+				};
+				panes.Rulings.replaceChildren(
+					...(waits.length ? [el("div", "dq-l", `Waiting for you (${waits.length})`), el("div", "dq-meta", "Not in force until you confirm. The button opens the full page, in a browser signed in to the queue."), ...waits.map(ruling), el("div", "dq-l", `In force (${rest.length})`)] : []),
+					...rest.map(ruling), el("div", "dq-meta", "Change a ruling on the queue page."));
 			} catch (e) { bad(panes.Rulings, e); }
 		}
 		const whenOf = (t) => (t ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");

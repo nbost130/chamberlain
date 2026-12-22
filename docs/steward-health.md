@@ -9,7 +9,7 @@ asking the operator once per session through the decision queue.
 ## What it reads
 
 - The context guard uses the newest turn of the active provider thread. While a turn runs, the hourly report can cite
-  the last exact reading on the same provider thread and its sample time. That older size cannot trigger compaction or
+  the last exact reading on the same provider thread and its sample time. For Antigravity, whose earlier turns carry no size, it is the running turn's own newest request. That size cannot trigger compaction or
   resolve the outcome of a compaction. The Antigravity adapter can also read its native conversation database.
 - T3's completed turn items supply thread rereads and completed compaction events. Self-transcript reads are available
   for Claude Code when its native session is identified. The optional native transcript still supplies history and format
@@ -69,7 +69,7 @@ slipped reply and be anything else for a clean one. Without it the signal is off
 
 `chamberlain steward-health` prints a read-only live report. The daemon checks each minute whether an hour has passed,
 stores the verdict in the database (state record `steward-health`), and the decision page shows it with its age (stale after two
-hours), the measured session and when that session began. A Steward session that differs from the stored reading’s is measured on the next minute’s check instead of waiting for the hour, so a fresh session is never shown the previous one’s numbers. Such an early measurement never starts a second hand-off for a thread already told within the hour. On the question path, a failed submission is retried at the next hourly check; the queue tag
+hours), the measured session and when that session began. A Steward session that differs from the stored reading’s is measured on the next minute’s check instead of waiting for the hour, so a fresh session is never shown the previous one’s numbers. A reading taken before that session has completed a turn has nothing to count (the page says it is waiting for the first turn to end); it is measured again once a turn completes, even when the next turn is already running. Such an early measurement never starts a second hand-off for a thread already told within the hour. On the question path, a failed submission is retried at the next hourly check; the queue tag
 `steward-health:<session>` keeps a crash between `chamberlain ask` and the result write from asking twice.
 
 ## Tokens per wake

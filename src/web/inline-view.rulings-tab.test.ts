@@ -1,0 +1,93 @@
+/**
+ * The Rulings tab of the Decisions view: proposals first, each with a button that opens it on the full page, where the principal confirms it. The view
+ * itself can put nothing in force. That button is the one link in the view that needs a signed-in browser (inline-links.test.ts holds the rest).
+ */
+
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { type El, run, settle } from "../testing/inline-dom.ts";
+
+const ORIGIN = "http://127.0.0.1:3794";
+const ruling = (id: string, status: string, over: object = {}) => ({
+	id,
+	status,
+	confirmed: status === "in-force",
+	scope: "steward",
+	date: "2026-12-22",
+	source: "card",
+	words: `words of ${id}`,
+	decides: `decision of ${id}`,
+	...over,
+});
+
+async function rulingsTab(rulings: unknown[]) {
+	const calls: { method: string; path: string; body?: unknown }[] = [];
+	const dq = run(() => ({ items: [] }), {
+		src: `${ORIGIN}/inline.js?view=decisions&k=view-secret`,
+		rulings: () => ({ rulings }),
+		calls,
+	});
+	await settle();
+	const tab = dq.all((e: El) => e.tag === "button" && e.textContent.startsWith("Rulings"))[0]!;
+	for (const fn of tab.listeners.click ?? []) await fn();
+	await settle();
+	return { dq, calls };
+}
+
+test("proposals come first with their words and a button to the full page; the view posts nothing and the link carries no key", async () => {
+	const { dq, calls } = await rulingsTab([ruling("R1", "in-force"), ruling("R2", "proposed"), ruling("R3", "retired")]);
+	const text = dq.textContent;
+	expect(text).toContain("Waiting for you (1)");
+	expect(text).toContain("In force (1)");
+	expect(text.indexOf("decision of R2")).toBeLessThan(text.indexOf("decision of R1"));
+	expect(text).toContain("words of R2");
+	expect(text).not.toContain("decision of R3");
+	expect(text).toContain("in a browser signed in to the queue");
+	expect(dq.all((e: El) => e.tag === "a").map((a) => a.href)).toEqual([`${ORIGIN}/rulings#R2`]);
+	expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+});
+
+test("with nothing proposed there is no waiting section and no link", async () => {
+	const { dq } = await rulingsTab([ruling("R1", "in-force")]);
+	expect(dq.textContent).not.toContain("Waiting for you");
+	expect(dq.textContent).toContain("decision of R1");
+	expect(dq.all((e: El) => e.tag === "a")).toEqual([]);
+});
+
+/** The full page's script, opened at `/rulings` with this fragment: the html it draws and the address it leaves. */
+async function fullPage(hash: string) {
+	const app = { innerHTML: "", className: "", addEventListener() {} };
+	const replaced: string[] = [];
+	const document = {
+		getElementById: (id: string) => (id === "app" ? app : { textContent: "", className: "", hidden: false }),
+		addEventListener() {},
+		querySelector: () => null,
+		activeElement: null,
+	};
+	const rulings = [ruling("R1", "in-force"), ruling("R2", "proposed"), ruling("R3", "proposed")];
+	const globals = {
+		document,
+		window: { addEventListener() {} },
+		location: { pathname: "/rulings", hash },
+		history: { replaceState: (_s: unknown, _t: string, path: string) => replaced.push(path) },
+		matchMedia: () => ({ matches: false }),
+		fetch: async () => ({ ok: true, status: 200, json: async () => ({ rulings }) }),
+	};
+	const js = readFileSync(new URL("./static/app.js", import.meta.url), "utf8");
+	new Function(...Object.keys(globals), js)(...Object.values(globals));
+	await settle();
+	return { html: app.innerHTML, replaced };
+}
+
+test("the full page opened from that button selects the ruling among the proposals; an unknown one leaves the page as it was", async () => {
+	const linked = await fullPage("#R2");
+	expect(linked.html).toContain("PROPOSED, NOT IN FORCE · R2");
+	expect(linked.html).toContain('data-ract="confirm"');
+	expect(linked.html).not.toContain("decision of R1");
+	expect(linked.replaced).toEqual(["/rulings"]);
+	const unknown = await fullPage("#R99");
+	expect(unknown.html).toContain("decision of R1");
+	const plain = await fullPage("");
+	expect(plain.html).toContain("PROPOSED, NOT IN FORCE · R3");
+	expect(plain.replaced).toEqual([]);
+});

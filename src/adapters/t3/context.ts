@@ -89,6 +89,22 @@ function newestContext(turn: Turn, active: Active, base: string): ContextReading
 		: { unknown: "native context unavailable" };
 }
 
+/**
+ * The last exact sample while a turn runs, for display alone (`StewardProbe.lastMeasuredContext`). Earlier turns' projected sizes come first, through
+ * the same decoder. An Antigravity turn has none, and its conversation's newest request cannot be tied to an earlier turn, so that request is
+ * read as what it is: the running turn's own latest size, sampled now. A database not written since the turn began gives nothing.
+ */
+function lastMeasured(turns: Turn[], newest: Turn, active: Active, base: string): ContextReading | undefined {
+	const projected = turns
+		.slice(1)
+		.map(projection)
+		.find((reading) => reading && "tokens" in reading);
+	const { driver, instance, conversation } = active;
+	if (projected || driver !== "antigravity" || !instance || !conversation) return projected;
+	const native = nativeContext(base, instance, conversation, timestamp(newest.started));
+	return native && { ...native, at: new Date().toISOString(), source: "native request" };
+}
+
 function completion(turns: Turn[], driver: string | null): ContextFacts {
 	const done = turns.filter((turn) => turn.status === "completed");
 	const current = done[0];
@@ -128,14 +144,7 @@ function readSnapshot(db: Database, thread: string, base: string, limit: number)
 	const contextPending = Boolean(
 		newest && !newest.completed && !["completed", "failed", "cancelled", "interrupted"].includes(newest.status),
 	);
-	// Read historical projection samples through the same decoder. A native conversation's newest
-	// request cannot identify the earlier turn while another request is running.
-	const lastMeasuredContext = contextPending
-		? turns
-				.slice(1)
-				.map(projection)
-				.find((reading) => reading && "tokens" in reading)
-		: undefined;
+	const lastMeasuredContext = newest && contextPending ? lastMeasured(turns, newest, active, base) : undefined;
 	return {
 		context,
 		contextPending,

@@ -74,3 +74,39 @@ test("a session id with a prefix is shown by its last segment, so sessions can b
 	expect(dq.textContent).toContain("Measured session abcdef01");
 	expect(dq.textContent).not.toContain("provider");
 });
+
+test("a read count that is missing says why: the first turn has not ended, or this provider has no transcript to read", async () => {
+	const reading = (o: object) => ({
+		at: new Date().toISOString(),
+		verdict: "WATCH",
+		contextPending: true,
+		replies: 0,
+		breaks: 0,
+		selfReads: 0,
+		threadRereads: 0,
+		elevated: [],
+		unknown: [],
+		report: "Evidence",
+		...o,
+	});
+	const first = run(() => ({ items: [], health: reading({ readingCoverage: { self: false, threads: false } }) }));
+	await settle();
+	expect(first.textContent).toContain("Reads waiting self · waiting repeat");
+	expect(first.textContent).toContain("for the first turn to end");
+	expect(first.textContent).toContain("After this turn");
+
+	const later = run(() => ({
+		items: [],
+		health: reading({ readingCoverage: { self: false, threads: true }, completedTurn: 1, threadRereads: 2 }),
+	}));
+	await settle();
+	expect(later.textContent).toContain("Reads n/a self · 2 repeat");
+	expect(later.textContent).toContain("not available on this provider");
+
+	const broken = run(() => ({
+		items: [],
+		health: reading({ readingCoverage: { self: false, threads: false }, completedTurn: 3 }),
+	}));
+	await settle();
+	expect(broken.textContent).toContain("Reads not measured self · not measured repeat");
+});
