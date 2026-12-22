@@ -38,7 +38,7 @@ The page link is the one place the page key appears. **It never goes into a Deci
 view passes the view key on every call. **It has no dead-end links**: every link it shows opens something that works in a browser holding nothing but the
 address, as a phone's in-app browser does (it has no cookie of ours). So it links only to what the view key opens by `?k=`: "Open the thread" (through
 `/open/<server>/<threadId>`, except in T3 Code's phone app, where it is the thread's app link with no key; see [CONFIGURATION.md](CONFIGURATION.md)) and an
-evidence file. It never links to the queue page or an item, which the view key cannot sign a browser in to ("This page needs its link"). A card waiting in
+evidence file. It never links to the queue page or an item, which the view key cannot sign a browser in to ("This page needs its link"), with one exception the view states beside it: the Rulings tab's "Review and confirm" opens that ruling on the full page, with no key in the address, in a browser already signed in, because the view key can put no ruling in force. A card waiting in
 another thread is answered in place when it is a question card (its options are buttons; the view key may answer a question card, and dismiss any card
 from the views, and nothing else of a card's: src/web/view-key.ts); an approval, goal, secret or link card is answered on itself, in its own thread: its one link is "Open the thread to answer". Un-snooze is a tap
 in place. `src/web/inline-links.test.ts` follows every link the view renders, with nothing but the address, and fails on the needs-its-link page. **Evidence in the Decisions view**

@@ -21,9 +21,10 @@ type HealthTickerDeps = {
 	 * The Steward's session now (`StewardProbe.contextSession`, what a reading records as its `contextSession`) and whether its turn is still running.
 	 * A wake that starts a fresh session leaves the stored reading describing one that is over, so a session that differs from the stored reading's is
 	 * measured at once, not at the next hour. A reading taken while that session's first turn was running holds nothing completed to measure, so it
-	 * is measured once more when the turn ends.
+	 * is measured once more when the turn ends. A Steward that runs its turns back to back is never seen between two of them, so the session's first
+	 * completed turn (`completedTurn`) ends that reading too.
 	 */
-	session?: () => { session?: string; pending?: boolean } | undefined;
+	session?: () => { session?: string; pending?: boolean; completedTurn?: number } | undefined;
 };
 
 /** When the ticker last started a hand-off (or asked for one) and for which thread: the record that keeps early measurements from telling a thread twice in an hour. */
@@ -119,8 +120,17 @@ export function healthTicker(deps: HealthTickerDeps) {
 /** The Steward is in a session the stored reading did not measure, or the turn it was measured in has ended since: measure now, not at the hour. */
 function sessionMoved(prior: Health | undefined, live: ReturnType<NonNullable<HealthTickerDeps["session"]>>): boolean {
 	if (prior?.contextSession === undefined || live?.session === undefined) return false;
-	return live.session !== prior.contextSession || (prior.contextPending === true && !live.pending);
+	if (live.session !== prior.contextSession) return true;
+	if (firstTurnDone(prior, live.completedTurn)) return true;
+	// The turn it was measured in is over: worth another look only when that reading lacked a completed turn or the context size.
+	return (
+		prior.contextPending === true && !live.pending && (prior.completedTurn === undefined || prior.tokens === undefined)
+	);
 }
+
+/** The stored reading was taken before the session had completed a turn, and it has completed one since. True once: the next reading records the turn. */
+const firstTurnDone = (prior: Health, completedTurn: number | undefined) =>
+	prior.completedTurn === undefined && completedTurn !== undefined;
 
 /** Records the start, unless this session was already told: asking again changes nothing (the outbox row or the queue item is known), so it must not move the pace. */
 function noteHandoffStarted(store: Store, h: Health, session: string, now: number) {

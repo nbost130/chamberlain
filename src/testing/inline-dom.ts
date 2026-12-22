@@ -115,6 +115,8 @@ export function run(
 	o: {
 		src?: string;
 		recent?: () => unknown;
+		/** The reply to `/api/rulings` (default: none). */
+		rulings?: () => unknown;
 		calls?: { method: string; path: string; body?: unknown }[];
 		/** Collects the headers each call sent. */
 		headers?: Record<string, string>[];
@@ -176,7 +178,9 @@ export function run(
 					? queue()
 					: url.endsWith("/api/recent") && o.recent
 						? o.recent()
-						: { items: [], rulings: [] },
+						: url.endsWith("/api/rulings") && o.rulings
+							? o.rulings()
+							: { items: [], rulings: [] },
 		};
 	};
 	new Function(

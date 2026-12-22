@@ -61,6 +61,15 @@ function parseRoute() {
 	const m = p.match(/^\/item\/(Q-[a-z0-9]+)$/);
 	return m ? { route: "item", id: m[1] } : { route: "queue" };
 }
+// `/rulings#R12` (the Decisions view's "Review and confirm") opens with that ruling selected. The address then drops it, so a later reload keeps the
+// ruling selected by hand.
+function openLinkedRuling() {
+	const id = /^#(R\d+)$/.exec(location.hash ?? "")?.[1];
+	if (!id) return;
+	const r = S.rulings.find((x) => x.id === id);
+	if (r) { S.rfilter = r.status === "proposed" ? "proposed" : r.status === "retired" ? "retired" : "all"; reselect(id); }
+	history.replaceState({}, "", "/rulings");
+}
 function go(path, replace) { (replace ? history.replaceState : history.pushState).call(history, {}, "", path); load(); }
 window.addEventListener("popstate", load);
 
@@ -73,6 +82,7 @@ async function load(opts) {
 		if (r.route === "rulings") {
 			const j = await api("/api/rulings");
 			S.rulings = j.rulings; S.route = "rulings";
+			openLinkedRuling();
 		} else {
 			const j = await api("/api/queue");
 			S.health = j.health; S.overhead = j.overhead;

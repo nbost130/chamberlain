@@ -23,6 +23,8 @@ export type Health = {
 	peakTokens?: number;
 	usageAt?: string;
 	contextPending?: boolean;
+	/** The session's newest completed turn when it was measured; absent when none had completed, so there was nothing to count. */
+	completedTurn?: number;
 	readingCoverage?: { self: boolean; threads: boolean };
 	/** When the measured session began (its transcript's first dated row), so a reading of an old or brand-new session is visible. */
 	sessionStart?: string;
@@ -177,6 +179,7 @@ export async function guardedHealth(o: {
 	h.thread = o.thread ?? h.thread;
 	h.session ??= o.probe?.contextSession;
 	h.contextSession = o.probe?.contextSession;
+	h.completedTurn = o.probe?.completedTurn;
 	h.elevated = h.elevated.filter((signal) => signal !== "context");
 	applyReading(h, o.probe, o.priorContext);
 	return finishHealth(h, o.policy);

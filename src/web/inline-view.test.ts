@@ -131,7 +131,7 @@ test("Decisions shows a sample from an earlier turn and marks unsupported self-r
 	}));
 	await settle();
 	expect(dq.textContent).toContain("Last measured context");
-	expect(dq.textContent).toContain("not measured self · 2 repeat");
+	expect(dq.textContent).toContain("n/a self · 2 repeat");
 	expect(dq.textContent).not.toContain("0 self");
 });
 

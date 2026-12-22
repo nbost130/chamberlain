@@ -3,6 +3,8 @@
  * link"). Every link the Decisions view renders, in every state it can be in, is followed here against the real handler as a phone's in-app browser
  * would follow it: a tap, no cookie, no header, nothing but the address. None may land on the needs-its-link page, nor on any refusal. An app link
  * (T3's phone app, the view as the top document) is the app's own, and an outside link leaves the page: neither is ours to follow.
+ * One link is left out on purpose (Nathan, 2026-12-22): the Rulings tab's "Review and confirm", which must open the full page, because the view key
+ * may never put a ruling in force. The tab says it needs a signed-in browser; inline-view.rulings-tab.test.ts pins its address.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
