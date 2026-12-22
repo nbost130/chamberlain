@@ -42,6 +42,24 @@ export function uncompiled(db: Database, sql: string[]): { sql: string; error: s
 }
 
 /**
+ * The statements whose plan reads the whole of `table` (or the whole of one of its indexes), under its own name or an alias. On a T3 database
+ * of many gigabytes one of these holds the daemon's only thread for minutes (#202).
+ */
+export function fullScans(db: Database, sql: string[], table: string): string[] {
+	return sql
+		.filter((s) => s.includes(table))
+		.filter((s) => {
+			const names = new Set([
+				table,
+				...[...s.matchAll(new RegExp(`${table}\\s+(?:as\\s+)?(\\w+)`, "gi"))].map((m) => m[1]),
+			]);
+			const plan = db.prepare(`explain query plan ${s}`).all() as { detail: string }[];
+			return plan.some(({ detail }) => names.has(/^SCAN (\w+)/.exec(detail)?.[1] ?? ""));
+		})
+		.map((s) => s.replace(/\s+/g, " ").slice(0, 160));
+}
+
+/**
  * `.schema` also prints tables the engine makes itself and refuses to have created by hand: SQLite's bookkeeping table (from AUTOINCREMENT)
  * and the shadow tables of a virtual table (an FTS5 index has `_data`, `_idx`, `_docsize`, `_config`, `_content`). Creating the virtual table
  * makes its shadows, so these lines are dropped; nothing else is.

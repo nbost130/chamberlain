@@ -61,7 +61,7 @@ test("an uncompacted active session that itself exceeds the turn cap stays incom
 		expect(health).toMatchObject({ verdict: "WATCH", unknown: ["turn-item coverage incomplete"] });
 
 		db.run(
-			`INSERT INTO ${base}turn_items VALUES ('fixture-provider', 'fixture-thread', 1, 'compaction', 'completed', '{}')`,
+			`INSERT INTO ${base}turn_items VALUES ('fixture-run', 'fixture-provider', 'fixture-thread', 1, 'compaction', 'completed', '{}')`,
 		);
 		const compacted = t3Meter(path, "fixture-thread", 0, true);
 		if (!("rows" in compacted)) throw Error(compacted.unknown);

@@ -31,21 +31,31 @@ const NOT_CALLS = new Set([
 const ROOT = `select coalesce(json_extract(payload_json, '$.worktreePath'), (
 		select workspace_root from projection_projects where project_id = json_extract(t.payload_json, '$.projectId')
 	)) as root from orchestration_v2_projection_threads t where thread_id = ?`;
-/** The desk's own turns and those of the gatherers it started, which run in threads of their own. */
-const TURNS = `select t.provider_turn_id as id, t.completed_at as at,
-	(select count(*) from orchestration_v2_projection_turn_items i where i.provider_turn_id = t.provider_turn_id) as items,
-	(select count(*) || ' ' || coalesce(max(updated_at), '') from orchestration_v2_projection_turn_items i
-		where i.provider_turn_id = t.provider_turn_id) as rev
+/**
+ * The desk's own turns and those of the gatherers it started, which run in threads of their own. Items are counted in one pass over those
+ * threads: T3 has no index on an item's `provider_turn_id` (#202). They are not looked up by run, because a gatherer's turn may have none and
+ * a `subagent` item can be filed under another run, and an item missed here would let an unread turn pass the audit.
+ */
+const TURNS = `with turns as materialized (
+	select t.provider_turn_id as id, t.thread_id, t.completed_at as at
 	from orchestration_v2_projection_provider_turns t
 	where (t.thread_id = ?1 or t.thread_id in (
 		select child_thread_id from orchestration_v2_projection_subagents where thread_id = ?1 and child_thread_id is not null
 	)) and t.completed_at > ?2 and t.completed_at <= ?3
-	order by t.completed_at, t.provider_turn_id limit ?4`;
+	order by t.completed_at, t.provider_turn_id limit ?4
+), counted as materialized (
+	select provider_turn_id as id, count(*) as items, max(updated_at) as moved from orchestration_v2_projection_turn_items
+	where thread_id in (select thread_id from turns) group by provider_turn_id
+)
+select t.id, t.at, coalesce(c.items, 0) as items, coalesce(c.items, 0) || ' ' || coalesce(c.moved, '') as rev
+	from turns t left join counted c on c.id = t.id order by t.at, t.id`;
 const DRIVER = `select p.driver as driver from orchestration_v2_projection_provider_turns t
 	left join orchestration_v2_projection_provider_threads p on p.provider_thread_id = t.provider_thread_id
 	where t.provider_turn_id = ?`;
 const ITEMS = `select type, status, case when length(payload_json) <= ${MAX_PAYLOAD} then payload_json end as payload
-	from orchestration_v2_projection_turn_items where provider_turn_id = ? limit ${MAX_ITEMS + 1}`;
+	from orchestration_v2_projection_turn_items
+	where thread_id = (select thread_id from orchestration_v2_projection_provider_turns where provider_turn_id = ?1)
+	and provider_turn_id = ?1 limit ${MAX_ITEMS + 1}`;
 
 type Row = { type: string; status: string; payload: string | null };
 type Payload = { input?: unknown; output?: unknown; toolName?: unknown };
