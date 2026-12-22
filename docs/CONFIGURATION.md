@@ -275,7 +275,7 @@ turns of their own (a runaway), with no configuration, and one built-in check on
 ([`ARCHITECTURE.md`](ARCHITECTURE.md#the-item-system)).
 
 **`sweep.preparePr`** tunes the built-in prepare-pr monitor (item sources `check:prepare-pr` and `check:prepare-pr-other`).
-It polls no-mistakes / AXI for parked prepare-pr runs on the **same host as the daemon** (v1: MemberHero on Mithrandir), on
+It polls no-mistakes / AXI for parked prepare-pr runs on the **same host as the daemon** (v1: MemberHero on Mithrandir; other machines: `hosts`, below), on
 **its own timer** (`intervalMinutes`, default 1) — not the two-hourly routine sweep — so the 1m / 15m wake policy can fire.
 Do not register `prepare-pr` under `sweep.checks` (reserved built-in names). Code defaults keep both modes **`shadow`**
 and `enabled: false` until configured. **Nathan 2026-11-16:** Mithrandir runs both modes **`live`** (no shadow soak).
@@ -303,6 +303,7 @@ and `enabled: false` until configured. **Nathan 2026-11-16:** Mithrandir runs bo
 | `repos` | MemberHero path | Non-empty list of `{ name, path }` targets. |
 | `oneWayMode` | `shadow` | Mode for urgent one-way-door findings (`check:prepare-pr`). Mithrandir: `live`. |
 | `otherMode` | `shadow` | Mode for other gates + settled-mismatch (`check:prepare-pr-other`). Mithrandir: `live`. |
+| `hosts` | none | Other machines to look on, below. |
 
 Each finding is one parked run (`dedupKey` `prepare-pr:<runId>:<step>:<status>:<head>`): repo, branch, run id, short head, **exact gate step**, and
 seconds parked. Wake policy (Nathan 2026-11-16):
@@ -322,7 +323,35 @@ and the repeats resume.
 (temp agent checkouts included), plus top-level `bun run no-mistakes axi`, plus open `prepare_pr_links` run ids. Detail from
 `axi status --run <id>` (TOON) in the configured repo path. Offline AXI, nonzero exits, unreadable/unknown DB path, or
 incomplete parked status fail closed (`evaluation_error`), never a quiet clear. Manual CLI: `chamberlain prepare-pr status`
-(optional `--kind one-way|other|all`). When the daemon moves off Mithrandir, add a host runner (ROADMAP 0.2) — v1 has no SSH.
+(optional `--kind one-way|other|all`; the daemon's own host only).
+
+**Other hosts** (`hosts`): one item source per machine, `check:prepare-pr@<name>`, on the same interval but in a pass of its own, so a
+slow or sleeping machine never delays this host's check. It only tells the Steward; it cannot answer a gate or stop a run.
+
+```json
+"hosts": [
+  { "name": "builder-2", "repos": [{ "name": "my-repo", "path": "/home/me/dev/my-repo" }] },
+  { "name": "laptop", "repos": [{ "name": "my-repo", "path": "/Users/me/dev/my-repo" }], "mode": "live" }
+]
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `name` | required | A name in the `servers` list. That server's `sshHost` is where the machine is reached (key-based ssh, never a prompt). |
+| `repos` | required | `{ name, path }` targets. `path` is absolute, as that machine's no-mistakes knows the checkout. |
+| `stateDb` | `~/.no-mistakes/state.sqlite` | Its no-mistakes database; `~/` is that machine's home. |
+| `mode` | `shadow` | Mode for everything this host reports. |
+
+Each pass sends one read-only `sqlite3` query over ssh (5 s to connect, 15 s in all; the machine needs `sqlite3`) and makes no AXI
+call. It reports the same states at the same ages as the table above, with these differences:
+
+- The finding names the host (`my-repo@builder-2`), the PR, and the linked thread when there is one. It adds "reopened by the CI
+  monitor; its agent has probably finished" when that monitor has had an agent repair the run and the run now waits at a step before CI.
+- A run still parked, and not covered by a question or hold, is told again every **2 hours**, one-way-door gates included.
+- A machine that cannot be read is one `could not check <name>` finding for the whole outage. Its earlier findings keep their state.
+- A run whose record cannot be read is a finding of its own, and the other runs are still reported.
+- Link a run on another host with `--repo <repo>@<host>`. Under the plain repo name this host's check would look for it here and fail.
+  There is no settled-thread finding for other hosts.
 
 **Thread ↔ run links** (optional): `chamberlain prepare-pr link <threadId> <runId> [--repo MemberHero]` writes a row in
 `prepare_pr_links`. While a link is open, the other-mode source also emits `prepare-pr:settled-mismatch:<runId>:…` if that

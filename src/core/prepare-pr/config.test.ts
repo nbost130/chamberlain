@@ -21,4 +21,26 @@ describe("parsePreparePr", () => {
 		expect(() => parsePreparePr({ oneWayMode: "loud" })).toThrow("oneWayMode");
 		expect(() => parsePreparePr({ intervalMinutes: 0 })).toThrow("intervalMinutes");
 	});
+	test("hosts default to none, and a host to shadow and its own no-mistakes home", () => {
+		expect(parsePreparePr({}).hosts).toEqual([]);
+		const repos = [{ name: "my-repo", path: "/srv/my-repo" }];
+		expect(parsePreparePr({ hosts: [{ name: "builder-2", repos }] }).hosts).toEqual([
+			{ name: "builder-2", repos, stateDb: "~/.no-mistakes/state.sqlite", mode: "shadow" },
+		]);
+	});
+	test.each([
+		["an unknown key", { ssh: "x" }, "unknown key"],
+		["a bad mode", { mode: "loud" }, "hosts[0].mode"],
+		["no repos", { repos: undefined }, "hosts[0].repos"],
+		["a path this machine would expand", { repos: [{ name: "r", path: "~/r" }] }, "absolute path"],
+		["a name that is not one", { name: "-oProxyCommand=x y" }, "hosts[0].name"],
+		["a relative stateDb", { stateDb: "state.sqlite" }, "hosts[0].stateDb"],
+	])("refuses a host with %s", (_name, over, message) => {
+		const host = { name: "builder-2", repos: [{ name: "r", path: "/srv/r" }], ...over };
+		expect(() => parsePreparePr({ hosts: [host] })).toThrow(message);
+	});
+	test("refuses two hosts of one name", () => {
+		const host = { name: "builder-2", repos: [{ name: "r", path: "/srv/r" }] };
+		expect(() => parsePreparePr({ hosts: [host, host] })).toThrow("two hosts");
+	});
 });

@@ -128,7 +128,7 @@ export async function exec(cmd: string, args: string[], input?: string, ms = 30_
 	return stdout;
 }
 
-const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+export const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** Pure: counts the commits on a checkout's branch that its default branch does not have. */
 export const commitsAheadCommand = (path: string) =>
 	`cd ${shellQuote(path)} && base=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main) && git rev-list --count "$base..HEAD"`;
