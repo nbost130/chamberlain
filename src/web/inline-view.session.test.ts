@@ -109,4 +109,8 @@ test("a read count that is missing says why: the first turn has not ended, or th
 	}));
 	await settle();
 	expect(broken.textContent).toContain("Reads not measured self · not measured repeat");
+
+	const unread = run(() => ({ items: [], health: reading({ contextPending: false }) }));
+	await settle();
+	expect(unread.textContent).toContain("Reads not measured self · not measured repeat");
 });

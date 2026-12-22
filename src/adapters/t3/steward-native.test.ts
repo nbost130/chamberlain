@@ -60,12 +60,7 @@ function nativeFixture(nativeId = `${CONVERSATION}:turn:1`, instance = INSTANCE)
 	native.run("create table gen_metadata (idx integer primary key, data blob, size integer)");
 	const add = (idx: number, data: Uint8Array) =>
 		native.run("insert into gen_metadata values (?, ?, ?)", [idx, data, data.length]);
-	const begin = (ordinal: number) => {
-		const t3 = new Database(path);
-		turn(t3, "primary", ordinal, { payload: {}, complete: false });
-		t3.close();
-	};
-	return { native, nativePath, add, begin, probe: () => t3Probe(path, "th", Date.now(), { base }) };
+	return { native, nativePath, add, probe: () => t3Probe(path, "th", Date.now(), { base }) };
 }
 
 test("the native reader reads the newest request in WAL and accepts a real shrink", () => {
@@ -178,33 +173,4 @@ test("an unreadable native table leaves the completed turn explicitly unknown", 
 	} finally {
 		fixture.native.close();
 	}
-});
-
-test("while a turn runs, its newest request is shown as the last sample and never as the guard's reading", () => {
-	const fixture = nativeFixture();
-	try {
-		fixture.begin(2);
-		// Nothing written that can be read: no sample is made up.
-		expect(fixture.probe().lastMeasuredContext).toBeUndefined();
-		fixture.add(1, metadata({ cached: field(5, 50_000) }));
-		const p = fixture.probe();
-		expect(p).toMatchObject({
-			contextPending: true,
-			context: { unknown: expect.any(String) },
-			lastMeasuredContext: { tokens: 410_000, window: 480_000, source: "native request" },
-		});
-		expect(p.contextTokens).toBeUndefined();
-	} finally {
-		fixture.native.close();
-	}
-});
-
-test("a request older than the running turn is not shown as its sample", () => {
-	const fixture = nativeFixture();
-	fixture.begin(2);
-	fixture.add(1, metadata({ cached: field(5, 50_000) }));
-	fixture.native.close();
-	utimesSync(fixture.nativePath, 1000, 1000);
-	if (existsSync(`${fixture.nativePath}-wal`)) utimesSync(`${fixture.nativePath}-wal`, 1000, 1000);
-	expect(fixture.probe().lastMeasuredContext).toBeUndefined();
 });

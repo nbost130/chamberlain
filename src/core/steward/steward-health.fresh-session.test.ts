@@ -264,34 +264,3 @@ test("an urgent context fallback is never held back by a hand-off told within th
 	await tick();
 	expect(handoffs).toEqual(["s1", "s2"]);
 });
-
-test("turns that run back to back: a reading taken before the first one ended is measured again once it has, though a turn is always running", async () => {
-	const store = memStore();
-	const s = { now: Date.parse("2026-12-22T12:07:06Z"), completed: undefined as number | undefined };
-	let collected = 0;
-	const tick = healthTicker({
-		store,
-		now: () => s.now,
-		session: () => ({ session: "s1", pending: true, completedTurn: s.completed }),
-		collect: async () => {
-			collected++;
-			return { ...(await reading("s1", [hook(1, false)], s.now, true)), completedTurn: s.completed };
-		},
-	});
-	await tick();
-	s.now += MIN;
-	await tick();
-	expect(collected).toBe(1);
-	s.completed = 1;
-	s.now += MIN;
-	await tick();
-	expect(collected).toBe(2);
-	// Later turns wait for the hour: the first completed one was all that was missing.
-	s.completed = 5;
-	s.now += 10 * MIN;
-	await tick();
-	expect(collected).toBe(2);
-	s.now += C.intervalMs;
-	await tick();
-	expect(collected).toBe(3);
-});

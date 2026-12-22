@@ -121,7 +121,11 @@ export function healthTicker(deps: HealthTickerDeps) {
 function sessionMoved(prior: Health | undefined, live: ReturnType<NonNullable<HealthTickerDeps["session"]>>): boolean {
 	if (prior?.contextSession === undefined || live?.session === undefined) return false;
 	if (live.session !== prior.contextSession) return true;
-	return prior.contextPending === true && (!live.pending || firstTurnDone(prior, live.completedTurn));
+	if (firstTurnDone(prior, live.completedTurn)) return true;
+	// The turn it was measured in is over: worth another look only when that reading lacked a completed turn or the context size.
+	return (
+		prior.contextPending === true && !live.pending && (prior.completedTurn === undefined || prior.tokens === undefined)
+	);
 }
 
 /** The stored reading was taken before the session had completed a turn, and it has completed one since. True once: the next reading records the turn. */

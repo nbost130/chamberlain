@@ -131,7 +131,7 @@
 		// transcript of its own to read (thread reads are counted there, its own are not). Anything else is simply not measured.
 		const cover = h?.readingCoverage, firstTurn = Boolean(cover && !cover.self && !cover.threads && h.contextPending && h.completedTurn == null);
 		const missing = (own) => firstTurn ? ["waiting", "for the first turn to end"] : own && cover.threads ? ["n/a", "not available on this provider"] : ["not measured", "since compaction"];
-		const reads = (key, n) => cover ? (cover[key] ? [n, "since compaction"] : missing(key === "self")) : [h?.tokens == null ? "—" : n, "since compaction"];
+		const reads = (key, n) => cover ? (cover[key] ? [n, "since compaction"] : missing(key === "self")) : [h?.tokens == null ? "not measured" : n, "since compaction"];
 		const [selfReads, selfNote] = reads("self", h?.selfReads), [threadRereads, threadNote] = reads("threads", h?.threadRereads);
 		if (h) { brief.append(el("span", "", `Slips ${h.replies ? `${h.breaks}/${h.replies}` : "—"}`), el("span", "", `Reads ${selfReads} self · ${threadRereads} repeat`)); }
 		brief.append(age);
@@ -942,7 +942,7 @@ count.textContent = items.length ? `${items.length} waiting` : "clear";
 					return row;
 				};
 				panes.Rulings.replaceChildren(
-					...(waits.length ? [el("div", "dq-l", `Waiting for you (${waits.length})`), el("div", "dq-meta", "Not in force until you confirm. The button opens the full page, in a browser signed in to the queue."), ...waits.map(ruling), el("div", "dq-l", `In force (${rest.length})`)] : []),
+					...(waits.length ? [el("div", "dq-l", `Waiting for you (${waits.length})`), el("div", "dq-meta", "Not in force until you confirm. The button opens the full page, in a browser signed in to the queue."), ...waits.map(ruling), el("div", "dq-l", rest.some((x) => x.expired) ? "In force or expired" : `In force (${rest.length})`)] : []),
 					...rest.map(ruling), el("div", "dq-meta", "Change a ruling on the queue page."));
 			} catch (e) { bad(panes.Rulings, e); }
 		}
