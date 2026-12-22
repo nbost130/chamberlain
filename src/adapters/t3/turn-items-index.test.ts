@@ -40,6 +40,40 @@ test("the meter and the desk audit find a turn's items by an index T3 still has"
 		expect(fullScans(db, sql, TABLE)).toEqual([]);
 	}));
 
+test("the desk's reads keep to its threads when the planner has statistics, and keep T3's order at the item cap", () =>
+	fixture((db, path) => {
+		db.exec(INDEXES);
+		turn(db, "claudeAgent");
+		db.run(`ALTER TABLE ${TABLE} ADD COLUMN updated_at`);
+		db.run(`CREATE TABLE ${base}subagents (thread_id, child_thread_id)`);
+		db.run(`CREATE INDEX items_thread_run ON ${TABLE}(thread_id, run_id)`);
+		db.run(`DELETE FROM ${TABLE}`);
+		const add = db.query(
+			`INSERT INTO ${TABLE} VALUES (?, 'fixture-provider', 'fixture-thread', ?, ?, 'completed', ?, 't0')`,
+		);
+		db.transaction(() => {
+			for (let i = 0; i < 399; i++) add.run("fixture-run", i, "reasoning", "{}");
+			add.run("fixture-run", 399, "command_execution", '{"input":"pwd"}');
+			add.run("a-run-that-sorts-first", 400, "subagent", "{}");
+			// the desk's own thread holds nearly every row, which is when statistics argue for a scan
+			for (let i = 0; i < 20_000; i++)
+				db.query(
+					`INSERT INTO ${TABLE} VALUES ('old', 'old-turn', 'fixture-thread', ?, 'reasoning', 'completed', '{}', 't0')`,
+				).run(i);
+		})();
+		db.run("ANALYZE");
+		const { result, sql } = recordingSql(() => {
+			const desk = deskTurns(path, () => "fixture-thread");
+			return {
+				list: desk.list({ after: "", until: "2031", limit: 5 }),
+				read: desk.read({ id: "fixture-provider", at: "", items: 0, rev: "" }),
+			};
+		});
+		expect(result.list).toMatchObject([{ id: "fixture-provider", items: 401, rev: "401 t0" }]);
+		expect(result.read).toEqual({ ran: [{ tool: "Bash", input: { command: "pwd" } }], refused: 0, unreadable: 1 });
+		expect(fullScans(db, sql, TABLE)).toEqual([]);
+	}));
+
 test("a turn with no run has its items reported unread, not absent", () =>
 	fixture((db, path) => {
 		turn(db, "claudeAgent");

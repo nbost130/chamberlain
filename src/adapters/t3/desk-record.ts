@@ -34,7 +34,8 @@ const ROOT = `select coalesce(json_extract(payload_json, '$.worktreePath'), (
 /**
  * The desk's own turns and those of the gatherers it started, which run in threads of their own. Items are counted in one pass over those
  * threads: T3 has no index on an item's `provider_turn_id` (#202). They are not looked up by run, because a gatherer's turn may have none and
- * a `subagent` item can be filed under another run, and an item missed here would let an unread turn pass the audit.
+ * a `subagent` item can be filed under another run, and an item missed here would let an unread turn pass the audit. `cross join` fixes the
+ * order (threads first), so the planner cannot choose to read every thread's items instead.
  */
 const TURNS = `with turns as materialized (
 	select t.provider_turn_id as id, t.thread_id, t.completed_at as at
@@ -44,18 +45,20 @@ const TURNS = `with turns as materialized (
 	)) and t.completed_at > ?2 and t.completed_at <= ?3
 	order by t.completed_at, t.provider_turn_id limit ?4
 ), counted as materialized (
-	select provider_turn_id as id, count(*) as items, max(updated_at) as moved from orchestration_v2_projection_turn_items
-	where thread_id in (select thread_id from turns) group by provider_turn_id
+	select i.provider_turn_id as id, count(*) as items, max(i.updated_at) as moved
+	from (select distinct thread_id from turns) as own cross join orchestration_v2_projection_turn_items as i on i.thread_id = own.thread_id
+	where +i.provider_turn_id in (select id from turns) group by i.provider_turn_id
 )
 select t.id, t.at, coalesce(c.items, 0) as items, coalesce(c.items, 0) || ' ' || coalesce(c.moved, '') as rev
 	from turns t left join counted c on c.id = t.id order by t.at, t.id`;
 const DRIVER = `select p.driver as driver from orchestration_v2_projection_provider_turns t
 	left join orchestration_v2_projection_provider_threads p on p.provider_thread_id = t.provider_thread_id
 	where t.provider_turn_id = ?`;
+/** In the order T3 wrote them, so which items fall inside the cap does not depend on the index the planner picks. */
 const ITEMS = `select type, status, case when length(payload_json) <= ${MAX_PAYLOAD} then payload_json end as payload
 	from orchestration_v2_projection_turn_items
 	where thread_id = (select thread_id from orchestration_v2_projection_provider_turns where provider_turn_id = ?1)
-	and provider_turn_id = ?1 limit ${MAX_ITEMS + 1}`;
+	and provider_turn_id = ?1 order by rowid limit ${MAX_ITEMS + 1}`;
 
 type Row = { type: string; status: string; payload: string | null };
 type Payload = { input?: unknown; output?: unknown; toolName?: unknown };

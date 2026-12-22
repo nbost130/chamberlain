@@ -42,12 +42,12 @@ export function uncompiled(db: Database, sql: string[]): { sql: string; error: s
 }
 
 /**
- * The statements whose plan reads the whole of `table` (or the whole of one of its indexes), under its own name or an alias. On a T3 database
+ * The statements whose plan can read the whole of `table` (or the whole of one of its indexes), under its own name or an alias. On a T3 database
  * of many gigabytes one of these holds the daemon's only thread for minutes (#202).
  */
 export function fullScans(db: Database, sql: string[], table: string): string[] {
 	return sql
-		.filter((s) => s.includes(table))
+		.filter((s) => s.toLowerCase().includes(table.toLowerCase()))
 		.filter((s) => {
 			const names = new Set([
 				table,
