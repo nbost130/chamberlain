@@ -11,7 +11,7 @@
  *   - a finding the source no longer reports is resolved, so its return is a new occurrence that notifies again;
  *   - a source that could not run is in error, never clear (Grafana's Error state: the rule failed to evaluate): its findings
  *     keep their state (nothing is resolved on a guess) and one "evaluation_error" item notifies on every run until it runs
- *     again.
+ *     again (once per outage for a source with its own `onError`).
  *
  * The sweep (src/core/sweep/sweep.ts) is a timer that runs the sources; nothing else in the core needs to know what a source is.
  */
@@ -42,6 +42,11 @@ export interface ItemSource {
 	readonly name: string;
 	/** silenced: track only. shadow: record what would be sent and notify nobody. live (default): notify. */
 	readonly mode?: ItemMode;
+	/**
+	 * What to say when it could not be evaluated, for a source that expects long outages (a laptop asleep): told once per outage.
+	 * Default: a generic text, on every run.
+	 */
+	readonly onError?: (error: string) => string;
 	/** What needs attention now. Throwing means the source could not be evaluated. */
 	run(): Promise<readonly Finding[]>;
 }
@@ -65,8 +70,10 @@ export type SourceOutcome = {
 };
 
 /** What a source in error says, for the wake. */
-const evaluationErrorText = (source: string, error: string) =>
-	`A routine check could not run: ${source}: ${error.replace(/\s+/g, " ").slice(0, 120)}.`;
+function evaluationErrorText(src: ItemSource, error: string): string {
+	const short = error.replace(/\s+/g, " ").trim().slice(0, 120);
+	return src.onError ? `${src.onError(short)}.` : `A routine check could not run: ${src.name}: ${short}.`;
+}
 
 /** What running a source found, not yet recorded: its findings, or the error that kept it from running. Nothing is written to run one. */
 export type Evaluation = { src: ItemSource; findings?: readonly Finding[]; error?: string };
@@ -102,15 +109,15 @@ export function recordEvaluation(
 			else if (r.wouldNotify) wouldNotify.push(r.item);
 		};
 		if (findings === undefined) {
-			// In error: the findings it had keep their state, and one item notifies on every run until it can run again.
+			// In error: the findings it had keep their state, and one item notifies (see `onError`) until it can run again.
 			take(
 				store.items.observe({
 					source: src.name,
 					kind: EVALUATION_ERROR,
 					dedupKey: EVALUATION_ERROR,
 					mode,
-					repeat: repeatEvery(0),
-					payload: { text: evaluationErrorText(src.name, error ?? "failed") },
+					repeat: src.onError ? NOTIFY_ONCE : repeatEvery(0),
+					payload: { text: evaluationErrorText(src, error ?? "failed") },
 					now,
 				}),
 			);

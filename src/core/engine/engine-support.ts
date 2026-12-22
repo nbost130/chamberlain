@@ -20,6 +20,7 @@ import { threadHappened } from "../messages.ts";
 import type { InstructionRead } from "../ops/history.ts";
 import type { Judge } from "../ops/judge.ts";
 import type { RecoverTiming } from "../ops/recover-classify.ts";
+import type { RemoteDeps } from "../prepare-pr/remote.ts";
 import type { Store } from "../store/store.ts";
 import type { Parked } from "../store/store-wakes.ts";
 
@@ -125,6 +126,8 @@ export type EngineDeps = {
 	preparePrNm?: {
 		listRunning: (workingPath: string) => string[];
 		parkedSinceOf: (runIds: readonly string[]) => Map<string, number>;
+		/** Test seam: runs ssh for `sweep.preparePr.hosts`. */
+		ssh?: RemoteDeps["run"];
 	};
 };
 

@@ -19,7 +19,13 @@ import { parseUndelivered, UNDELIVERED, type UndeliveredConfig } from "../decide
 import { fenced } from "../fence.ts";
 import type { ItemSource, SourceOutcome } from "../items/source.ts";
 import { fullSweepHead, notAwayNote, routineSweepAsk, routineSweepHead } from "../messages.ts";
-import { PREPARE_PR, PREPARE_PR_OTHER, type PreparePrConfig, parsePreparePr } from "../prepare-pr/config.ts";
+import {
+	PREPARE_PR,
+	PREPARE_PR_HOSTS,
+	PREPARE_PR_OTHER,
+	type PreparePrConfig,
+	parsePreparePr,
+} from "../prepare-pr/config.ts";
 import { checkVersion, SCHEMA_VERSION } from "../store/schema.ts";
 import type { ItemMode } from "../store/store.ts";
 import { spawnBounded } from "./spawn-bounded.ts";
@@ -128,7 +134,7 @@ export async function exec(cmd: string, args: string[], input?: string, ms = 30_
 	return stdout;
 }
 
-const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+export const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** Pure: counts the commits on a checkout's branch that its default branch does not have. */
 export const commitsAheadCommand = (path: string) =>
 	`cd ${shellQuote(path)} && base=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main) && git rev-list --count "$base..HEAD"`;
@@ -162,7 +168,7 @@ export type SweepConfig = {
 	preparePr: PreparePrConfig;
 };
 const MODES: readonly string[] = ["silenced", "shadow", "live"];
-const BUILTIN_CHECKS = new Set([IDLE_PARENTS, UNDELIVERED, PREPARE_PR, PREPARE_PR_OTHER]);
+const BUILTIN_CHECKS = new Set([IDLE_PARENTS, UNDELIVERED, PREPARE_PR, PREPARE_PR_OTHER, PREPARE_PR_HOSTS]);
 
 /** Pure: a check's name: well formed, not taken, not a built-in one. `names` gains it. */
 function checkName(c: Partial<SweepCheck>, i: number, names: Set<string>): string {

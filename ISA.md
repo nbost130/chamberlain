@@ -244,6 +244,17 @@ Safety regressions cover stale recovered-source failures, unreadable source hold
 | PARK-2 | A run that an open question or hold covers (it names the run, or names no run and waits on a linked thread) is told again while its step, status and head are unchanged, its thread settling included. Same test. |
 | PARK-3 | A covered run that changes step, status or head is not told, or one whose question and hold have closed while it stays parked is not told again; an idea, an answered or dismissed question, a hold on such a question, a run id that only occurs inside a longer word, or a wait that names another run on the same thread counts as cover. Same test. |
 
+## Parked runs on other hosts (#157, #150)
+
+| Criterion | Falsifier and probe |
+| --- | --- |
+| PARKHOST-1 | A run parked over 15 minutes in `awaiting_approval` or `fix_review` on a configured host is not told, or is told without its host and PR. `bun test src/core/engine/engine-prepare-pr.hosts.test.ts` |
+| PARKHOST-2 | One run, step, status and commit is told again inside two hours, or at all while an open question or hold names the run. Same test. |
+| PARKHOST-3 | A host that cannot be read clears its items, reads as clear, is told more than once an outage, or changes what another host (this one included) reports. `bun test src/core/engine/engine-prepare-pr.hosts-read.test.ts` |
+| PARKHOST-4 | One malformed run hides another, or is itself not reported. Same test. |
+| PARKHOST-5 | The daemon sends another host anything but a `SELECT` to a read-only `sqlite3`, or a host with no `mode` wakes anyone. Both tests. |
+| PARKHOST-6 | A bad `hosts` value changes a check that works without it (this host's parked runs, the good entries, the rest of `sweep`), or is not told at the next pass with what is wrong. `bun test src/core/engine/engine-prepare-pr.hosts-config.test.ts` |
+
 ## Fresh-context wakes (#151)
 
 | Criterion | Falsifier and probe |
