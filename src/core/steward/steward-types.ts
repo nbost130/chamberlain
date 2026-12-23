@@ -41,6 +41,8 @@ export type StewardDelivery = {
 	outboxId: number;
 	gen: number;
 	origin: StewardOrigin;
+	/** When it was given up as too old to replay to the next Steward (migration 25). */
+	expiredAt?: number;
 };
 
 export type StewardReceipt = {

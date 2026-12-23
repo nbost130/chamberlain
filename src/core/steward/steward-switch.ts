@@ -1,11 +1,12 @@
 /**
- * CLI: `chamberlain steward prepare|switch|status` and the `switch-steward` alias (requires --live).
+ * CLI: `chamberlain steward prepare|switch|status|expire` and the `switch-steward` alias (requires --live).
  */
 import { readFileSync } from "node:fs";
 import { CONF } from "../config/config.ts";
 import { crashPoint } from "../crash.ts";
 import { defaultStore } from "../store/default-store.ts";
 import { commitSwitch, mirrorSwitch } from "./steward-commit.ts";
+import { expireUsage, runExpire } from "./steward-expire.ts";
 import { publishSwitchRef } from "./steward-gens.ts";
 import { abortSwitch, prepareRollback, prepareSwitch } from "./steward-prepare.ts";
 import { stewardStatus } from "./steward-status.ts";
@@ -16,6 +17,7 @@ const usage = `usage:
   chamberlain steward switch <id> --live [--no-compact] [--abort]
   chamberlain steward publish-ref <id> wake|compact --file <path> --live
   chamberlain steward status [--id <delivery id>]
+  ${expireUsage}
   chamberlain switch-steward <thread> --live   (alias of prepare+legacy; requires --live)`;
 
 function hasFlag(argv: string[], flag: string): boolean {
@@ -34,6 +36,7 @@ export function runStewardCli(argv: string[]): number {
 	if (cmd === "switch") return cmdSwitch(rest);
 	if (cmd === "publish-ref") return cmdPublishRef(rest);
 	if (cmd === "status") return cmdStatus(rest);
+	if (cmd === "expire") return cmdExpire(rest);
 	console.error(usage);
 	return 2;
 }
@@ -141,6 +144,15 @@ function cmdStatus(argv: string[]): number {
 	try {
 		for (const line of stewardStatus(store, id)) console.log(line);
 		return 0;
+	} finally {
+		store.close();
+	}
+}
+
+function cmdExpire(argv: string[]): number {
+	const store = defaultStore();
+	try {
+		return runExpire(store, argv, (line) => console.log(line));
 	} finally {
 		store.close();
 	}

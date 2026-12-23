@@ -6,9 +6,11 @@ import { scrubSecretHeldMessages } from "../items/questions-claim.ts";
 import { alarms } from "../messages.ts";
 import { epochOf, loadRightsSent, RIGHTS_SENT_KEY, recordOf, rightsEpoch } from "../steward/rights-sent.ts";
 import {
+	batchable,
 	composeTransferBatch,
 	deadLetterOversizedDigests,
 	deadLetterOversizedTransfers,
+	dropSettledAhead,
 } from "../steward/steward-transfer.ts";
 import { TRANSFER_DIGEST_MAX_BYTES } from "../steward/steward-types.ts";
 import type { Composed, HeldItem, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
@@ -170,16 +172,16 @@ export function compose(r: Ctx, l: Lane, now: number) {
 	deadLetterOversizedDigests(r, l, now);
 	const heldNow = heldToCompose(r, l);
 	if (!heldNow.length) return;
-	// Only unbatchable (oversized) transfers remain: wait — never compose an empty digest.
 	const transfers = heldNow.filter((h) => h.kind === "transfer");
 	const others = heldNow.filter((h) => h.kind !== "transfer");
-	if (transfers.length && !others.length && !composeTransferBatch(transfers, now)) return;
-	if (others.length && !transfers.length && !composeDigestBatch(others, now)) return;
+	if (!batchable(transfers, others, now)) return;
 	const look = observe(l.look, l.gate(), now, r.ceiling);
 	// A held answer past its own short ceiling goes now, with everything held beside it, however busy the receiver is.
 	const due = !look.post && overdue(heldNow, now);
 	if (!look.post && !due) return;
 	if (waitForCompany(r, heldNow, now, { look, due })) return;
+	// A replay settled since the last transfer pass (a receipt found, or the operator expired it) is given up now, not composed.
+	if (transfers.length) dropSettledAhead(store, now);
 	let kept: string[] = [];
 	const row = store.wakes.compose(
 		now,

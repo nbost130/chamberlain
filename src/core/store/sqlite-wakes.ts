@@ -272,9 +272,10 @@ function beginAttemptRow(c: Db, id: number, now: number, expectGen?: number): nu
 	return n;
 }
 
-/** Counting receipt for one outbox id: own ledger gen's transfer cutoff (same predicate as steward-discharge). */
-const COUNTING_RECEIPT_SQL = `(
-	EXISTS (
+/** One outbox id settled by its own ledger row: expired, or a counting receipt by its gen's transfer cutoff (same predicate as steward-discharge). */
+const SETTLED_SQL = `(
+	EXISTS (SELECT 1 FROM steward_deliveries d WHERE d.outbox_id = $oid AND d.expired_at IS NOT NULL)
+	OR EXISTS (
 		SELECT 1 FROM steward_receipts r
 		JOIN steward_deliveries d ON d.outbox_id = r.outbox_id
 		LEFT JOIN steward_transfers t ON t.from_gen = d.gen
@@ -284,8 +285,9 @@ const COUNTING_RECEIPT_SQL = `(
 )`;
 
 function pruneWakes(c: Db, before: number): number {
-	// Steward-lane delivered prune only when counting-discharged (or unrecoverable); unledgered never. Desk/cancelled as before.
+	// Steward-lane delivered prune only when discharged (or unrecoverable); unledgered never. Desk/cancelled as before.
 	// Receipts go with their row (SQLite reuses ids). A claim-kept row keeps descendant proof envelopes too.
+	// An open transfer keeps its roots: a new row that reused a root's id would hold the transfer open.
 	return c.tx(() => {
 		const n = c.run(
 			`DELETE FROM outbox WHERE status IN ('delivered', 'cancelled') AND finished_at < ?
@@ -302,6 +304,10 @@ function pruneWakes(c: Db, before: number): number {
 			   )
 			   SELECT oid FROM keep_hop
 			 )
+			 AND id NOT IN (
+			   SELECT ti.root_outbox_id FROM transfer_items ti
+			   JOIN steward_transfers t ON t.from_gen = ti.from_gen WHERE t.closed_at IS NULL
+			 )
 			 AND (
 			   receiver IS NOT NULL
 			   OR status = 'cancelled'
@@ -316,7 +322,7 @@ function pruneWakes(c: Db, before: number): number {
 			           JOIN transfer_items ti ON ti.root_outbox_id = hop.oid OR ti.orig_outbox_id = hop.oid
 			           JOIN outbox_members m ON m.delivery_id = ti.item_id
 			         )
-			         SELECT 1 FROM hop WHERE ${COUNTING_RECEIPT_SQL.replaceAll("$oid", "hop.oid")}
+			         SELECT 1 FROM hop WHERE ${SETTLED_SQL.replaceAll("$oid", "hop.oid")}
 			       )
 			     )
 			   )

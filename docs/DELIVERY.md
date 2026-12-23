@@ -108,6 +108,27 @@ digest member's included. `cancel` takes a digest only by its own id: a digest i
 turn end in it, and a member's id alone is refused with the digest's id and members named. A held wake (`list` names each one) has no row
 yet, so there is nothing to cancel until it is composed.
 
+## After a Steward switch
+
+When a new Steward takes over, the wakes delivered to the old one with no receipt (no completed run is known to have had them as input) are
+replayed to it, at most five to a digest. Only recent ones: a wake that landed more than `stewardTransferMaxAgeMs` (48 hours by default)
+before the switch **expires**. It is marked on its ledger row and never replayed, the transfer closes without it, and retention prunes it
+like any other finished wake. The cutoff counts from the switch, so a daemon that was down in between still replays what was recent then.
+
+To clear what is still waiting, by hand:
+
+1. `chamberlain steward status` shows each open transfer (`transfer g3→g4`: generation 3 is the retired one) and the wakes without a receipt.
+2. `chamberlain steward expire --gen 3 --older-than 12` lists what it would give up: the wakes of generation 3 that landed more than 12
+   hours ago. `--older-than 0` means all of them. Nothing expires yet. (Like every command, it upgrades an older database
+   when it opens it.)
+3. The same command with `--live` expires them. This cannot be undone. The daemon sends none of their replays it has not yet
+   tried, and closes the transfer on its next transfer pass (every 30 seconds, and at start) once nothing newer is left. A replay
+   already sent stays sent, one whose first send failed is still retried, and every digest already composed goes whole if any wake in
+   it is still owed (several can be waiting after a webhook or T3 outage).
+
+The current generation is refused: only a retired Steward's wakes can expire. `chamberlain wakes release <id>` does not do this job: it
+records a receipt, and an operator's receipt counts only when it was recorded before the switch.
+
 ## Turning fresh-context wakes on, and back off
 
 The default stays `off`; turning it on is the operator's decision. One live fresh wake went to a throwaway test thread on 2026-12-04, so the condition in [CONFIGURATION.md](CONFIGURATION.md) is met. What follows is the order that avoids a refused start and a silent no-op. Each command runs where the daemon runs, from its checkout (`bun src/wakes.ts …`; `chamberlain wakes …` for an installed binary).

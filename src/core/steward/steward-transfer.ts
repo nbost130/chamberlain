@@ -5,13 +5,14 @@
  */
 import { crashPoint } from "../crash.ts";
 import { composeWake, memberHash } from "../decide/hold.ts";
+import { composeDigestBatch } from "../decide/hold-digest-batch.ts";
 import type { Store } from "../store/store.ts";
-import type { HeldItem, RightsStamp } from "../store/store-wakes.ts";
+import type { HeldItem, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
 import { isDischarged } from "./steward-discharge.ts";
 import { transferMessage } from "./steward-header.ts";
+import { DEFAULT_TRANSFER_MAX_AGE_MS, expireTransferSet, transferSet } from "./steward-transfer-set.ts";
 import {
 	exceedsEncodedCap,
-	isSettledOrigin,
 	type StewardTransfer,
 	TRANSFER_DIGEST_MAX_BYTES,
 	TRANSFER_DIGEST_MAX_ITEMS,
@@ -35,18 +36,6 @@ function rootIdOf(store: Store, rowId: number): { rootOutboxId: number; rootDeli
 		};
 	}
 	return { rootOutboxId: rowId, rootDeliveryId: deliveryId };
-}
-
-/** Unseen delivered Steward rows ledgered at fromGen that need a transfer item. */
-function transferSet(store: Store, fromGen: number): number[] {
-	return store.wakes
-		.rows("delivered", null)
-		.filter((r) => {
-			const led = store.steward.ledger(r.id);
-			if (!led || led.gen !== fromGen || isSettledOrigin(led.origin)) return false;
-			return !isDischarged(store, r.id);
-		})
-		.map((r) => r.id);
 }
 
 /** Create one transfer item + hold it, in one transaction. Idempotent. */
@@ -118,6 +107,12 @@ export function composeTransferBatch(
 	return batch.length ? composeWake(batch, now) : undefined;
 }
 
+/** Pure: false when only unbatchable (oversized) items remain: wait, never compose an empty digest. */
+export function batchable(transfers: HeldItem[], others: HeldItem[], now: number): boolean {
+	if (transfers.length && others.length) return true;
+	return Boolean(transfers.length ? composeTransferBatch(transfers, now) : composeDigestBatch(others, now));
+}
+
 export { deadLetterOversizedDigests, deadLetterOversizedTransfers } from "./steward-oversized-dead-letter.ts";
 
 /** Seal when MAX(gen) ≠ F and no pending row has attempt_gen = F. */
@@ -136,7 +131,7 @@ function tryClose(store: Store, t: StewardTransfer, now = Date.now()): boolean {
 	if (!sealed) return false;
 	const items = store.steward.itemsOfTransfer(t.fromGen);
 	const roots = new Set(items.map((i) => i.rootOutboxId));
-	for (const id of transferSet(store, t.fromGen)) roots.add(id);
+	for (const r of transferSet(store, t.fromGen)) roots.add(r.id);
 	for (const root of roots) {
 		if (!isDischarged(store, root)) return false;
 	}
@@ -147,12 +142,12 @@ function tryClose(store: Store, t: StewardTransfer, now = Date.now()): boolean {
 function holdMissingItems(store: Store, t: StewardTransfer, now: number): number {
 	const fromThread = t.fromGen >= 1 ? store.steward.gen(t.fromGen)?.thread : undefined;
 	let n = 0;
-	for (const origId of transferSet(store, t.fromGen)) {
+	for (const orig of transferSet(store, t.fromGen)) {
 		const id = holdTransferItem(
 			store,
 			{
 				fromGen: t.fromGen,
-				origOutboxId: origId,
+				origOutboxId: orig.id,
 				adoption: t.fromGen === 0,
 				...(fromThread ? { fromThread } : {}),
 			},
@@ -169,22 +164,35 @@ function replaysDischarged(store: Store, deliveryId: string): boolean {
 	return item !== undefined && isDischarged(store, item.rootOutboxId);
 }
 
+/** Whether a composed row not yet attempted carries nothing but replays of discharged roots. An attempted one is never judged: it may be in flight. */
+const carriesOnlyDischarged = (store: Store, r: OutboxRow): boolean =>
+	r.attempts === 0 &&
+	r.members.length > 0 &&
+	r.members.every((m) => m.kind === "transfer" && replaysDischarged(store, m.deliveryId));
+
 /**
- * Transfer items whose root is discharged now (its receipt was found after the item was made) are given up, so a wake the retired Steward
- * handled before the switch is never replayed to the new one:
+ * The relay's last look before a row's first attempt, in the transaction that counts it: a replay settled since it was composed (it waited for a
+ * preflight, or for an earlier row) is cancelled instead of sent. True when it was.
+ */
+export function cancelSettledReplay(store: Store, rowId: number, now: number): boolean {
+	const row = store.wakes.byId(rowId);
+	if (row?.status !== "pending" || !carriesOnlyDischarged(store, row)) return false;
+	store.wakes.cancel(row.deliveryId, now);
+	return true;
+}
+
+/**
+ * Transfer items whose root is discharged now (its receipt was found after the item was made, or it expired) are given up, so a wake the
+ * retired Steward handled before the switch, or one too old to act on, is never replayed to the new one:
  * - held items are composed into one row and cancelled in a single transaction, so each keeps a permanent tombstone;
  * - a composed transfer row not yet attempted, every member of which replays a discharged root, is cancelled. The relay attempts only a
  *   pending row, so a cancel that lands first means no POST; one that loses the race to an attempt already begun changes nothing.
  */
-function dropDischargedTransfers(store: Store, now = Date.now()): string[] {
-	const gone = store.wakes
-		.held(null)
+function dropDischargedTransfers(store: Store, now = Date.now(), held = store.wakes.held(null)): string[] {
+	const gone = held
 		.filter((h) => h.kind === "transfer" && replaysDischarged(store, h.deliveryId))
 		.map((h) => h.deliveryId);
-	const rows = store.wakes
-		.rows("pending", null)
-		.filter((r) => r.attempts === 0 && r.members.length > 0)
-		.filter((r) => r.members.every((m) => m.kind === "transfer" && replaysDischarged(store, m.deliveryId)));
+	const rows = store.wakes.rows("pending", null).filter((r) => carriesOnlyDischarged(store, r));
 	if (!gone.length && !rows.length) return [];
 	store.tx(() => {
 		for (const r of rows) store.wakes.cancel(r.deliveryId, now);
@@ -193,7 +201,7 @@ function dropDischargedTransfers(store: Store, now = Date.now()): string[] {
 			now,
 			() => ({
 				deliveryId: `transfer-discharged:${memberHash(gone)}`,
-				message: `Transfer items given up: the retired Steward handled their wakes before the switch (${gone.join(", ")}).`,
+				message: `Transfer items given up: the retired Steward handled their wakes before the switch, or they expired (${gone.join(", ")}).`,
 				folded: 0,
 				members: gone,
 				kind: "transfer",
@@ -205,11 +213,32 @@ function dropDischargedTransfers(store: Store, now = Date.now()): string[] {
 	return [...gone, ...rows.flatMap((r) => r.members.map((m) => m.deliveryId))];
 }
 
-/** One transfer pass: drop held items already discharged, create missing items for every open transfer, then try seal/close. */
+/**
+ * Before the relay composes: give up the settled replays at the head of the held transfers, until the next batch carries only wakes still owed.
+ * It judges one batch at a time, not the backlog, which can be long and is the transfer pass's to clean.
+ */
+export function dropSettledAhead(store: Store, now: number): void {
+	for (;;) {
+		const held = store.wakes.held(null);
+		const next = composeTransferBatch(held, now)?.members ?? [];
+		const batch = held.filter((h) => next.includes(h.deliveryId));
+		if (!batch.length || !dropDischargedTransfers(store, now, batch).length) return;
+	}
+}
+
+/**
+ * One transfer pass: expire what landed more than `maxAgeMs` before its switch, drop held items already discharged, create missing items for
+ * every open transfer, then try seal/close. The cutoff counts from the switch, not from now: a wake that was recent then is still owed
+ * however long the daemon was down or the replay waited.
+ */
 export function transferPass(
 	store: Store,
 	now = Date.now(),
-): { held: number; sealed: number; closed: number; dropped: number } {
+	maxAgeMs = DEFAULT_TRANSFER_MAX_AGE_MS,
+): { held: number; sealed: number; closed: number; dropped: number; expired: number } {
+	let expired = 0;
+	for (const t of store.steward.openTransfers())
+		expired += expireTransferSet(store, t.fromGen, t.openedAt - maxAgeMs, now).length;
 	const dropped = dropDischargedTransfers(store, now).length;
 	let held = 0;
 	let sealed = 0;
@@ -221,5 +250,5 @@ export function transferPass(
 		const after = store.steward.transfer(t.fromGen);
 		if (after && tryClose(store, after, now)) closed++;
 	}
-	return { held, sealed, closed, dropped };
+	return { held, sealed, closed, dropped, expired };
 }

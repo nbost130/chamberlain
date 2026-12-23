@@ -14,7 +14,7 @@ import type { TransferItem } from "./steward-types.ts";
  * absorbs clock disagreement between them. A run that completed after the switch (a retired Steward still working) never counts, so the new
  * Steward still gets the wake.
  * Unledgered rows never count as discharged via their own receipt (retention must not erase them).
- * The same predicate is COUNTING_RECEIPT_SQL in sqlite-wakes.ts (retention).
+ * The same predicate, with expiry, is SETTLED_SQL in sqlite-wakes.ts (retention).
  */
 export function countingReceipt(store: Store, outboxId: number): boolean {
 	const r = store.steward.receiptFor(outboxId);
@@ -29,8 +29,12 @@ export function countingReceipt(store: Store, outboxId: number): boolean {
 	);
 }
 
-/** How far before a switch a retired Steward's run must have completed for a late-found receipt to count (also in COUNTING_RECEIPT_SQL). */
+/** How far before a switch a retired Steward's run must have completed for a late-found receipt to count (also in SETTLED_SQL). */
 const RECEIPT_CLOCK_MARGIN_MS = 60_000;
+
+/** True when this outbox id needs nothing more by its own ledger row: a receipt that counts, or it expired (steward-transfer-set.ts). */
+const settles = (store: Store, outboxId: number): boolean =>
+	store.steward.ledger(outboxId)?.expiredAt !== undefined || countingReceipt(store, outboxId);
 
 /** Transfer generations advance monotonically. A composed digest can itself be transferred in a later generation. */
 function* descendantItems(store: Store, original: number): Generator<{ item: TransferItem; envelopeId?: number }> {
@@ -47,16 +51,16 @@ function* descendantItems(store: Store, original: number): Generator<{ item: Tra
 
 /**
  * True when this root (or orig) is discharged: a counting receipt on itself, or on any descendant transfer envelope whose own generation
- * cutoff still admits its receipt. Also when the row is gone: retention deletes a Steward row only once it is discharged (or unrecoverable),
+ * cutoff still admits its receipt; or it, or such an envelope, expired. Also when the row is gone: retention deletes a Steward row only once it is discharged (or unrecoverable),
  * so a missing row was settled. And when the row is itself a transfer envelope (a replay delivered to an earlier successor) every one of whose
  * members replays a root that is discharged: the envelope carried nothing the Steward still needs.
  */
 export function isDischarged(store: Store, rootOutboxId: number, depth = 0): boolean {
 	const row = store.wakes.byId(rootOutboxId);
 	if (!row) return true;
-	if (countingReceipt(store, rootOutboxId)) return true;
+	if (settles(store, rootOutboxId)) return true;
 	for (const { envelopeId } of descendantItems(store, rootOutboxId)) {
-		if (envelopeId !== undefined && countingReceipt(store, envelopeId)) return true;
+		if (envelopeId !== undefined && settles(store, envelopeId)) return true;
 	}
 	return depth < 3 && envelopeOfDischarged(store, row.members, depth);
 }

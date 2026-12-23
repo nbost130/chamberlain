@@ -255,6 +255,15 @@ Safety regressions cover stale recovered-source failures, unreadable source hold
 | PARKHOST-5 | The daemon sends another host anything but a `SELECT` to a read-only `sqlite3`, or a host with no `mode` wakes anyone. Both tests. |
 | PARKHOST-6 | A bad `hosts` value changes a check that works without it (this host's parked runs, the good entries, the rest of `sweep`), or is not told at the next pass with what is wrong. `bun test src/core/engine/engine-prepare-pr.hosts-config.test.ts` |
 
+## Old wakes after a Steward switch (#212)
+
+| Criterion | Falsifier and probe |
+| --- | --- |
+| XFER-1 | A wake that landed more than `stewardTransferMaxAgeMs` before the switch, with no receipt, is replayed; one that landed within it expires, a late daemon start included; a replay counts as newer than the newest wake in it; or a wake of the current generation expires. `bun test src/core/steward/steward-transfer-age.test.ts` |
+| XFER-2 | A transfer whose unreceipted wakes all expired does not seal and close, a recent one no longer transfers and closes on its receipt, or retention frees a root's id while its transfer is open. `bun test src/core/steward/steward-transfer-age.test.ts src/core/steward/steward-expire.relay.test.ts` |
+| XFER-3 | `steward expire` expires anything without `--live`, on a bad argument, for a generation that is not retired, or newer than `--older-than`. `bun test src/core/steward/steward-expire.test.ts src/crash.steward-transfer-age.test.ts` (the second runs the real daemon and command) |
+| XFER-4 | The relay makes a first attempt at a replay that carries only expired wakes, held or already composed; an attempted one is cancelled under the relay; a wake still owed is not sent; or a pass judges the whole backlog. `bun test src/core/steward/steward-expire.relay.test.ts` |
+
 ## Fresh-context wakes (#151)
 
 | Criterion | Falsifier and probe |

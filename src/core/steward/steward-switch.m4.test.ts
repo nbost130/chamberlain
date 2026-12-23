@@ -104,7 +104,7 @@ describe("M4: seal, transfer rights, A4, publish ordering", () => {
 	test("transfer items carry pointer-class rights stamp (needsRights)", () => {
 		const w = confWorld();
 		const s = memStoreSeeded(w.conf);
-		const id = deliverAndLedger(s, { deliveryId: "R-rights", message: "p", at: 1, gen: 1 });
+		const id = deliverAndLedger(s, { deliveryId: "R-rights", message: "p", at: Date.now(), gen: 1 });
 		const prep = prepareSwitch(s, w.conf, { toThread: "g2", live: true });
 		if (!prep.ok) throw new Error(prep.error);
 		writeSwitchRefs(w.conf, prep.id);

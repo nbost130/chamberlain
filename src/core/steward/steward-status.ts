@@ -45,6 +45,7 @@ function statusForId(store: Store, id: string): StatusLine[] {
 	if (item) lines.push(`  transfer item from_gen=${item.fromGen} orig=${item.origOutboxId} root=${item.rootOutboxId}`);
 	const receipt = store.steward.receiptFor(row.id);
 	if (receipt) lines.push(`  receipt kind=${receipt.kind} id=${receipt.id}`);
-	else lines.push("  no receipt (undischarged unless a descendant holds one)");
+	if (led?.expiredAt !== undefined) lines.push(`  expired ${new Date(led.expiredAt).toISOString()}: too old to replay`);
+	else if (!receipt) lines.push("  no receipt (undischarged unless a descendant holds one)");
 	return lines;
 }

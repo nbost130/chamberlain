@@ -42,6 +42,7 @@ ruling-offer.from: enum(answer-note|direction|relayed)
 ruling-offer.pct: int
 ruling-offer-error.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
 deliver-freshness-wait.retry_ms: ms <- retryMs
+steward-transfer-expired.expired: int
 fleet-replenish.action: enum(wake|skip)
 fleet-replenish.reason: enum(below-floor|server-error|no-servers|already-queued|stale-dropped)
 fleet-replenish.gate: enum(away|overnight|away+overnight)

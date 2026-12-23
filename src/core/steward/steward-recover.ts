@@ -17,6 +17,8 @@ export type RecoverDeps = {
 	log: Log;
 	findReceipt: AdoptFindReceipt & EvidenceFinder;
 	now?: number;
+	/** How long before a switch an unreceipted wake may have landed and still be replayed (`stewardTransferMaxAgeMs`). */
+	transferMaxAgeMs?: number;
 	alarm?: (key: string, title: string, summary: string) => void;
 };
 
@@ -37,7 +39,7 @@ export function recoverSteward(d: RecoverDeps): RecoverCounts {
 	const adopt = adoptPass(d.store, d.findReceipt, now);
 	const mirrors = finishMirrors(d.store, d.conf);
 	const receipts = evidencePass(d.store, d.findReceipt, { now });
-	const xfer = transferPass(d.store, now);
+	const xfer = transferPass(d.store, now, d.transferMaxAgeMs);
 	if (d.alarm) checkSwitchNotice(d.store, d.alarm, now);
 	const counts: RecoverCounts = {
 		seeded,
@@ -48,6 +50,7 @@ export function recoverSteward(d: RecoverDeps): RecoverCounts {
 		mirrors,
 	};
 	d.log("steward-recovered", { ...counts, historical: adopt.historical, notice: adopt.notice });
+	if (xfer.expired) d.log("steward-transfer-expired", { expired: xfer.expired });
 	if (adopt.unrecoverable || adopt.historical)
 		d.log("steward-adopted", {
 			unrecoverable: adopt.unrecoverable,

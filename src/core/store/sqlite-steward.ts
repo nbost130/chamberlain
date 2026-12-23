@@ -119,7 +119,12 @@ function ledgerApi(c: Db) {
 		ledger: (outboxId: number): StewardDelivery | undefined => {
 			const r = c.one("SELECT * FROM steward_deliveries WHERE outbox_id = ?", outboxId);
 			return r
-				? { outboxId: r.outbox_id as number, gen: r.gen as number, origin: r.origin as StewardOrigin }
+				? {
+						outboxId: r.outbox_id as number,
+						gen: r.gen as number,
+						origin: r.origin as StewardOrigin,
+						...(r.expired_at != null ? { expiredAt: r.expired_at as number } : {}),
+					}
 				: undefined;
 		},
 		insertLedger: (d: StewardDelivery) => {
@@ -133,6 +138,10 @@ function ledgerApi(c: Db) {
 		/** Rewrite origin (remediation of exact-set members wrongly ledgered as adopted/unrecoverable). */
 		setLedgerOrigin: (outboxId: number, origin: StewardOrigin) => {
 			c.run("UPDATE steward_deliveries SET origin = ? WHERE outbox_id = ?", origin, outboxId);
+		},
+		/** Give a delivery up as too old to replay. The first time stands. */
+		expireDelivery: (outboxId: number, at: number) => {
+			c.run("UPDATE steward_deliveries SET expired_at = ? WHERE outbox_id = ? AND expired_at IS NULL", at, outboxId);
 		},
 		receiptFor: (outboxId: number) => {
 			const r = c.one("SELECT * FROM steward_receipts WHERE outbox_id = ?", outboxId);
