@@ -7,7 +7,7 @@ import { crashPoint } from "../crash.ts";
 import { composeWake, memberHash } from "../decide/hold.ts";
 import { composeDigestBatch } from "../decide/hold-digest-batch.ts";
 import type { Store } from "../store/store.ts";
-import type { HeldItem, RightsStamp } from "../store/store-wakes.ts";
+import type { HeldItem, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
 import { isDischarged } from "./steward-discharge.ts";
 import { transferMessage } from "./steward-header.ts";
 import { DEFAULT_TRANSFER_MAX_AGE_MS, expireTransferSet, transferSet } from "./steward-transfer-set.ts";
@@ -164,6 +164,23 @@ function replaysDischarged(store: Store, deliveryId: string): boolean {
 	return item !== undefined && isDischarged(store, item.rootOutboxId);
 }
 
+/** Whether a composed row not yet attempted carries nothing but replays of discharged roots. An attempted one is never judged: it may be in flight. */
+const carriesOnlyDischarged = (store: Store, r: OutboxRow): boolean =>
+	r.attempts === 0 &&
+	r.members.length > 0 &&
+	r.members.every((m) => m.kind === "transfer" && replaysDischarged(store, m.deliveryId));
+
+/**
+ * The relay's last look before a row's first attempt, in the transaction that counts it: a replay settled since it was composed (it waited for a
+ * preflight, or for an earlier row) is cancelled instead of sent. True when it was.
+ */
+export function cancelSettledReplay(store: Store, rowId: number, now: number): boolean {
+	const row = store.wakes.byId(rowId);
+	if (row?.status !== "pending" || !carriesOnlyDischarged(store, row)) return false;
+	store.wakes.cancel(row.deliveryId, now);
+	return true;
+}
+
 /**
  * Transfer items whose root is discharged now (its receipt was found after the item was made, or it expired) are given up, so a wake the
  * retired Steward handled before the switch, or one too old to act on, is never replayed to the new one:
@@ -171,15 +188,11 @@ function replaysDischarged(store: Store, deliveryId: string): boolean {
  * - a composed transfer row not yet attempted, every member of which replays a discharged root, is cancelled. The relay attempts only a
  *   pending row, so a cancel that lands first means no POST; one that loses the race to an attempt already begun changes nothing.
  */
-export function dropDischargedTransfers(store: Store, now = Date.now()): string[] {
-	const gone = store.wakes
-		.held(null)
+function dropDischargedTransfers(store: Store, now = Date.now(), held = store.wakes.held(null)): string[] {
+	const gone = held
 		.filter((h) => h.kind === "transfer" && replaysDischarged(store, h.deliveryId))
 		.map((h) => h.deliveryId);
-	const rows = store.wakes
-		.rows("pending", null)
-		.filter((r) => r.attempts === 0 && r.members.length > 0)
-		.filter((r) => r.members.every((m) => m.kind === "transfer" && replaysDischarged(store, m.deliveryId)));
+	const rows = store.wakes.rows("pending", null).filter((r) => carriesOnlyDischarged(store, r));
 	if (!gone.length && !rows.length) return [];
 	store.tx(() => {
 		for (const r of rows) store.wakes.cancel(r.deliveryId, now);
@@ -198,6 +211,19 @@ export function dropDischargedTransfers(store: Store, now = Date.now()): string[
 		if (row) store.wakes.cancel(row.deliveryId, now);
 	});
 	return [...gone, ...rows.flatMap((r) => r.members.map((m) => m.deliveryId))];
+}
+
+/**
+ * Before the relay composes: give up the settled replays at the head of the held transfers, until the next batch carries only wakes still owed.
+ * It judges one batch at a time, not the backlog, which can be long and is the transfer pass's to clean.
+ */
+export function dropSettledAhead(store: Store, now: number): void {
+	for (;;) {
+		const held = store.wakes.held(null);
+		const next = composeTransferBatch(held, now)?.members ?? [];
+		const batch = held.filter((h) => next.includes(h.deliveryId));
+		if (!batch.length || !dropDischargedTransfers(store, now, batch).length) return;
+	}
 }
 
 /**

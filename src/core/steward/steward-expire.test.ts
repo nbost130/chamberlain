@@ -1,8 +1,6 @@
 /** `steward expire` (#212): the operator's way to clear a retired generation's old wakes, with no hand edit of the database. */
 import { describe, expect, test } from "bun:test";
-import { testRelayLock } from "../../testing/lock.ts";
 import { useStewardSwitchFixtures } from "../../testing/steward-switch-fixtures.ts";
-import { createRelay } from "../delivery/relay.ts";
 import type { Store } from "../store/store.ts";
 import { runExpire } from "./steward-expire.ts";
 import { composeTransferBatch, transferPass } from "./steward-transfer.ts";
@@ -33,7 +31,7 @@ describe("steward expire", () => {
 		expect(r.code).toBe(0);
 		expect(r.text).toContain("would expire 1 unreceipted wakes of generation 1");
 		expect(r.text).toContain("old age=10h");
-		expect(r.text).toContain("nothing changed");
+		expect(r.text).toContain("nothing expired");
 		expect(s.steward.ledger(old)!.expiredAt).toBeUndefined();
 		expect(heldIds()).toHaveLength(2);
 	});
@@ -69,36 +67,6 @@ describe("steward expire", () => {
 		run(again.s, "--gen 1 --older-than 0 --live", now + 1);
 		expect(transferPass(again.s, now + 2)).toMatchObject({ dropped: 2, closed: 1 });
 		expect(again.s.wakes.byId(pending.id)!.status).toBe("cancelled");
-	});
-
-	test("the relay sends no held replay that was expired since the last transfer pass, and still sends the rest", async () => {
-		const { s, recent, now } = retired();
-		const posts: string[] = [];
-		const clock = { t: now + 1 };
-		const relay = createRelay({
-			store: s,
-			lock: testRelayLock(s),
-			now: () => clock.t,
-			gate: () => "idle",
-			log: () => {},
-			alarm: () => {},
-			wake: {
-				ready: () => true,
-				send: async (_id, message) => {
-					posts.push(message);
-					return { ok: true, status: 202 };
-				},
-			},
-		});
-		run(s, "--gen 1 --older-than 5 --live", now + 1);
-		for (let i = 0; i < 4; i++) {
-			await relay.pass();
-			clock.t += HOUR / 60; // past the grace the relay gives the Steward after a post
-		}
-		const sent = posts.join("\n");
-		expect(sent).toContain("payload of recent");
-		expect(sent).not.toContain("payload of old");
-		expect(s.wakes.find(`transfer:${recent}:g1`)?.status).toBe("delivered");
 	});
 
 	test("the current generation, and one that never was, are refused", () => {

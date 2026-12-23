@@ -1,7 +1,7 @@
 /**
  * `chamberlain steward expire`: the operator gives up a retired generation's old wakes that were never seen to be handled, without touching
  * the database by hand. It only marks them expired; the daemon, the one relay, gives up their held and unsent replays and closes the
- * transfer on its next pass. Without --live it lists what it would expire and changes nothing.
+ * transfer on its next pass. Without --live it lists what it would expire and records nothing.
  */
 import type { Store } from "../store/store.ts";
 import { expireTransferSet, firstLandedAt, transferSet } from "./steward-transfer-set.ts";
@@ -57,7 +57,7 @@ export function runExpire(
 	for (const r of rows.slice(0, LISTED))
 		out(`  ${r.deliveryId} age=${Math.round((now - firstLandedAt(store, r)) / HOUR_MS)}h`);
 	if (rows.length > LISTED) out(`  and ${rows.length - LISTED} more`);
-	if (!a.live) out("nothing changed: add --live to expire them for good");
+	if (!a.live) out("nothing expired: add --live to expire them for good");
 	else if (rows.length)
 		out(
 			"the daemon gives up their unsent replays on its next pass, and closes the transfer once nothing newer is left",

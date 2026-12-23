@@ -9,6 +9,7 @@ import {
 	rightsStateKey,
 } from "../steward/rights-sent.ts";
 import type { GenSnapshot } from "../steward/steward-gens.ts";
+import { cancelSettledReplay } from "../steward/steward-transfer.ts";
 import { exceedsEncodedCap } from "../steward/steward-types.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import type { Posted } from "./relay.ts";
@@ -78,6 +79,7 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 	if (minted) return minted;
 	const expectGen = l.desk ? undefined : snap?.gen;
 	const n = store.tx(() => {
+		if (!l.desk && cancelSettledReplay(store, row.id, r.clock())) return undefined;
 		const n = store.wakes.beginAttempt(row.id, r.clock(), expectGen);
 		crashPoint("attempt-begun");
 		return n;

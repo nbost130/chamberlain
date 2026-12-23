@@ -119,11 +119,12 @@ To clear what is still waiting, by hand:
 
 1. `chamberlain steward status` shows each open transfer (`transfer g3→g4`: generation 3 is the retired one) and the wakes without a receipt.
 2. `chamberlain steward expire --gen 3 --older-than 12` lists what it would give up: the wakes of generation 3 that landed more than 12
-   hours ago. `--older-than 0` means all of them. Nothing changes yet.
-3. The same command with `--live` expires them. This cannot be undone. The daemon gives up their held replays before it sends
-   another, and closes the transfer on its next transfer pass (every 30 seconds, and at start) once nothing newer is left. A replay
-   already sent stays sent, one whose first send failed is still retried, and a digest already composed goes whole if any wake in it is
-   still owed.
+   hours ago. `--older-than 0` means all of them. Nothing expires yet. (Like every command, it upgrades an older database
+   when it opens it.)
+3. The same command with `--live` expires them. This cannot be undone. The daemon sends none of their replays it has not yet
+   tried, and closes the transfer on its next transfer pass (every 30 seconds, and at start) once nothing newer is left. A replay
+   already sent stays sent, one whose first send failed is still retried, and every digest already composed goes whole if any wake in
+   it is still owed (several can be waiting after a webhook or T3 outage).
 
 The current generation is refused: only a retired Steward's wakes can expire. `chamberlain wakes release <id>` does not do this job: it
 records a receipt, and an operator's receipt counts only when it was recorded before the switch.

@@ -287,6 +287,7 @@ const SETTLED_SQL = `(
 function pruneWakes(c: Db, before: number): number {
 	// Steward-lane delivered prune only when discharged (or unrecoverable); unledgered never. Desk/cancelled as before.
 	// Receipts go with their row (SQLite reuses ids). A claim-kept row keeps descendant proof envelopes too.
+	// An open transfer keeps its roots: a new row that reused a root's id would hold the transfer open.
 	return c.tx(() => {
 		const n = c.run(
 			`DELETE FROM outbox WHERE status IN ('delivered', 'cancelled') AND finished_at < ?
@@ -302,6 +303,10 @@ function pruneWakes(c: Db, before: number): number {
 			     JOIN outbox_members m ON m.delivery_id = ti.item_id
 			   )
 			   SELECT oid FROM keep_hop
+			 )
+			 AND id NOT IN (
+			   SELECT ti.root_outbox_id FROM transfer_items ti
+			   JOIN steward_transfers t ON t.from_gen = ti.from_gen WHERE t.closed_at IS NULL
 			 )
 			 AND (
 			   receiver IS NOT NULL

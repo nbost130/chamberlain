@@ -10,7 +10,7 @@ import {
 	composeTransferBatch,
 	deadLetterOversizedDigests,
 	deadLetterOversizedTransfers,
-	dropDischargedTransfers,
+	dropSettledAhead,
 } from "../steward/steward-transfer.ts";
 import { TRANSFER_DIGEST_MAX_BYTES } from "../steward/steward-types.ts";
 import type { Composed, HeldItem, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
@@ -180,8 +180,8 @@ export function compose(r: Ctx, l: Lane, now: number) {
 	const due = !look.post && overdue(heldNow, now);
 	if (!look.post && !due) return;
 	if (waitForCompany(r, heldNow, now, { look, due })) return;
-	// A replay settled since the last transfer pass (a receipt found, or the operator expired it) is given up now, not sent; the rest go next pass.
-	if (transfers.length && dropDischargedTransfers(store, now).length) return;
+	// A replay settled since the last transfer pass (a receipt found, or the operator expired it) is given up now, not composed.
+	if (transfers.length) dropSettledAhead(store, now);
 	let kept: string[] = [];
 	const row = store.wakes.compose(
 		now,
