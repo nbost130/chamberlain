@@ -37,7 +37,7 @@ function twoHandoffs(now: number) {
 }
 
 describe("E. retention (B2)", () => {
-	test("E1: unseen R survives maintain 31 days later; forced switch transfers full payload", () => {
+	test("E1: unseen R survives maintain 31 days later; a switch with no age cutoff transfers full payload", () => {
 		const w = confWorld();
 		const clock = fakeClock();
 		const store = memStoreSeeded(w.conf, clock.t);
@@ -51,7 +51,7 @@ describe("E. retention (B2)", () => {
 		if (!prep.ok) throw new Error(prep.error);
 		writeSwitchRefs(w.conf, prep.id);
 		expect(commitSwitch(store, w.conf, { id: prep.id, live: true, now: before }).ok).toBe(true);
-		transferPass(store, before);
+		transferPass(store, before, Number.POSITIVE_INFINITY);
 		const item = store.steward.transferItemForOrig(1, id)!;
 		const held = store.wakes.held(null).find((h) => h.deliveryId === item.itemId)!;
 		expect(held.message).toContain(payload);

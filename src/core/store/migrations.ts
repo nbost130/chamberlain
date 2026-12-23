@@ -738,6 +738,15 @@ ALTER TABLE items ADD COLUMN last_reported_at INTEGER;
 ALTER TABLE items ADD COLUMN shadow_last_reported_at INTEGER;
 `,
 	},
+	{
+		version: 25,
+		name: "expired Steward deliveries",
+		sql: `
+-- #212. expired_at: when a delivery to a retired Steward generation, never seen to be handled, was given up as too old to replay to the next
+-- one (the age cutoff on a transfer, or \`steward expire\`). NULL for every row so far: not expired. The row keeps its origin.
+ALTER TABLE steward_deliveries ADD COLUMN expired_at INTEGER;
+`,
+	},
 ];
 const lastMigration = MIGRATIONS.at(-1);
 if (!lastMigration) throw Error("MIGRATIONS lists no migration");

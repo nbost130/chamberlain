@@ -53,6 +53,7 @@ export const SCALARS = {
 	freshContextTokens: "posnum",
 	rightsNoticeRetries: "posint",
 	wakeDebounceMs: "nonneg",
+	stewardTransferMaxAgeMs: "posnum",
 	preflightAlarmAfterMs: "nonneg",
 } as const satisfies Record<string, ScalarKind>;
 export type ScalarKey = keyof typeof SCALARS;

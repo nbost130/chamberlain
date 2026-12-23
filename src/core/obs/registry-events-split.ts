@@ -10,6 +10,8 @@ export const SPLIT_EVENTS = {
 	...RULINGS_EVENTS,
 	/** A queued wake whose source says wait (relay-gate.ts): it is read again after a backoff. Once per row, not per read. */
 	"deliver-freshness-wait": e("info", { retry_ms: ms("retryMs") }),
+	/** Wakes of a retired Steward given up as too old to replay to the next one (steward-transfer-set.ts). */
+	"steward-transfer-expired": e("info", { expired: int() }),
 	/** Opt-in overnight / AFK-gated low-watermark fleet replenishment evaluation. */
 	"fleet-replenish": e("info", {
 		action: f(T.enm("wake", "skip")),

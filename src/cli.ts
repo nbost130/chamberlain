@@ -85,7 +85,7 @@ const ABOUT: Record<CommandName, string> = {
 	compat: "print what a T3 server reports and whether it is in the tested range",
 	"queue-waits": "how long wakes waited, from the database and T3's state",
 	"switch-steward": "alias: prepare a Steward switch (requires --live)",
-	steward: "steward prepare|switch|status: generation switch protocol",
+	steward: "steward prepare|switch|status|expire: generation switch protocol",
 	"synthetic-wake": "queue one test wake for the Steward",
 	"prepare-pr": "poll no-mistakes prepare-pr runs: status|link|clear|links (daemon uses sweep.preparePr)",
 	mail: "optional email triage (off unless config.json has a mail section): status",

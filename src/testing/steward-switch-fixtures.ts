@@ -16,7 +16,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { writeConfigFile } from "../core/config/layout.ts";
+import { commitSwitch } from "../core/steward/steward-commit.ts";
 import { publishSwitchRef, seedGen1, switchRefName } from "../core/steward/steward-gens.ts";
+import { prepareSwitch } from "../core/steward/steward-prepare.ts";
+import { composeTransferBatch } from "../core/steward/steward-transfer.ts";
 import { openStore } from "../core/store/sqlite-store.ts";
 import type { Store } from "../core/store/store.ts";
 import { memStore } from "./store.ts";
@@ -163,8 +166,35 @@ export function useStewardSwitchFixtures() {
 		return row.id;
 	};
 
+	/** A seeded store with the moves of a switch: commit one, land a wake at a time, and deliver what is held as the relay does. */
+	const switchWorld = (t0: number) => {
+		const { conf } = confWorld();
+		const s = memStoreSeeded(conf, t0);
+		return {
+			conf,
+			s,
+			switchTo: (toThread: string, now: number) => {
+				const p = prepareSwitch(s, conf, { toThread, live: true, now });
+				if (!p.ok) throw new Error(p.error);
+				writeSwitchRefs(conf, p.id);
+				const done = commitSwitch(s, conf, { id: p.id, live: true, now });
+				if (!done.ok) throw new Error(done.error);
+			},
+			land: (deliveryId: string, at: number, gen = 1) =>
+				deliverAndLedger(s, { deliveryId, message: `payload of ${deliveryId}`, at, gen }),
+			replay: (gen: number, now: number) => {
+				const row = s.wakes.compose(now, (held) => composeTransferBatch(held, now)!, null)!;
+				s.wakes.finish(row.id, "delivered", now);
+				s.steward.insertLedger({ outboxId: row.id, gen, origin: "live" });
+				return row;
+			},
+			heldIds: () => s.wakes.held(null).map((h) => h.deliveryId),
+		};
+	};
+
 	return {
 		scratch,
+		switchWorld,
 		fakeClock,
 		gatedPromise,
 		fakeWebhook,

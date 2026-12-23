@@ -39,7 +39,7 @@ describe("B2/B3: counting-receipt predicate (discharge, transfer, retention)", (
 	test("B3: retired descendant receipt must not discharge ancestor", () => {
 		const w = confWorld();
 		const s = memStoreSeeded(w.conf);
-		const id = deliverAndLedger(s, { deliveryId: "R", message: "p", at: 1, gen: 1 });
+		const id = deliverAndLedger(s, { deliveryId: "R", message: "p", at: Date.now(), gen: 1 });
 		switchToG2(s, w.conf);
 		transferPass(s);
 		const item = s.steward.transferItemForOrig(1, id)!;
@@ -57,7 +57,7 @@ describe("B2/B3: counting-receipt predicate (discharge, transfer, retention)", (
 	test("B3b: three-generation — current descendant receipt discharges; late retired does not", () => {
 		const w = confWorld();
 		const s = memStoreSeeded(w.conf);
-		const id = deliverAndLedger(s, { deliveryId: "R3", message: "p", at: 1, gen: 1 });
+		const id = deliverAndLedger(s, { deliveryId: "R3", message: "p", at: Date.now(), gen: 1 });
 		switchToG2(s, w.conf);
 		transferPass(s);
 		const item = s.steward.transferItemForOrig(1, id)!;
@@ -222,7 +222,7 @@ describe("M1/R2: encoded byte cap — oversized solo refused, never sent", () =>
 	test("mixed ordinary held wakes do not expand a transfer digest", () => {
 		const w = confWorld();
 		const s = memStoreSeeded(w.conf);
-		const id = deliverAndLedger(s, { deliveryId: "R-mix", message: "orig", at: 1, gen: 1 });
+		const id = deliverAndLedger(s, { deliveryId: "R-mix", message: "orig", at: Date.now(), gen: 1 });
 		switchToG2(s, w.conf);
 		transferPass(s);
 		s.wakes.hold({ deliveryId: "sweep:1", message: "ordinary ".repeat(500), queuedAt: 2, kind: "sweep" });

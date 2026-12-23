@@ -68,17 +68,20 @@ export async function main(_argv: string[] = process.argv.slice(2)) {
 	let raise: (key: string, title: string, summary: string) => void = () => {};
 	// Steward switch recovery (§2.7): seed, clear attempt_gen, adopt, mirror, evidence, transfer — before modules/engine.
 	const t3db = t3StateDbPath();
+	const transferMaxAgeMs = setting("stewardTransferMaxAgeMs", CONF);
 	recoverSteward({
 		store,
 		conf: CONF,
 		log,
 		findReceipt: (c) => findReceipt(t3db, { ...c, threads: undefined }),
 		alarm: (k, t, s) => raise(k, t, s),
+		transferMaxAgeMs,
 	});
 	setInterval(() => {
 		try {
 			evidencePass(store, (c) => findReceipt(t3db, c));
-			transferPass(store);
+			const { expired } = transferPass(store, Date.now(), transferMaxAgeMs);
+			if (expired) log("steward-transfer-expired", { expired });
 			checkSwitchNotice(store, raise);
 		} catch (e) {
 			log("steward-pass-error", { error: String(e).slice(0, 200) });
