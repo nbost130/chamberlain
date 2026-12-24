@@ -98,19 +98,11 @@ describe("the page", () => {
 			expect(html).toContain('<script src="/open.js" defer></script>');
 			expect(html).not.toContain(token);
 		});
-		test("with ?k= signs in and drops the key first, then gets that page", async () => {
-			const { token, get } = page();
-			const r = await get(`/open/mac/${LAUNCHED_PATH}?k=${token}`, desktop);
-			expect(r.status).toBe(303);
-			expect(r.headers.get("location")).toBe(`/open/mac/${LAUNCHED_PATH}`);
-			const cookie = r.headers.get("set-cookie")!.split(";")[0]!;
-			const o = await get(`/open/mac/${LAUNCHED_PATH}`, { cookie, ...desktop });
-			expect(await o.text()).toContain('src="/open.js"');
-		});
-		test("a phone, a browser that does not say, and a click on the queue page still get the redirect", async () => {
+		test("a phone, a tablet, a browser that does not say, and a click on the queue page still get the redirect", async () => {
 			const { token, get } = page();
 			for (const h of [
 				{ ...desktop, "sec-ch-ua-mobile": "?1" },
+				{ ...desktop, "sec-ch-ua-platform": '"Android"' },
 				{ "sec-fetch-user": "?1", "sec-fetch-site": "none" },
 				{ ...desktop, "sec-fetch-site": "same-origin" },
 				{ ...desktop, "sec-fetch-site": "cross-site" },

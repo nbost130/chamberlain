@@ -67,6 +67,23 @@ describe("the view's links out", () => {
 			file("shot.png"),
 		]);
 	});
+	test("a thread link carries the key the server made for that thread, never the view key", async () => {
+		const own = (x: object, openKey: string) => ({ ...x, openKey });
+		const dq = run(
+			() => ({ items: [own(threadItem, "k1")], cards: [own(mirrored, "k2")], snoozed: [own(snoozed, "k3")] }),
+			{
+				src: SRC,
+				window: { parent: {} },
+			},
+		);
+		await settle();
+		const open = hrefs(dq)
+			.map(([, h]) => h ?? "")
+			.filter((h) => h.includes("/open/"));
+		expect(open).toContain("http://queue.test/open/mithrandir/t1?k=k1");
+		expect(open).toContain("http://queue.test/open/mac/t2?k=k2");
+		for (const h of open) expect(h).not.toContain(KEY);
+	});
 	test("a view with no key in its address puts none on any link, /open included", async () => {
 		const dq = run(() => ({ items: [threadItem], snoozed: [snoozed] }), {
 			src: "http://queue.test/inline.js?view=decisions",

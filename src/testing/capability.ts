@@ -11,6 +11,8 @@ export function openCapability(): Capability {
 	return {
 		accepts: () => true,
 		acceptsView: () => false,
+		openKey: () => undefined,
+		acceptsOpen: () => false,
 		acceptsCookie: () => true,
 		grant: () => "dq_cap=test; Path=/",
 	};

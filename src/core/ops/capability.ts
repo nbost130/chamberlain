@@ -53,12 +53,21 @@ export type Capability = {
 	accepts(candidate: string | null | undefined): boolean;
 	/** True when `candidate` is this install's view key (the weak one a post carries). It is never the page key, and grants only inline authority. */
 	acceptsView(candidate: string | null | undefined): boolean;
+	/**
+	 * The key for one `/open/<server>/<threadId>` path: the path signed with the view key. It opens that thread and does nothing else, so a link
+	 * may leave it in a browser's history, where the view key (which answers questions) must not be. Undefined when there is no view key.
+	 */
+	openKey(path: string): string | undefined;
+	/** True when `candidate` is this very path's `openKey`. */
+	acceptsOpen(candidate: string | null | undefined, path: string): boolean;
 	/** True when the Cookie header holds a valid, unexpired `dq_cap` cookie signed by the current token. */
 	acceptsCookie(cookieHeader: string | null | undefined): boolean;
 	/** The Set-Cookie value that gives a browser the capability: signed, carries no token. */
 	grant(secure: boolean): string;
 };
 
+const signOpen = (view: string, path: string) =>
+	createHmac("sha256", view).update(`chamberlain-open-v1\n${path}`).digest("base64url");
 const cookieKey = (token: string) => createHmac("sha256", token).update("chamberlain-cookie-v1").digest();
 const sign = (token: string, exp: number) =>
 	createHmac("sha256", cookieKey(token)).update(`${COOKIE_NAME}.v1.${exp}`).digest("hex");
@@ -92,6 +101,15 @@ export function makeCapability(
 			const view = readView();
 			if (!view || typeof candidate !== "string" || candidate === "") return false;
 			return sameSecret(candidate, view);
+		},
+		openKey(path) {
+			const view = readView();
+			return view ? signOpen(view, path) : undefined;
+		},
+		acceptsOpen(candidate, path) {
+			const view = readView();
+			if (!view || typeof candidate !== "string" || candidate === "") return false;
+			return sameSecret(candidate, signOpen(view, path));
 		},
 		acceptsCookie(header) {
 			const token = read();

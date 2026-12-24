@@ -120,7 +120,7 @@ const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "
  * Pure: the page `/open` serves when the request is not a tap (`Sec-Fetch-User` absent: a reload, a link another app handed the
  * browser, a browser older than Safari 16.4). It goes on to `target` by itself (a meta refresh: Chrome on Android and desktop browsers
  * follow it to an app link as part of the tap that led here; Safari on iOS opens an app only from a tap, so there the button below is
- * the way), and says plainly what to do if nothing opened. No script or inline style: the page's CSP allows neither; its look comes
+ * the way), and says plainly what to do if nothing opened. No inline script or style: the page's CSP allows neither; its look comes
  * from the page's own stylesheet. `closes` adds the page's script that closes the tab once the app has the thread (static/open.js).
  */
 export function openPage(target: string, label: string, closes = false): string {

@@ -76,6 +76,7 @@ const leavesTab = (req: Request, target: string) =>
 	tapped(req) &&
 	req.headers.get("sec-fetch-site") === "none" &&
 	req.headers.get("sec-ch-ua-mobile") === "?0" &&
+	req.headers.get("sec-ch-ua-platform") !== '"Android"' && // a tablet says it is not a mobile
 	isAppLink(target);
 
 /** Who a request says it is: whether it comes from an inline frame, and whether that frame may do what it asked. */
@@ -157,7 +158,9 @@ export function capabilityProof(d: AppDeps, req: Request, url: URL, gate: Gate) 
 	// `<video>` cannot send a header). It is not a link that signs in (`byLink` below is the page key's alone), so it sets no cookie and the
 	// key never leaves the address it came on. What it may then fetch is the view key's list (restrictedRefusal) and the evidence rules.
 	const viewLinkPath = (isOpen(url.pathname) && !inline) || EVIDENCE_PATH.test(url.pathname);
-	const viewLink = req.method === "GET" && viewLinkPath && d.capability.acceptsView(linkKey);
+	// Or, on /open, the key made for that one thread (`openKey`), which is worth less still: no other path takes it.
+	const openLink = isOpen(url.pathname) && d.capability.acceptsOpen(linkKey, url.pathname);
+	const viewLink = req.method === "GET" && viewLinkPath && (openLink || d.capability.acceptsView(linkKey));
 	const byViewKey = !byPageKeyHeader && (d.capability.acceptsView(headerKey) || viewLink);
 	// A cookie reaches an item's evidence only from the page's own origin (or a direct navigation): another PORT on the same host is "same-site", not
 	// "same-origin", and must not be able to embed the evidence images with the owner's cookie. The header and ?k= are explicit and unaffected.
@@ -231,14 +234,12 @@ export function linkRedirect(d: AppDeps, req: Request, url: URL): Response {
 	clean.searchParams.delete(TOKEN_PARAM);
 	const secure = url.protocol === "https:" || req.headers.get("x-forwarded-proto") === "https";
 	// A tapped `/open` link goes straight on to the thread's target instead (made from the path, never carrying the key).
-	// Not when that would leave an empty tab: the key-less address then serves the page that closes it.
-	const target = isOpen(url.pathname) && tapped(req) ? openTarget(d, url.pathname) : undefined;
-	const onward = typeof target === "string" && !leavesTab(req, target) ? target : undefined;
+	const onward = isOpen(url.pathname) && tapped(req) ? openTarget(d, url.pathname) : undefined;
 	return withSecurity(
 		new Response(null, {
 			status: 303,
 			headers: {
-				location: onward ?? `${clean.pathname}${clean.search}`,
+				location: typeof onward === "string" ? onward : `${clean.pathname}${clean.search}`,
 				"set-cookie": d.capability.grant(secure),
 				"cache-control": "no-store",
 			},
@@ -274,11 +275,13 @@ function openTarget(d: AppDeps, pathname: string): string | Response {
  * second tap). Anything else gets the page that goes on by itself and keeps a button to tap (./thread-links.ts `openPage`); a tap that
  * would leave an empty tab (`leavesTab`) gets that page too, and it closes itself.
  */
-function openThread(ctx: Ctx, req: Request, pathname: string): Response {
+function openThread(ctx: Ctx, req: Request, url: URL): Response {
 	const { d } = ctx;
+	const { pathname } = url;
 	const target = openTarget(d, pathname);
 	if (typeof target !== "string") return target;
-	const closes = leavesTab(req, target);
+	// A page is kept in the browser's history with its address, and a redirect to an app is not: an older link's view key gets the redirect.
+	const closes = leavesTab(req, target) && !d.capability.acceptsView(url.searchParams.get(TOKEN_PARAM));
 	if (tapped(req) && !closes)
 		return new Response(null, { status: 303, headers: { location: target, "cache-control": "no-store" } });
 	const [, , rawServer, rawThread] = pathname.split("/");
@@ -294,7 +297,7 @@ function openThread(ctx: Ctx, req: Request, pathname: string): Response {
 export function servePage(ctx: Ctx, req: Request, url: URL, viewKey: boolean): Response {
 	if (req.method !== "GET") return withSecurity(fail(404, "not found"));
 	if (url.pathname.startsWith("/evidence/")) return withSecurity(evidence(ctx, url, viewKey));
-	if (isOpen(url.pathname)) return withSecurity(openThread(ctx, req, url.pathname));
+	if (isOpen(url.pathname)) return withSecurity(openThread(ctx, req, url));
 	if (isShell(url.pathname))
 		return withSecurity(
 			new Response(Bun.file(staticPath(ctx.d, "/index.html")), {
