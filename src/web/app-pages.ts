@@ -281,13 +281,17 @@ function openThread(ctx: Ctx, req: Request, url: URL): Response {
 	const target = openTarget(d, pathname);
 	if (typeof target !== "string") return target;
 	// A page is kept in the browser's history with its address, and a redirect to an app is not: an older link's view key gets the redirect.
-	const closes = leavesTab(req, target) && !d.capability.acceptsView(url.searchParams.get(TOKEN_PARAM));
+	const linkKey = url.searchParams.get(TOKEN_PARAM);
+	const closes = leavesTab(req, target) && !d.capability.acceptsView(linkKey);
 	if (tapped(req) && !closes)
 		return new Response(null, { status: 303, headers: { location: target, "cache-control": "no-store" } });
 	const [, , rawServer, rawThread] = pathname.split("/");
 	const server = decodeURIComponent(rawServer ?? "");
 	const threadId = decodeURIComponent(rawThread ?? "");
-	const title = d.mirror?.list().find((c) => c.server === server && c.threadId === threadId)?.threadTitle;
+	// A one-thread link may sit in a browser's history for good: it opens the thread, and does not go on telling what the thread is called.
+	const title = d.capability.acceptsOpen(linkKey, pathname)
+		? undefined
+		: d.mirror?.list().find((c) => c.server === server && c.threadId === threadId)?.threadTitle;
 	return new Response(openPage(target, title ? `“${title}”` : "the thread", closes), {
 		headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
 	});

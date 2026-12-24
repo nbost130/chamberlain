@@ -242,6 +242,12 @@ describe("the key made for one thread's link (openKey)", () => {
 			expect([m, path.split("?")[0], r.status]).toEqual([m, path.split("?")[0], 401]);
 		}
 	});
+	test("does not tell the thread's title, which the view key's own page shows", async () => {
+		const s = setup({ ...links, target: () => TARGET });
+		const load = async (k: string) => (await s.send("GET", `/open/main/t?k=${k}`)).text();
+		expect(await load(s.view)).toContain("Opening “T”");
+		expect(await load(keyFor(s, "/open/main/t"))).toContain("Opening the thread…");
+	});
 	test("only a link with it gets the page that closes its tab: the view key's address must not stay in the history", async () => {
 		const s = setup(links);
 		const own = await s.send("GET", `${OPEN}?k=${keyFor(s)}`, DESKTOP);
