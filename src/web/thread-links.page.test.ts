@@ -87,6 +87,44 @@ describe("the page", () => {
 		expect(r.headers.get("set-cookie")).toBeTruthy();
 		expect(await r.text()).not.toContain(token);
 	});
+	describe("a link another app opened in a desktop browser", () => {
+		const desktop = { "sec-fetch-user": "?1", "sec-fetch-site": "none", "sec-ch-ua-mobile": "?0" };
+		test("gets the page that hands the thread on and closes its tab, not a redirect that leaves an empty one", async () => {
+			const { token, get } = page();
+			const r = await get(`/open/mac/${T1}`, { "x-decision-token": token, ...desktop });
+			expect(r.status).toBe(200);
+			const html = await r.text();
+			expect(html).toContain(`content="0;url=t3code://threads/env-mac/${T1}"`);
+			expect(html).toContain('<script src="/open.js" defer></script>');
+			expect(html).not.toContain(token);
+		});
+		test("with ?k= signs in and drops the key first, then gets that page", async () => {
+			const { token, get } = page();
+			const r = await get(`/open/mac/${LAUNCHED_PATH}?k=${token}`, desktop);
+			expect(r.status).toBe(303);
+			expect(r.headers.get("location")).toBe(`/open/mac/${LAUNCHED_PATH}`);
+			const cookie = r.headers.get("set-cookie")!.split(";")[0]!;
+			const o = await get(`/open/mac/${LAUNCHED_PATH}`, { cookie, ...desktop });
+			expect(await o.text()).toContain('src="/open.js"');
+		});
+		test("a phone, a browser that does not say, and a click on the queue page still get the redirect", async () => {
+			const { token, get } = page();
+			for (const h of [
+				{ ...desktop, "sec-ch-ua-mobile": "?1" },
+				{ "sec-fetch-user": "?1", "sec-fetch-site": "none" },
+				{ ...desktop, "sec-fetch-site": "same-origin" },
+				{ ...desktop, "sec-fetch-site": "cross-site" },
+			] as Record<string, string>[]) {
+				const r = await get(`/open/mac/${T1}`, { "x-decision-token": token, ...h });
+				expect([h, r.status, r.headers.get("location")]).toEqual([h, 303, `t3code://threads/env-mac/${T1}`]);
+			}
+		});
+		test("an http(s) target is a page of its own: still a redirect, and nothing closes it", async () => {
+			const { token, get } = page(SERVERS, undefined, [], { mac: "https://t3.example/threads/" });
+			const r = await get(`/open/mac/${T1}`, { "x-decision-token": token, ...desktop });
+			expect([r.status, r.headers.get("location")]).toEqual([303, `https://t3.example/threads/${T1}`]);
+		});
+	});
 	test("a load that is not a tap gets the page (it goes on by itself, and has a button), never a redirect", async () => {
 		const { token, get } = page();
 		for (const h of [{}, { "sec-fetch-user": "?0" }, { "sec-fetch-user": "1" }, { "sec-fetch-user": "?1?1" }] as Record<

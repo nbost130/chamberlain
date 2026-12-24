@@ -32,7 +32,7 @@ export type AppDeps = {
 	links?: Linker;
 	/** Cards waiting in other threads (src/web/waiting.ts). */
 	mirror?: Pick<Waiting, "list" | "answer"> & Partial<Pick<Waiting, "dismiss" | "unreachable" | "secretRequest">>;
-	/** A directory holding index.html, app.css, app.js and inline.js; or `staticFiles`. */
+	/** A directory holding index.html, app.css, app.js, inline.js and open.js; or `staticFiles`. */
 	staticDir?: string;
 	/** Each static file's path by the URL path it is served at (src/embedded.ts); wins over `staticDir`. */
 	staticFiles?: Record<string, string>;

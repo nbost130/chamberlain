@@ -121,10 +121,10 @@ const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "
  * browser, a browser older than Safari 16.4). It goes on to `target` by itself (a meta refresh: Chrome on Android and desktop browsers
  * follow it to an app link as part of the tap that led here; Safari on iOS opens an app only from a tap, so there the button below is
  * the way), and says plainly what to do if nothing opened. No script or inline style: the page's CSP allows neither; its look comes
- * from the page's own stylesheet.
+ * from the page's own stylesheet. `closes` adds the page's script that closes the tab once the app has the thread (static/open.js).
  */
-export function openPage(target: string, label: string): string {
+export function openPage(target: string, label: string, closes = false): string {
 	const esc = (s: string) => s.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c] ?? c);
 	const app = !isHttp(target);
-	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="0;url=${esc(target)}"><title>Opening the thread</title><link rel="stylesheet" href="/app.css"></head><body class="open-page"><main class="open-box"><h1>Opening ${esc(label)}…</h1><p><a class="open-go" href="${esc(target)}">Open ${esc(label)}</a></p><p class="open-why">${app ? "Nothing opened? Tap the button: some browsers (Safari on iPhone) open an app only from a tap. If it still does nothing, the app is not installed on this device." : "Nothing opened? Tap the button."}</p></main></body></html>`;
+	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="0;url=${esc(target)}"><title>Opening the thread</title><link rel="stylesheet" href="/app.css">${closes ? '<script src="/open.js" defer></script>' : ""}</head><body class="open-page"><main class="open-box"><h1>Opening ${esc(label)}…</h1><p><a class="open-go" href="${esc(target)}">Open ${esc(label)}</a></p><p class="open-why">${app ? "Nothing opened? Tap the button: some browsers (Safari on iPhone) open an app only from a tap. If it still does nothing, the app is not installed on this device." : "Nothing opened? Tap the button."}</p></main></body></html>`;
 }
