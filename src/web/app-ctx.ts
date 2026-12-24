@@ -32,7 +32,7 @@ export type AppDeps = {
 	links?: Linker;
 	/** Cards waiting in other threads (src/web/waiting.ts). */
 	mirror?: Pick<Waiting, "list" | "answer"> & Partial<Pick<Waiting, "dismiss" | "unreachable" | "secretRequest">>;
-	/** A directory holding index.html, app.css, app.js and inline.js; or `staticFiles`. */
+	/** A directory holding index.html, app.css, app.js, inline.js and open.js; or `staticFiles`. */
 	staticDir?: string;
 	/** Each static file's path by the URL path it is served at (src/embedded.ts); wins over `staticDir`. */
 	staticFiles?: Record<string, string>;
@@ -95,12 +95,17 @@ export function makeCtx(d: AppDeps): Ctx {
 	};
 }
 
+/** The page path that opens a thread, and the key that opens it and nothing else (src/core/ops/capability.ts `openKey`). */
+const openOf = (d: AppDeps, open: string | undefined) => {
+	const openKey = open && d.capability.openKey(open);
+	return { ...(open ? { open } : {}), ...(openKey ? { openKey } : {}) };
+};
 const linkOf = (d: AppDeps, server: string, threadId: string | undefined) => {
 	if (!threadId || !d.links) return {};
 	const link = d.links.link(server, threadId);
 	const open = d.links.openPath(server, threadId);
 	const app = d.links.appLink(server, threadId);
-	return { ...(link ? { link } : {}), ...(open ? { open } : {}), ...(app ? { app } : {}) };
+	return { ...(link ? { link } : {}), ...openOf(d, open), ...(app ? { app } : {}) };
 };
 /**
  * A secret question's request in its thread, as the mirror's last reads show it (./waiting.ts `secretRequest`): `ended` once no secret
@@ -132,7 +137,7 @@ export const cardView = (d: AppDeps, c: WaitingCard) => {
 	const safe = redactSecretCard(c);
 	const open = d.links?.openPath(safe.server, safe.threadId);
 	const app = d.links?.appLink(safe.server, safe.threadId);
-	return open || app ? { ...safe, ...(open ? { open } : {}), ...(app ? { app } : {}) } : safe;
+	return open || app ? { ...safe, ...openOf(d, open), ...(app ? { app } : {}) } : safe;
 };
 
 // ---- a thread-routed answer's direct send -------------------------------------------------------------

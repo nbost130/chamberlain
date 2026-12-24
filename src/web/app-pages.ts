@@ -4,7 +4,7 @@ import type { AppDeps, Ctx } from "./app-ctx.ts";
 import { fail, inlineCors, inlineVerdict, isJsonContentType, withSecurity } from "./app-http.ts";
 import { viewKeyReadable } from "./app-routes.ts";
 import { resolveEvidence } from "./evidence.ts";
-import { openPage } from "./thread-links.ts";
+import { isAppLink, openPage } from "./thread-links.ts";
 import { EVIDENCE_PATH, OPEN_PATH, viewKeyVerdict } from "./view-key.ts";
 
 /**
@@ -40,6 +40,7 @@ const STATIC: Record<string, string> = {
 	"/app.js": "text/javascript; charset=utf-8",
 	"/app.css": "text/css; charset=utf-8",
 	"/inline.js": "text/javascript; charset=utf-8",
+	"/open.js": "text/javascript; charset=utf-8",
 };
 
 /** The page a browser without the key gets: static, and it says how to get one. */
@@ -65,6 +66,18 @@ export const isOpen = (p: string) => OPEN_PATH.test(p);
  * person started (Safari on iOS drops a page's own meta refresh or script navigation to one). Anything else gets the page.
  */
 const tapped = (req: Request) => req.headers.get("sec-fetch-user") === "?1";
+/**
+ * Did another app open this link in a desktop browser (T3's desktop app hands a frame's links to it)? `Sec-Fetch-Site: none` is a
+ * navigation no page started, and `Sec-CH-UA-Mobile: ?0` is Chrome or another Chromium on a desktop. A redirect to an app link would
+ * leave that browser an empty tab, and it closes one itself only when the window has another tab. So this gets the page, which closes
+ * its own tab (static/open.js). Never iOS, where only a redirect opens the app, nor a click on the queue page, whose tab is in use.
+ */
+const leavesTab = (req: Request, target: string) =>
+	tapped(req) &&
+	req.headers.get("sec-fetch-site") === "none" &&
+	req.headers.get("sec-ch-ua-mobile") === "?0" &&
+	req.headers.get("sec-ch-ua-platform") !== '"Android"' && // a tablet says it is not a mobile
+	isAppLink(target);
 
 /** Who a request says it is: whether it comes from an inline frame, and whether that frame may do what it asked. */
 type Gate = { inline: boolean; allowed: boolean; origin: string | null; sameOrigin: boolean };
@@ -145,7 +158,9 @@ export function capabilityProof(d: AppDeps, req: Request, url: URL, gate: Gate) 
 	// `<video>` cannot send a header). It is not a link that signs in (`byLink` below is the page key's alone), so it sets no cookie and the
 	// key never leaves the address it came on. What it may then fetch is the view key's list (restrictedRefusal) and the evidence rules.
 	const viewLinkPath = (isOpen(url.pathname) && !inline) || EVIDENCE_PATH.test(url.pathname);
-	const viewLink = req.method === "GET" && viewLinkPath && d.capability.acceptsView(linkKey);
+	// Or, on /open, the key made for that one thread (`openKey`), which is worth less still: no other path takes it.
+	const openLink = isOpen(url.pathname) && d.capability.acceptsOpen(linkKey, url.pathname);
+	const viewLink = req.method === "GET" && viewLinkPath && (openLink || d.capability.acceptsView(linkKey));
 	const byViewKey = !byPageKeyHeader && (d.capability.acceptsView(headerKey) || viewLink);
 	// A cookie reaches an item's evidence only from the page's own origin (or a direct navigation): another PORT on the same host is "same-site", not
 	// "same-origin", and must not be able to embed the evidence images with the owner's cookie. The header and ?k= are explicit and unaffected.
@@ -257,18 +272,27 @@ function openTarget(d: AppDeps, pathname: string): string | Response {
 
 /**
  * The `/open` route. A tap gets a 303 straight to the target, so the browser hands it to the app in the same navigation (no page, no
- * second tap). Anything else gets the page that goes on by itself and keeps a button to tap (./thread-links.ts `openPage`).
+ * second tap). Anything else gets the page that goes on by itself and keeps a button to tap (./thread-links.ts `openPage`); a tap that
+ * would leave an empty tab (`leavesTab`) gets that page too, and it closes itself.
  */
-function openThread(ctx: Ctx, pathname: string, tap: boolean): Response {
+function openThread(ctx: Ctx, req: Request, url: URL): Response {
 	const { d } = ctx;
+	const { pathname } = url;
 	const target = openTarget(d, pathname);
 	if (typeof target !== "string") return target;
-	if (tap) return new Response(null, { status: 303, headers: { location: target, "cache-control": "no-store" } });
+	// A page is kept in the browser's history with its address, and a redirect to an app is not: an older link's view key gets the redirect.
+	const linkKey = url.searchParams.get(TOKEN_PARAM);
+	const closes = leavesTab(req, target) && !d.capability.acceptsView(linkKey);
+	if (tapped(req) && !closes)
+		return new Response(null, { status: 303, headers: { location: target, "cache-control": "no-store" } });
 	const [, , rawServer, rawThread] = pathname.split("/");
 	const server = decodeURIComponent(rawServer ?? "");
 	const threadId = decodeURIComponent(rawThread ?? "");
-	const title = d.mirror?.list().find((c) => c.server === server && c.threadId === threadId)?.threadTitle;
-	return new Response(openPage(target, title ? `“${title}”` : "the thread"), {
+	// A one-thread link may sit in a browser's history for good: it opens the thread, and does not go on telling what the thread is called.
+	const title = d.capability.acceptsOpen(linkKey, pathname)
+		? undefined
+		: d.mirror?.list().find((c) => c.server === server && c.threadId === threadId)?.threadTitle;
+	return new Response(openPage(target, title ? `“${title}”` : "the thread", closes), {
 		headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
 	});
 }
@@ -277,7 +301,7 @@ function openThread(ctx: Ctx, pathname: string, tap: boolean): Response {
 export function servePage(ctx: Ctx, req: Request, url: URL, viewKey: boolean): Response {
 	if (req.method !== "GET") return withSecurity(fail(404, "not found"));
 	if (url.pathname.startsWith("/evidence/")) return withSecurity(evidence(ctx, url, viewKey));
-	if (isOpen(url.pathname)) return withSecurity(openThread(ctx, url.pathname, tapped(req)));
+	if (isOpen(url.pathname)) return withSecurity(openThread(ctx, req, url));
 	if (isShell(url.pathname))
 		return withSecurity(
 			new Response(Bun.file(staticPath(ctx.d, "/index.html")), {

@@ -6,7 +6,7 @@
  * it from the views; never answers or retires the thread request), and two GETs that are not the API:
  *   - `GET /open/<server>/<threadId>`, the "Open the thread" link (a redirect to the thread's app link, made by the linker from the path, never
  *     from the request; it signs nothing in and sets no cookie, so `?k=<view key>` on it opens the thread and does nothing else; the Decisions
- *     view's thread link is the one link out that carries the key);
+ *     view's thread link carries a key made for that one path instead, `openKey` in src/core/ops/capability.ts, which no other path takes);
  *   - `GET /evidence/<id>/<name>`, one evidence file the question lists, for a question the view key's own reads already show it (the open and
  *     snoozed queue, the recent answers: `viewKeyReadable` in ./app-routes.ts). An `<img>` or `<video>` cannot send a header, so `?k=<view key>`
  *     works here too, and it too signs nothing in and sets no cookie. A name the question does not list, another question's folder, a question

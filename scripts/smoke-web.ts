@@ -92,6 +92,7 @@ async function checkStaticFiles({ base, key }: Site) {
 		["/app.css", "app.css", "text/css"],
 		["/app.js", "app.js", "text/javascript"],
 		["/inline.js", "inline.js", "text/javascript"],
+		["/open.js", "open.js", "text/javascript"],
 	];
 	for (const [url, file, type] of files) {
 		const r = await fetch(base + url, { headers: key });

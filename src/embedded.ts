@@ -14,6 +14,8 @@ import appJs from "./web/static/app.js" with { type: "file" };
 import indexHtml from "./web/static/index.html" with { type: "file" };
 // @ts-expect-error TS7016: same.
 import inlineJs from "./web/static/inline.js" with { type: "file" };
+// @ts-expect-error TS7016: same.
+import openJs from "./web/static/open.js" with { type: "file" };
 
 /** The Steward's full-sweep prompt template (docs/steward-sweep-prompt.md). */
 export const SWEEP_PROMPT_FILE: string = sweepPrompt;
@@ -29,4 +31,5 @@ export const STATIC_FILES: Record<string, string> = {
 	"/app.css": appCss,
 	"/app.js": appJs as string,
 	"/inline.js": inlineJs as string,
+	"/open.js": openJs as string,
 };

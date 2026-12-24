@@ -241,7 +241,9 @@ put that link in front of a device as it is: no browser or phone opens `t3-threa
   is answered with a redirect straight to the thread's app link or `http(s)` override, so the browser hands it to the app in the
   same navigation (Safari on iPhone asks once, "Open in T3 Code?", as it does for every app link). A load that is not a tap (a
   reload, a link another app handed the browser, a browser older than Safari 16.4 that does not say) gets a short page that goes
-  on by itself where the browser allows it and keeps an "Open" button, with a line saying to tap it if nothing opened.
+  on by itself where the browser allows it and keeps an "Open" button, with a line saying to tap it if nothing opened. A link another
+  app opens in desktop Chrome (T3's desktop app does this with a frame's links) gets that page too, and it closes its own tab about
+  three seconds later: a redirect would leave an empty window there. It waits while Chrome asks whether to open the app.
 
 Nothing to configure for the usual layout: the Steward's server reports its own environment, and every other server's entry
 already names it. An `http(s)` `threadLinks`/`mirrorLinks` override for a server makes its views use `/open` everywhere.

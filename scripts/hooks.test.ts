@@ -238,6 +238,8 @@ test("makes a repository the careless way", () => {
 		test(`${family}, aimed at a sentinel repository, leaves it byte for byte unchanged`, async () => {
 			const sentinel = tmp("hooks-sentinel-");
 			git(sentinel, "init", "-q", "-b", "main");
+			// The commit below would start git's own maintenance in the background, whose lock file comes and goes during the comparison.
+			git(sentinel, "config", "maintenance.auto", "false");
 			writeFileSync(join(sentinel, "keep.txt"), "sentinel\n");
 			git(sentinel, "add", "keep.txt");
 			git(sentinel, "commit", "-q", "-m", "sentinel commit");

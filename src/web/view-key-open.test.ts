@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { newToken } from "../core/ops/capability.ts";
+import { makeCapability, newToken } from "../core/ops/capability.ts";
 import { useWebViewKeyFixtures } from "../testing/web-view-key-fixtures.ts";
 import type { Linker } from "./thread-links.ts";
 import { viewKeyVerdict } from "./view-key.ts";
@@ -210,5 +210,49 @@ describe("the view key can do nothing else with /open", () => {
 		const s = setup(links);
 		expect((await s.send("GET", "/api/queue", tok(s.view))).status).toBe(200);
 		expect((await s.send("GET", viaLink(s), TAP)).status).toBe(303);
+	});
+});
+
+describe("the key made for one thread's link (openKey)", () => {
+	const DESKTOP = { ...TAP, "sec-fetch-site": "none", "sec-ch-ua-mobile": "?0" };
+	const keyFor = (s: { view: string }, path = OPEN) =>
+		makeCapability(
+			() => undefined,
+			undefined,
+			() => s.view,
+		).openKey(path)!;
+
+	test("opens that thread, with no cookie", async () => {
+		const s = setup(links);
+		const r = await s.send("GET", `${OPEN}?k=${keyFor(s)}`, TAP);
+		expect([r.status, r.headers.get("location"), r.headers.get("set-cookie")]).toEqual([303, TARGET, null]);
+	});
+	test("opens nothing else: another thread, a read, a write, the page, or as a header", async () => {
+		const s = setup(links);
+		const k = keyFor(s);
+		for (const [m, path, h] of [
+			["GET", `/open/mithrandir/t2?k=${k}`, TAP],
+			["GET", `/api/queue?k=${k}`, {}],
+			["GET", `/?k=${k}`, TAP],
+			["GET", "/api/queue", tok(k)],
+			["GET", OPEN, tok(k)],
+			["POST", `/api/items/Q-abcd/answer?k=${k}`, tok(k)],
+		] as const) {
+			const r = await s.send(m, path, h, m === "POST" ? { choice: 0 } : undefined);
+			expect([m, path.split("?")[0], r.status]).toEqual([m, path.split("?")[0], 401]);
+		}
+	});
+	test("does not tell the thread's title, which the view key's own page shows", async () => {
+		const s = setup({ ...links, target: () => TARGET });
+		const load = async (k: string) => (await s.send("GET", `/open/main/t?k=${k}`)).text();
+		expect(await load(s.view)).toContain("Opening “T”");
+		expect(await load(keyFor(s, "/open/main/t"))).toContain("Opening the thread…");
+	});
+	test("only a link with it gets the page that closes its tab: the view key's address must not stay in the history", async () => {
+		const s = setup(links);
+		const own = await s.send("GET", `${OPEN}?k=${keyFor(s)}`, DESKTOP);
+		expect([own.status, (await own.text()).includes('src="/open.js"')]).toEqual([200, true]);
+		const old = await s.send("GET", viaLink(s), DESKTOP);
+		expect([old.status, old.headers.get("location")]).toEqual([303, TARGET]);
 	});
 });

@@ -22,7 +22,7 @@ it is deliberately conservative.
   and upper-case spellings cannot sneak past, and host names (which could resolve to anything) are refused outright.
 - **The page needs its key.** Every request to the API, to an item's evidence and to the page itself must prove it holds the install's
   **capability token**: 32 random bytes, made on first start and kept in `secrets/web-token` (mode 0600). A request without it, or with a
-  wrong one, gets `401` and reads nothing; the page's own static code (`app.js`, `app.css`, `inline.js`) carries no data and is served
+  wrong one, gets `401` and reads nothing; the page's own static code (`app.js`, `app.css`, `inline.js`, `open.js`) carries no data and is served
   to any request that reached the right `Host`. The token is compared in constant time, and never logged, never written to the events
   table and never echoed in a reply or an error. It travels three ways: as the `x-decision-token` header (from the page's own origin for full authority; from a request with **no `Origin`** or from a null-origin frame it buys inline authority only), as a
   `?k=` link that sets a long-lived, HMAC-signed, HttpOnly cookie in a browser and then drops the key from the address (a `303`), and as `?k=`

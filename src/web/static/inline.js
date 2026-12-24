@@ -290,7 +290,7 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 	// exception that says so beside it (confirmLink, the Rulings tab):
 	// the thread (`/open`, here) and an evidence file (evidence()). Never the queue page or an item: the weak view key cannot sign a browser in, and they
 	// would show "This page needs its link" (src/web/inline-links.test.ts follows every link this view renders and fails on that page).
-	const linkOut = (text, path, cls = "dq-pill dq-sec") => { const a = el("a", cls, text); a.href = `${BASE}${path}${kq}`; a.target = "_blank"; a.rel = "noopener"; return a; };
+	const linkOut = (text, path, cls = "dq-pill dq-sec", query = kq) => { const a = el("a", cls, text); a.href = `${BASE}${path}${query}`; a.target = "_blank"; a.rel = "noopener"; return a; };
 	// T3 Code's phone app shows this view as the top document of its own web view, not in a frame, and hands any link that is not http(s)
 	// to the phone's OS, which opens the app's own link (t3code://threads/…) in the app itself: the thread opens in place, no browser.
 	// So the top document links straight to the app link the server made; a frame (T3's web and desktop clients) uses /open.
@@ -300,9 +300,10 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 	const APP_LINK = /^(?!(?:javascript|vbscript|data|file|blob|about|filesystem|https?|wss?|ftp):)[a-z][a-z0-9+.-]{0,31}:\/\/[A-Za-z0-9._~:%/-]{1,1024}$/;
 	// The thread's own link: the app link in T3's phone app; else the page's /open route, which sends the device on (src/web/thread-links.ts).
 	// No target: an app link is a navigation the app's web view hands to the OS, and a new window would drop it.
+	// It carries the key the server made for that one thread, not the view key: a browser keeps the address in its history.
 	const threadLink = (x, cls = "dq-pill dq-sec") => {
 		if (TOP && typeof x?.app === "string" && APP_LINK.test(x.app)) { const a = el("a", cls, "Open the thread"); a.href = x.app; return a; }
-		return typeof x?.open === "string" && /^\/open\/[^/?#]+\/[^/?#]+$/.test(x.open) ? linkOut("Open the thread", x.open, cls) : null;
+		return typeof x?.open === "string" && /^\/open\/[^/?#]+\/[^/?#]+$/.test(x.open) ? linkOut("Open the thread", x.open, cls, typeof x.openKey === "string" ? `?k=${encodeURIComponent(x.openKey)}` : kq) : null;
 	};
 
 	// Un-snooze in place: one tap, the view key's own write (src/web/view-key.ts), then the queue is read again. `tell` shows what happened.
