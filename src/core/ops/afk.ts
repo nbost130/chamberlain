@@ -14,6 +14,7 @@
  *   bun src/core/ops/afk.ts note <id> "<what changed>"   (appended to the hold; never write a second hold about the same wait)
  *   bun src/core/ops/afk.ts close <id> "<how it closed>"
  *   bun src/core/ops/afk.ts close-card <server> <request id> "<how it closed>"   (a daemon card hold and its pointer question, by hand)
+ *   bun src/core/ops/afk.ts close-question <Q-id> "<how it closed>"   (a plain queue question answered or made moot elsewhere, and its holds)
  *   bun src/core/ops/afk.ts brief
  *   bun src/core/ops/afk.ts exit        (prints the brief, then ends the absence)
  *
@@ -32,7 +33,8 @@
 import { principal, selfCommand } from "../config/config.ts";
 import { startup } from "../config/migrate.ts";
 import { closeCardByHand } from "../items/card-hold.ts";
-import { getQuestion } from "../items/questions.ts";
+import { closeQuestionQuietly } from "../items/question-close.ts";
+import { getQuestion, ITEM_ID } from "../items/questions.ts";
 import { isSecretItem, SECRET_HOLD_WHAT } from "../items/secret-fields.ts";
 import { awayModeLine } from "../messages.ts";
 import { defaultStore } from "../store/default-store.ts";
@@ -220,6 +222,22 @@ const closeCardCommand: Command = (store, rest) => {
 	}
 };
 
+/**
+ * Closes a plain queue question that was answered where the Steward could see (in its thread) or that the work moved past, so it does not
+ * linger on the page. Quiet: it records a dismissal, wakes nobody and settles nothing; it closes the holds that name the question with
+ * `--item` too. A card pointer closes with its card (`close-card`), not here.
+ */
+const closeQuestionCommand: Command = (store, rest) => {
+	const [id, how] = rest;
+	if (!id || !how || !ITEM_ID.test(id)) usageExit('usage: afk.ts close-question <Q-id> "<how it closed>"');
+	try {
+		const holds = closeQuestionQuietly(store, id, { how });
+		console.log(`closed question ${id}: ${holds} hold(s)`);
+	} catch (e) {
+		failExit(e);
+	}
+};
+
 const briefCommand: Command = (store) => {
 	const a = readAfk(store);
 	console.log(a ? brief(store, a) : "not away");
@@ -244,6 +262,7 @@ const COMMANDS = new Map<string, Command>([
 	["note", noteCommand],
 	["close", closeCommand],
 	["close-card", closeCardCommand],
+	["close-question", closeQuestionCommand],
 	["brief", briefCommand],
 	["exit", exitCommand],
 ]);
@@ -253,7 +272,7 @@ export function main(argv: string[] = process.argv.slice(2)) {
 	const store = defaultStore();
 	const [cmd, ...rest] = argv;
 	const run = cmd === undefined ? undefined : COMMANDS.get(cmd);
-	if (!run) usageExit("usage: afk.ts enter|status|hold|held|note|close|close-card|brief|exit");
+	if (!run) usageExit("usage: afk.ts enter|status|hold|held|note|close|close-card|close-question|brief|exit");
 	run(store, rest);
 }
 

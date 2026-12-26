@@ -10,6 +10,8 @@
  *      thread. The hold closes when the live state shows that thing is done, and the closure says what was seen. Only the
  *      structured fields are read, never the prose. Anything uncertain leaves the hold open: an API error, a malformed
  *      ref, an answer that does not say, a branch never seen to exist, a backend that cannot be read.
+ *      The same pass closes, quietly, an open queue question whose `closesWith` names a pull request or issue that is done
+ *      (./hold-reconcile-questions.ts).
  *
  * GitHub calls are rate-aware: each distinct ref is looked up once per pass however many holds name it, at most
  * MAX_REQUESTS API requests per pass (every request counts, the repo-identity call too) (least recently checked first), and a rate-limit error stops the pass and backs off. Thread states
@@ -32,6 +34,7 @@ import {
 import { closeDonePrLoops, type LoopPrSnap, openLoopPrs } from "../ops/loops.ts";
 import type { Store } from "../store/store.ts";
 import { type GhRead, type GitHubKind, lookup, type Seen, type Sighting } from "./hold-lookup.ts";
+import { closeDoneQuestions, openQuestionRefs, type QuestionRef } from "./hold-reconcile-questions.ts";
 import { type MachineSnapshot, type ThreadView, threadViewAcross } from "./hold-threads.ts";
 
 /** How often the ref pass runs, and how many GitHub API requests it may spend (each request counts, not each ref). */
@@ -95,6 +98,8 @@ export type RefPassResult = {
 	ran: boolean;
 	closed: number /** Refs looked up. */;
 	loopsClosed?: number;
+	/** Questions closed quietly because the pull request or issue they name (`closesWith`) is done. */
+	questionsClosed?: number;
 	lookups: number /** GitHub API requests made: the budget is counted in these. */;
 	requests: number;
 	errors: number;
@@ -150,11 +155,12 @@ type Pass = {
 	backoffUntil: number | undefined;
 };
 
-/** The distinct refs of every open hold and PR-bearing loop, by key. */
-function openRefs(store: Store, loops: Map<string, LoopPrSnap>): Map<string, RefEntry> {
+/** The distinct refs of every open hold, PR-bearing loop and open question that names one, by key. */
+function openRefs(store: Store, loops: Map<string, LoopPrSnap>, questions: QuestionRef[]): Map<string, RefEntry> {
 	const refs = new Map<string, RefEntry>();
 	for (const h of heldOpen(store)) for (const r of refsOf(h)) refs.set(r.key, r);
 	for (const { pr } of loops.values()) refs.set(`pr:${pr}`, { kind: "pr", value: pr });
+	for (const q of questions) refs.set(`${q.kind}:${q.value}`, { kind: q.kind, value: q.value });
 	return refs;
 }
 
@@ -255,7 +261,8 @@ export async function reconcileRefHolds(d: ReconcileDeps): Promise<RefPassResult
 		return { ran: false, closed: 0, lookups: 0, requests: 0, errors: 0 };
 	const holdIds = new Set(heldOpen(store).map(heldId));
 	const loopSnaps = openLoopPrs(store);
-	const refs = openRefs(store, loopSnaps);
+	const questionRefs = openQuestionRefs(store);
+	const refs = openRefs(store, loopSnaps, questionRefs);
 	const pass: Pass = {
 		now,
 		results: new Map(),
@@ -279,12 +286,14 @@ export async function reconcileRefHolds(d: ReconcileDeps): Promise<RefPassResult
 		},
 		new Date(now),
 	);
+	const questionsClosed = closeDoneQuestions(store, questionRefs, pass.results, { now, by: BY });
 	saveState(store, pass, refs);
 	const { lookups, requests, errors, backoff } = pass;
 	return {
 		ran: true,
 		closed,
 		...(loopsClosed ? { loopsClosed } : {}),
+		...(questionsClosed ? { questionsClosed } : {}),
 		lookups,
 		requests,
 		errors,

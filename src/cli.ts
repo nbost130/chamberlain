@@ -59,7 +59,7 @@ const ABOUT: Record<CommandName, string> = {
 	decisions: "decisions repost: post the pinned Decisions view again in its thread (the view key only; no question)",
 	models:
 		"models import | selection <role> | confirm | release | reservations [release <request-id>]: model selection and builder placement",
-	afk: "away mode and the held ledger: enter|status|hold|held|note|close|close-card|brief|exit",
+	afk: "away mode and the held ledger: enter|status|hold|held|note|close|close-card|close-question|brief|exit",
 	loops:
 		"Steward open-loops ledger: list [--json]|set <key> <summary> [--rounds <n>] [--owner <who>]|close <key> [how]|cutover",
 	reported:

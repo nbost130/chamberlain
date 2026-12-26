@@ -56,14 +56,14 @@ button:disabled { opacity: .5; cursor: default; }
 .thumb { display: none; }
 .empty { padding: 40px 24px; color: var(--muted); text-align: center; line-height: 1.6; }
 
-.c-only-you { color: var(--red); } .c-product { color: var(--purple); } .c-ruling { color: var(--yellow); } .c-idea { color: var(--teal); }
+.c-only-you { color: var(--red); } .c-product { color: var(--purple); } .c-ruling { color: var(--yellow); } .c-idea { color: var(--teal); } .c-review { color: var(--teal); }
 .t-deploy { color: var(--orange); } .t-secret { color: var(--red); }
 
 .detail { flex: 999 1 560px; min-width: 0; padding: 28px 40px 32px; display: flex; flex-direction: column; gap: 22px; }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
 .chip { padding: 2px 8px; border-radius: 4px; font-family: var(--mono); }
 .chip.only-you { background: #3a2230; color: var(--red); } .chip.product { background: #2d2a45; color: var(--purple); }
-.chip.ruling { background: #2e2a22; color: var(--yellow); } .chip.idea { background: #1d3532; color: var(--teal); }
+.chip.ruling { background: #2e2a22; color: var(--yellow); } .chip.idea { background: #1d3532; color: var(--teal); } .chip.review { background: #1d3532; color: var(--teal); }
 .crumbs .open { margin-left: auto; font-size: 12px; }
 .detail h1 { margin: 0; font-size: 24px; font-weight: 700; color: var(--text); line-height: 1.25; }
 .context { margin: 0; max-width: 720px; color: var(--text2); line-height: 1.55; white-space: pre-wrap; }

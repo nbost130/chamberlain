@@ -5,7 +5,7 @@
  * interval, so each gate state is told once (see `stateKey` in findings.ts), and its settled-thread finding is left out.
  * Both return with the next evaluation after the question and the hold have closed.
  */
-import { type QuestionState, questionStates } from "../items/questions.ts";
+import { isBlockingKind, type QuestionState, questionStates } from "../items/questions.ts";
 import type { Evaluation, Finding } from "../items/source.ts";
 import { type Held, heldOpen } from "../ops/afk-held.ts";
 import type { Store } from "../store/store.ts";
@@ -28,11 +28,11 @@ function addHold(w: Wait, h: Held): Wait {
 	return w;
 }
 
-/** An idea waits on nothing, and neither does a hold whose question is no longer open. */
+/** An idea or a post-merge review waits on nothing, and neither does a hold whose question is no longer open. */
 function openWaits(store: Store): Wait[] {
 	const asked = new Map<string, Wait>();
 	for (const q of questionStates(store).values())
-		if (q.status === "open" && q.kind !== "idea") asked.set(q.id, questionWait(q));
+		if (q.status === "open" && isBlockingKind(q.kind)) asked.set(q.id, questionWait(q));
 	const loose: Wait[] = [];
 	for (const h of heldOpen(store)) {
 		if (!h.item) loose.push(addHold({ words: [], runIds: [], threadIds: [] }, h));

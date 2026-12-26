@@ -5,11 +5,22 @@
  *
  *   bun src/ask.ts '<json>'        or   bun src/ask.ts - < item.json
  *
- * JSON: {kind: "only-you"|"product"|"ruling"|"idea", title, context, details?, options: [{label, detail, route?: "thread"|"steward",
+ * JSON: {kind: "only-you"|"product"|"ruling"|"idea"|"review", title, context, details?, options: [{label, detail, route?: "thread"|"steward",
  *        relay?, tradeoffs?: {"<concern>": "high"|"medium"|"low"}}], recommended?: index, proposedRuling?, proposedExpires?,
  *        evidence?: [{type: "image"|"video"|"link", path|url, caption}], thread, server, threadId?, repo?, route?: "thread"|"steward",
  *        blocks?, tag?, secret?, urgent?, notSettled?, risk?: {blast, behavior, undo, evidence, sensitivity, novelty, deps},
- *        recommendation?: {action: "approve"|"reject"|"modify", why, modify?}, id?: "<an open question's id>"}
+ *        recommendation?: {action: "approve"|"reject"|"modify", why, modify?}, id?: "<an open question's id>",
+ *        supersedes?: ["Q-..."], closesWith?: {pr: "owner/repo#n"} | {issue: "owner/repo#n"}}
+ * `kind: "review"` is a look at work that already merged (the act-first PR review cards): nobody waits on it, so it has its own list
+ * and tab, is never counted as waiting in the Decisions title (the title adds "· N reviews" beside the waiting count), is never urgent, and
+ * may not be an approval, a secret or carry a flagged risk.
+ * `supersedes` names the open questions this one replaces: each must be open, in the same thread (server and thread) and a compatible kind
+ * (a decision may only replace a decision, an idea an idea, a review a review). They close quietly, in the same step, as superseded by this
+ * one; nobody is woken. Without it, the same thread's open question that is plainly the same question (same pull-request numbers, strongly
+ * overlapping title, a compatible kind; never a secret or a card pointer) is replaced the same way, and this prints which. `"supersedes": []`
+ * replaces nothing and turns that match off.
+ * `closesWith` names the pull request or issue that makes this question moot: when the daemon sees it merged or closed it closes the
+ * question quietly (and any hold that names it), as it does a hold whose ref is done.
  * `id` asks that open question again: it replaces its `risk` and `recommendation` and nothing else, so send the same kind, tag, title,
  * context, details and options (changed ones are refused); evidence and the rest stay as first filed.
  * An approval (tag Approval, Release, Deploy or Review, an ask that points at a pull request, or one whose title or context question asks
@@ -57,16 +68,19 @@ import { parseIdeas } from "./core/config/ideas-config.ts";
 import { cfg } from "./core/config/layout.ts";
 import { startup } from "./core/config/migrate.ts";
 import { ideaCapProblem } from "./core/items/ideas.ts";
+import { closeQuestionQuietly } from "./core/items/question-close.ts";
 import {
 	askQuestion,
 	type Evidence,
 	evidenceRoot,
 	isUrgent,
 	newItemId,
+	QUEUE,
 	type Question,
 	reviseDeclaration,
 } from "./core/items/questions.ts";
 import { findSettled, refusalLines } from "./core/items/settled.ts";
+import { supersedeTargets } from "./core/items/supersede.ts";
 import { readViewKey } from "./core/ops/capability.ts";
 import { defaultStore } from "./core/store/default-store.ts";
 import type { Store } from "./core/store/store.ts";
@@ -159,12 +173,24 @@ function settledProblem(store: Store, q: Question, ideaDeclineDays?: number, now
 	);
 }
 
-type Filing = { item: Question; raised?: boolean } | { error: string };
+type Filing = { item: Question; raised?: boolean; superseded?: string[] } | { error: string };
 
+/**
+ * Records the question and, in the same transaction, closes (quietly, no wake) the open questions it replaces
+ * (src/core/items/supersede.ts). A list that names one it may not, refuses the ask before anything is recorded or staged.
+ */
 function recordQuestion(store: Store, q: Question, now: number): Filing {
-	const item = stageEvidence(q);
-	askQuestion(store, item, now);
-	return { item };
+	return store.tx((): Filing => {
+		if (store.items.get(QUEUE, q.id)) return { item: q };
+		const targets = supersedeTargets(store, q);
+		if ("error" in targets) return targets;
+		const { supersedes: _named, ...rest } = stageEvidence(q);
+		const item: Question = targets.ids.length ? { ...rest, supersedes: targets.ids } : rest;
+		askQuestion(store, item, now);
+		for (const id of targets.ids)
+			closeQuestionQuietly(store, id, { how: `Superseded by ${item.id}`, supersededBy: item.id, now: new Date(now) });
+		return { item, ...(targets.ids.length ? { superseded: targets.ids } : {}) };
+	});
 }
 
 /**
@@ -257,6 +283,10 @@ export async function main(argv: string[] = process.argv.slice(2)) {
 		process.exit(2);
 	}
 	const { item } = filed;
+	if (filed.superseded?.length)
+		console.log(
+			`superseded ${filed.superseded.join(", ")}: closed quietly, nobody was woken (they stay in Recent as dismissed)`,
+		);
 	if (id !== undefined && !filed.raised) {
 		console.log(`${item.id} (risk declaration and recommendation replaced; no new notification)`);
 		return;

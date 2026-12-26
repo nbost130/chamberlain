@@ -1,4 +1,5 @@
 /** Reading a question from the command line's JSON: its options, routing, evidence and the checks on them. */
+import { checkReview, parseLinks } from "./ask-parse-links.ts";
 import { alwaysUrgent, type Evidence, KINDS, type Option, type Question } from "./core/items/questions.ts";
 import { parseAskRecommendation, parseAskRisk } from "./core/items/risk.ts";
 import { runIdsIn } from "./core/items/settled-text.ts";
@@ -233,6 +234,16 @@ function checkIdea(o: Raw, q: Pick<Question, "context" | "options" | "recommende
 	if (q.options.some((option) => option.route === "thread")) throw Error("ask: idea answers go to the Steward");
 }
 
+type KindFacts = Pick<Question, "context" | "options" | "recommended" | "secret" | "tag" | "risk">;
+
+/** The extra rules an idea or a review has, and whether `urgent: false` stays on the item (an idea or a review is never urgent anyway). */
+function checkKind(o: Raw, kind: Question["kind"], q: KindFacts, warn: (line: string) => void): boolean {
+	const urgentFacts = { secret: q.secret, ...when(q.tag, { tag: q.tag }), ...when(q.risk, { risk: q.risk }) };
+	if (kind === "idea") checkIdea(o, q);
+	if (kind === "review") checkReview(o, urgentFacts);
+	return kind === "idea" || kind === "review" || keepsDemotion(o, urgentFacts, warn);
+}
+
 /**
  * A checked item from the Steward's JSON, or the first thing wrong with it. `warn` hears what was changed rather than
  * refused: an `urgent: false` on an approval or a secret, which is ignored.
@@ -265,9 +276,7 @@ export function parseAsk(
 	checkThreadRouting(o, options, secret);
 	if (o.urgent !== undefined && typeof o.urgent !== "boolean") throw Error('ask: "urgent" must be true or false');
 	const notSettled = optText(o, "notSettled");
-	if (kind === "idea") checkIdea(o, { context, options, recommended, secret, tag });
-	const keepDemotion =
-		kind === "idea" || keepsDemotion(o, { secret, ...when(tag, { tag }), ...when(risk, { risk }) }, warn);
+	const keepDemotion = checkKind(o, kind, { context, options, recommended, secret, tag, risk }, warn);
 	return {
 		id,
 		kind,
@@ -291,6 +300,7 @@ export function parseAsk(
 		...when(secret, { secret: true }),
 		...when(keepDemotion, { urgent: false as const }),
 		...when(notSettled, { notSettled }),
+		...parseLinks(o),
 		createdAt,
 	};
 }

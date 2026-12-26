@@ -37,7 +37,7 @@
 	// ?view=decisions is the pinned Decisions thread: Waiting, Rulings and Recent tabs that keep themselves current.
 	const DASH = SRC.searchParams.get("view") === "decisions";
 	const MIN_HEIGHT = "700px";
-	const KIND = { "only-you": "ONLY YOU", product: "PRODUCT REVIEW", ruling: "SETS A RULING", idea: "IDEA", thread: "FROM A THREAD", approval: "APPROVAL", goal: "GOAL PROPOSAL", secret: "SECRET · IN ITS THREAD", link: "LINK · IN ITS THREAD" };
+	const KIND = { "only-you": "ONLY YOU", product: "PRODUCT REVIEW", ruling: "SETS A RULING", idea: "IDEA", review: "REVIEW OF MERGED WORK", thread: "FROM A THREAD", approval: "APPROVAL", goal: "GOAL PROPOSAL", secret: "SECRET · IN ITS THREAD", link: "LINK · IN ITS THREAD" };
 	// A card waiting in another thread, shaped like a queue item. It is shown here and answered on the full page.
 	const fromCard = (c) => ({ id: c.id, kind: c.type === "question" ? "thread" : c.type, title: c.header || "Question", context: c.question, options: c.options, recommended: c.recommended, mirrored: c });
 	const css = `*{box-sizing:border-box}body{font-family:var(--font-sans);margin:0}
@@ -46,7 +46,7 @@
 .dq-reload{margin-left:auto}
 .dq-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px;display:flex;flex-direction:column;gap:10px}
 .dq-kind{font-family:var(--font-mono);font-size:11px;letter-spacing:.06em;color:var(--muted-foreground)}
-.dq-kind.only-you{color:var(--destructive)}.dq-kind.product{color:var(--chart-4)}.dq-kind.ruling{color:var(--warning)}.dq-kind.idea{color:var(--success)}.dq-kind.thread{color:var(--info)}.dq-kind.approval,.dq-kind.secret,.dq-kind.link{color:var(--warning)}.dq-kind.goal{color:var(--primary)}
+.dq-kind.only-you{color:var(--destructive)}.dq-kind.product{color:var(--chart-4)}.dq-kind.ruling{color:var(--warning)}.dq-kind.idea{color:var(--success)}.dq-kind.review{color:var(--success)}.dq-kind.thread{color:var(--info)}.dq-kind.approval,.dq-kind.secret,.dq-kind.link{color:var(--warning)}.dq-kind.goal{color:var(--primary)}
 .dq-cmd{font-family:var(--font-mono);font-size:12px;white-space:pre-wrap;word-break:break-all;background:var(--code-background,var(--muted));border:1px solid var(--border);border-radius:var(--radius);padding:10px;margin:0;max-height:240px;overflow:auto}
 .dq-title{font-weight:600;font-size:15px;line-height:1.3}.dq-ctx{font-size:13px;color:var(--muted-foreground);line-height:1.45}.dq-ctx p{margin:0}.dq-ctx>*+*{margin-top:6px}.dq-ctx ul{margin:0;padding-left:18px}.dq-ctx li+li{margin-top:4px}
 .dq-details pre{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -215,7 +215,7 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 			// An inline frame may not read one item on its own, so it finds this one in the open queue, then in the recent answers.
 			const q = await (await authFetch(`${BASE}/api/queue`, { cache: "no-store" })).json();
 			testMode(q);
-			const it = [...(q.items || []), ...(q.ideas || [])].find((x) => x.id === ITEM);
+			const it = [...(q.items || []), ...(q.ideas || []), ...(q.reviews || [])].find((x) => x.id === ITEM);
 			if (it) { count.textContent = "open"; list.replaceChildren(card(it)); return; }
 			// A snoozed question is not answered and not on the active list: say when it returns. The Decisions view's Snoozed tab brings it back in place; this one-question view links to the full page.
 			const later = (q.snoozed || []).find((x) => x.id === ITEM);
@@ -444,7 +444,7 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 			const own = threadLink(it);
 			row.replaceChildren(...(own ? [own] : []), ...extra);
 			tell("dq-ok", text);
-			if (ITEM || it.kind !== "idea") {
+			if (ITEM || (it.kind !== "idea" && it.kind !== "review")) {
 				remaining = Math.max(0, remaining - 1);
 				count.textContent = ITEM ? "done" : remaining ? `${remaining} waiting` : DASH ? "clear" : "0 waiting";
 			}
@@ -521,7 +521,7 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 	// The line under a question's kind, as the full page's crumbs and list row show it: its thread, when it was asked, what it blocks (an idea has no
 	// deadline), its tag, "not now", and where the thread is when there is no link to it.
 	function metaOf(it) {
-		const bits = [it.thread, it.createdAt && Number.isFinite(Date.parse(it.createdAt)) ? `asked ${ago(it.createdAt)} ago` : "", it.blocks || (it.kind === "idea" ? "no deadline" : ""), it.tag || "", it.notNowAt ? "not now" : ""];
+		const bits = [it.thread, it.createdAt && Number.isFinite(Date.parse(it.createdAt)) ? `asked ${ago(it.createdAt)} ago` : "", it.blocks || (it.kind === "idea" || it.kind === "review" ? "no deadline" : ""), it.tag || "", it.notNowAt ? "not now" : ""];
 		if (!threadLink(it)) bits.push([it.server, it.threadId].filter(Boolean).join(" · "));
 		return el("div", "dq-meta", bits.filter(Boolean).join(" · "));
 	}
@@ -811,8 +811,9 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 		wrap.insertBefore(health, list);
 		const tabs = el("div", "dq-tabs");
 		// Snoozed sits right after Waiting, with a count as Waiting has, so what is put off is one tap from what is waiting.
-		const names = ["Waiting", "Snoozed", "Ideas", "Rulings", "Recent"];
-		const queueTabs = new Set(["Waiting", "Snoozed", "Ideas"]);
+		// Reviews of merged work sit beside Ideas: nobody waits on either, so neither is counted in Waiting.
+		const names = ["Waiting", "Snoozed", "Ideas", "Reviews", "Rulings", "Recent"];
+		const queueTabs = new Set(["Waiting", "Snoozed", "Ideas", "Reviews"]);
 		let tab = "Waiting";
 		const btns = names.map((n) => {
 			const b = el("button", "dq-tab", n); b.type = "button";
@@ -846,12 +847,12 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 			});
 			panes.Snoozed.replaceChildren(...(nodes.length ? nodes : [el("div", "dq-empty", "Nothing snoozed.")]));
 		}
-		const paneOf = (it) => panes[it.kind === "idea" ? "Ideas" : "Waiting"];
+		const paneOf = (it) => panes[it.kind === "idea" ? "Ideas" : it.kind === "review" ? "Reviews" : "Waiting"];
 		// Each pane's item cards in the order the server ranked them (a flagged one first in its kind), however many were added, redrawn or flagged since the
 		// last read. Only the item cards move: a card answered here, the unreachable-machines line and the empty note keep their places, and nothing is
 		// touched when the order already holds.
 		function inServerOrder(items) {
-			for (const pane of [panes.Waiting, panes.Ideas]) {
+			for (const pane of [panes.Waiting, panes.Ideas, panes.Reviews]) {
 				const want = items.filter((it) => paneOf(it) === pane).map((it) => cards.get(it.id)).filter((n) => n?.parentNode === pane);
 				const set = new Set(want);
 				let k = 0;
@@ -886,7 +887,7 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 				}
 			}
 			inServerOrder(items);
-			for (const [n, message] of [["Waiting", "Nothing waiting. The queue is clear."], ["Ideas", "No ideas waiting."]]) {
+			for (const [n, message] of [["Waiting", "Nothing waiting. The queue is clear."], ["Ideas", "No ideas waiting."], ["Reviews", "No reviews open."]]) {
 				panes[n].querySelector(".dq-empty")?.remove();
 				if (!panes[n].querySelector(".dq-card")) panes[n].append(el("div", "dq-empty", message));
 			}
@@ -904,17 +905,20 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 				away.replaceChildren(...gone.map((u) => el("div", "", `${u.server[0].toUpperCase()}${u.server.slice(1)} not reachable since ${hm(u.since)} (asleep?). What waits there may be missing or out of date; it shows when ${u.server} wakes.`)));
 				const items = [...(q.items || []), ...(q.cards || []).map(fromCard)];
 				const ideas = q.ideas || [];
+				const reviews = q.reviews || [];
 				const later = q.snoozed || [];
 				remaining = items.length;
 count.textContent = items.length ? `${items.length} waiting` : "clear";
 				tabCount("Waiting", items.length);
 				tabCount("Ideas", ideas.length);
-				paintActive([...items, ...ideas], later);
+				tabCount("Reviews", reviews.length);
+				paintActive([...items, ...ideas, ...reviews], later);
 				paintSnoozed(later);
 				if (ITEM && !focused && cards.has(ITEM)) {
 					focused = true;
 					cards.get(ITEM).classList.add("dq-focus");
 					if (ideas.some((it) => it.id === ITEM)) { tab = "Ideas"; paint(); }
+					else if (reviews.some((it) => it.id === ITEM)) { tab = "Reviews"; paint(); }
 				}
 			} catch (e) {
 				paintHealth(health, lastHealth ? { ...lastHealth, unknown: [...(lastHealth.unknown || []), "Queue refresh unavailable"] } : null, lastHealthLimits, lastOverhead);

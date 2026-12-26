@@ -4,6 +4,8 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { parseAsk } from "../../ask-parse.ts";
+import { askQuestion, getQuestion } from "../items/questions.ts";
 import { openStore } from "../store/sqlite-store.ts";
 import { dbPath } from "../store/store.ts";
 import { appendHeld, heldOpen, readAfk } from "./afk-held.ts";
@@ -25,8 +27,46 @@ describe("afk.ts commands", () => {
 		for (const args of [[], ["bogus"]]) {
 			const r = cli(dir, ...args);
 			expect(r.status).toBe(2);
-			expect(r.stderr).toBe("usage: afk.ts enter|status|hold|held|note|close|close-card|brief|exit\n");
+			expect(r.stderr).toBe("usage: afk.ts enter|status|hold|held|note|close|close-card|close-question|brief|exit\n");
 		}
+	});
+
+	test("close-question closes an open question and the holds that name it, quietly, and refuses a missing or closed one", () => {
+		const dir = scratch();
+		const store = open(dir);
+		const q = parseAsk(
+			{
+				kind: "ruling",
+				title: "Pick",
+				context: "- a",
+				options: ["A", "B"],
+				thread: "t",
+				server: "main",
+				proposedRuling: "Do it.",
+			},
+			"Q-cq111",
+			new Date().toISOString(),
+		);
+		askQuestion(store, q, Date.now());
+		appendHeld(store, { thread: "t", what: "waits on the pick", item: q.id });
+		store.close();
+		const done = cli(dir, "close-question", q.id, "Answered in the thread");
+		expect(done.status).toBe(0);
+		expect(done.stdout).toContain(`closed question ${q.id}: 1 hold(s)`);
+		const after = open(dir);
+		expect(getQuestion(after, q.id)?.status).toBe("dismissed");
+		expect(heldOpen(after)).toEqual([]);
+		expect(after.wakes.rows("all")).toEqual([]);
+		after.close();
+		for (const args of [
+			[q.id, "again"],
+			["Q-none1", "x"],
+		]) {
+			const r = cli(dir, "close-question", ...args);
+			expect(r.status).not.toBe(0);
+			expect(r.stderr).not.toBe("");
+		}
+		expect(cli(dir, "close-question", q.id).status).toBe(2);
 	});
 
 	test("enter needs his words (a flag's value is not them), and records the flags it is given", () => {

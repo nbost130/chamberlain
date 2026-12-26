@@ -123,11 +123,13 @@ export function parseAskRisk(
 	q: Parameters<typeof isApprovalAsk>[0] & { kind: string; secret: boolean },
 ): RiskDeclaration | undefined {
 	const given = raw !== undefined && raw !== null;
-	if (q.kind === "idea") {
-		if (given) throw Error('ask: an idea carries no "risk" declaration (that is for approvals); drop "risk"');
+	if (q.kind === "idea" || q.kind === "review") {
+		// Neither waits on anyone, so neither is an approval (a review is a look at work that already merged).
+		const a = q.kind === "idea" ? "an idea" : "a review";
+		if (given) throw Error(`ask: ${a} carries no "risk" declaration (that is for approvals); drop "risk"`);
 		if (APPROVAL_TAG.test(q.tag ?? ""))
 			throw Error(
-				`ask: an idea cannot be an approval (its tag is ${q.tag?.trim()}); drop the tag, or file it as a question with a "risk" declaration`,
+				`ask: ${a} cannot be an approval (its tag is ${q.tag?.trim()}); drop the tag, or file it as a question with a "risk" declaration`,
 			);
 		return undefined;
 	}

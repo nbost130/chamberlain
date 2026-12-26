@@ -10,7 +10,7 @@ import { RISK_DIMENSIONS } from "../../risk/index.ts";
 import { item, queue } from "../../testing/core-questions-fixtures.ts";
 import { declaration, RISK_LOW } from "../../testing/risk-fixtures.ts";
 import { type Answer, isUrgent, type Question, type QuestionState, questionStates } from "./questions.ts";
-import { answerRoute, batchable, ranked, splitIdeas } from "./questions-wake.ts";
+import { answerRoute, batchable, ranked, splitQueue } from "./questions-wake.ts";
 
 const FLAGGED = declaration({ undo: "high" });
 const state = (q: Question): QuestionState => ({ ...q, status: "open", delivered: false });
@@ -94,7 +94,7 @@ describe("never reroutes, never takes the item off the owner's queue", () => {
 	test("a flagged item stays on the owner's Waiting list, and is never answered in a batch: it is answered on its own", () => {
 		for (const kind of ["only-you", "product", "ruling"] as const) {
 			const q = state(item("Q-st1", { kind, risk: FLAGGED, recommended: 0 }));
-			expect(ids(splitIdeas(ranked([q])).items)).toEqual(["Q-st1"]);
+			expect(ids(splitQueue(ranked([q])).items)).toEqual(["Q-st1"]);
 			expect(batchable(q)).toBe(false);
 		}
 		// An unflagged declaration batches exactly as no declaration does.
