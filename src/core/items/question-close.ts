@@ -11,7 +11,17 @@
 
 import { closeHeldForItem } from "../ops/afk-held.ts";
 import type { Store } from "../store/store.ts";
+import { quietClose } from "./question-kinds.ts";
 import { getQuestion, QUEUE } from "./questions.ts";
+
+/**
+ * Whether the question was closed quietly. An answer path asks this INSIDE its own write transaction, just before it claims the wake: a
+ * close that committed after the page read the question as open would otherwise leave an answer, a ruling and a wake on a dismissed one.
+ */
+export const closedQuietly = (store: Store, id: string): boolean => {
+	const row = store.items.get(QUEUE, id);
+	return row !== undefined && quietClose(row.payload as Record<string, unknown>) !== undefined;
+};
 
 /** Why a quiet close stands in the question's dismissal note, and what replaced it when something did. */
 export type QuietClose = { how: string; supersededBy?: string; now?: Date };

@@ -21,6 +21,15 @@ export function quietClose(
 	return { how: c.how, t: c.t, ...(typeof c.supersededBy === "string" ? { supersededBy: c.supersededBy } : {}) };
 }
 
+/** Pure: the dismissal a question reads back as: a person's (their note and time) or a quiet close's (why and when, marked `quiet`); undefined when it has neither. */
+export function dismissalOf(
+	given: { note?: string; t: string } | undefined,
+	closed: { how: string; t: string } | undefined,
+): { note?: string; t: string; quiet?: true } | undefined {
+	if (given) return { ...(given.note ? { note: given.note } : {}), t: given.t };
+	return closed ? { note: closed.how, t: closed.t, quiet: true } : undefined;
+}
+
 /** Where a question stands: open, answered, answered on its card, or dismissed (by hand, or closed quietly). */
 export type QuestionStatus = "open" | "answered" | "answered-on-card" | "dismissed";
 

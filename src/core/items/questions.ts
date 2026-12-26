@@ -10,7 +10,7 @@ import { type Recommendation, type RiskDeclaration, riskFlag } from "../../risk/
 import { ledgerEvents } from "../obs/ledger.ts";
 import type { RulingScope } from "../ops/rulings-scope.ts";
 import type { ClaimRecord, EvidenceRow, Item, RelayRecord, Store } from "../store/store.ts";
-import { isBlockingKind, type Kind, type QuestionStatus, quietClose, statusOf } from "./question-kinds.ts";
+import { dismissalOf, isBlockingKind, type Kind, type QuestionStatus, quietClose, statusOf } from "./question-kinds.ts";
 import type { Tradeoffs } from "./tradeoffs.ts";
 
 export { compatibleKinds, isBlockingKind, KINDS, type Kind } from "./question-kinds.ts";
@@ -120,7 +120,7 @@ export type QuestionState = Question & {
 	status: QuestionStatus;
 	answer?: Answer;
 	/** A dismissed item: "already handled / no longer needed", with the principal's optional note. Never an answer. */
-	dismissal?: { note?: string; t: string };
+	dismissal?: { note?: string; t: string; quiet?: true };
 	snooze?: Snooze;
 	delivered: boolean;
 	notNowAt?: string;
@@ -252,11 +252,11 @@ function outcomeOf(
 	const dismissed = given?.kind === "dismissed";
 	const closed = quietClose(payload);
 	const snooze = answered ? undefined : snoozeOf(payload, now);
-	const gone = dismissed ? given : closed && { note: closed.how, t: closed.t };
+	const dismissal = dismissalOf(dismissed ? given : undefined, closed);
 	return {
 		status: statusOf(payload, { dismissed: dismissed || closed !== undefined, answered }),
 		...(given && !dismissed ? { answer: given } : {}),
-		...(gone ? { dismissal: { ...(gone.note ? { note: gone.note } : {}), t: gone.t } } : {}),
+		...(dismissal ? { dismissal } : {}),
 		...(snooze ? { snooze } : {}),
 	};
 }

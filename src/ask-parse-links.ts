@@ -9,7 +9,7 @@ type Raw = Record<string, unknown>;
  * ask.ts would otherwise make is off (`[]` says "replace nothing"). Absent, it is undefined and that match runs.
  */
 function parseSupersedes(v: unknown): string[] | undefined {
-	if (v === undefined || v === null) return undefined;
+	if (v === undefined) return undefined;
 	if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !ITEM_ID.test(x)))
 		throw Error('ask: "supersedes" must be a list of question ids like Q-abc123');
 	return [...new Set(v as string[])];

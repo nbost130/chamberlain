@@ -519,7 +519,7 @@ function acceptAll() {
 	render();
 	document.getElementById("batch")?.querySelector("button")?.focus();
 }
-const batchItems = () => (S.batch ? S.batch.ids.map((id) => S.items.find((i) => i.id === id)).filter(Boolean) : []);
+const batchItems = () => (S.batch ? S.batch.ids.map((id) => [...S.items, ...S.ideas, ...S.reviews].find((i) => i.id === id)).filter(Boolean) : []);
 function batchRowHtml(i) {
 	const b = S.batch;
 	const pick = i.options[Number.isInteger(i.recommended) ? i.recommended : 0];
@@ -550,7 +550,7 @@ async function batchGo() {
 	S.busy = true;
 	try {
 		const r = await api("/api/accept-all", { ids: b.ids, ...(Object.keys(rulings).length ? { rulings } : {}) });
-		S.done += r.answered.length;
+		S.done += r.answered.filter((id) => S.items.some((i) => i.id === id)).length;
 		S.batch = undefined;
 		const saved = Object.keys(rulings).filter((id) => r.answered.includes(id)).length;
 		toast(`Accepted ${r.answered.length}.${saved ? ` Saved ${saved} ruling${saved === 1 ? "" : "s"}.` : ""}${r.skipped.length ? ` Left ${r.skipped.length} for you.` : ""}`);

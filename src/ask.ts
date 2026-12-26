@@ -198,7 +198,10 @@ function recordQuestion(store: Store, q: Question, now: number): Filing {
  * share one write lock, so two asks cannot both take the last slot.
  */
 export function fileQuestion(store: Store, q: Question, revising = false): Filing {
-	if (revising) return reviseDeclaration(store, q);
+	if (revising)
+		return q.supersedes === undefined
+			? reviseDeclaration(store, q)
+			: { error: 'ask: "supersedes" does not apply when an open question is asked again ("id")' };
 	if (q.kind !== "idea") {
 		const error = settledProblem(store, q);
 		return error ? { error } : recordQuestion(store, q, Date.parse(q.createdAt));

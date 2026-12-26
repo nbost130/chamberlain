@@ -6,6 +6,7 @@
  */
 
 import { crashPoint } from "../core/crash.ts";
+import { closedQuietly } from "../core/items/question-close.ts";
 import {
 	type Answer,
 	type AnswerKind,
@@ -32,6 +33,10 @@ export const ITEM_ACTIONS = new Set(["snooze", "unsnooze", "direction", "dismiss
 /** The reply for an item whose one wake is already claimed, by this page or by its question card in T3. */
 export const takenReply = (owner: string): Reply =>
 	refuse(409, owner === PAGE ? "already answered" : "already answered on its question card in T3");
+
+/** The reply for an item that was closed quietly (replaced, or answered in its thread) after this request read it as open. */
+export const closedReply: Reply = refuse(409, "already dismissed");
+const GONE = Symbol("closed quietly");
 
 const WHY_CLOSED: Record<Exclude<QuestionState["status"], "open">, string> = {
 	dismissed: "already dismissed",
@@ -112,6 +117,7 @@ function claimSettled(d: ItemActionDeps, i: QuestionState, answer: Answer, said?
 	const claim = pageClaim(i, answer);
 	const kind = answer.kind ?? "dismissed";
 	const lost = d.store.tx(() => {
+		if (closedQuietly(d.store, i.id)) return GONE;
 		const r = claimWake(d.store, claim);
 		if (!r.won) return r.claim;
 		enqueueClaim(d.store, claim, claim.message, d.clock());
@@ -119,6 +125,7 @@ function claimSettled(d: ItemActionDeps, i: QuestionState, answer: Answer, said?
 		crashPoint("before-commit");
 		return undefined;
 	});
+	if (lost === GONE) return closedReply;
 	if (lost) return takenReply(lost.owner);
 	crashPoint("committed");
 	d.log(kind === "direction" ? "directed" : "dismissed", { id: i.id, key: answer.key });

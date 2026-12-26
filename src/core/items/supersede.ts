@@ -5,30 +5,24 @@
  *   - the filer names them: `supersedes: ["Q-..."]` on the ask. The list is the whole answer, so `[]` means "replace nothing" and
  *     turns the second way off. Each one must be open, in the same thread, and a compatible kind (a decision may only replace a decision,
  *     an idea an idea, a review a review, so a review card can never retire a decision somebody waits on, or the other way round);
- *   - with no list, the same thread's open question that is plainly the same question: same server and thread, a compatible kind, the
- *     same pull-request and issue numbers in the title, strongly overlapping titles and mostly the same words. Precision comes first (as in
- *     ./settled.ts): a miss leaves a duplicate the filer can name next time, a wrong match would drop a live decision.
+ *   - with no list, the same thread's open question that is the same question to the word: same server and thread, a compatible kind,
+ *     the same title words, the same pull-request and issue numbers and the same options. One changed word (staging, production) is a
+ *     different decision, so a reworded ask names what it replaces. Precision comes first (as in ./settled.ts): a miss leaves a
+ *     duplicate the filer can name next time, a wrong match would drop a live decision.
  * A daemon card's pointer question and a secret are never replaced by the second way: a pointer closes with its card, and a secret asks the
  * principal for something only they hold.
  */
 
 import type { Store } from "../store/store.ts";
 import { compatibleKinds, type Question, type QuestionState, questionStates } from "./questions.ts";
-import { titlesOverlap, tokens } from "./settled-title.ts";
-
-/** How much of the two titles' words must be shared for the same-thread match (shared over all distinct words of both). */
-const SAME_WORDS = 0.7;
+import { tokens } from "./settled-title.ts";
 
 /** Pure: the `#123` numbers a title names, sorted and joined: two titles about different pull requests never match. */
 const numbersIn = (title: string): string => [...new Set(title.match(/#\d+/g) ?? [])].sort().join(",");
 
-/** Pure: the share of the distinct words of both titles that both have. */
-function sharedWords(a: string, b: string): number {
-	const x = new Set(tokens(a)),
-		y = new Set(tokens(b));
-	const both = [...x].filter((w) => y.has(w)).length;
-	return both / (new Set([...x, ...y]).size || 1);
-}
+/** Pure: the question's own words, the option labels and nothing else, lowercased: the same ask words its answers the same way. */
+const optionsOf = (q: Pick<Question, "options">): string =>
+	q.options.map((o) => o.label.trim().toLowerCase()).join("|");
 
 /** Pure: whether `old` is in the same thread as the new question: the same server and thread id, or with no thread id on either, the same thread title. */
 function sameThread(old: QuestionState, q: Question): boolean {
@@ -41,8 +35,8 @@ function sameThread(old: QuestionState, q: Question): boolean {
 function sameQuestion(old: QuestionState, q: Question): boolean {
 	if (old.secret || q.secret || old.cardRequest || q.cardRequest) return false;
 	if (!sameThread(old, q) || q.threadId === undefined || !compatibleKinds(old.kind, q.kind)) return false;
-	if (numbersIn(old.title) !== numbersIn(q.title)) return false;
-	return titlesOverlap(old.title, q.title) !== undefined && sharedWords(old.title, q.title) >= SAME_WORDS;
+	if (numbersIn(old.title) !== numbersIn(q.title) || optionsOf(old) !== optionsOf(q)) return false;
+	return tokens(old.title).join(" ") === tokens(q.title).join(" ");
 }
 
 const describe = (kind: Question["kind"]) => (kind === "review" || kind === "idea" ? `a ${kind}` : "a decision");

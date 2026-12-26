@@ -10,7 +10,7 @@ import type { Store } from "../store/store.ts";
 import type { Seen } from "./hold-lookup.ts";
 
 /** An open question and the pull request or issue that makes it moot (`closesWith`). */
-export type QuestionRef = { id: string; kind: "pr" | "issue"; value: string };
+export type QuestionRef = { id: string; kind: "pr" | "issue"; value: string; secret?: true };
 
 /** Every open question with a well-formed `closesWith`. A card pointer is left to its card. */
 export function openQuestionRefs(store: Store): QuestionRef[] {
@@ -18,8 +18,9 @@ export function openQuestionRefs(store: Store): QuestionRef[] {
 	for (const q of questionStates(store).values()) {
 		if (q.status !== "open" || q.cardRequest || !q.closesWith) continue;
 		const { pr, issue } = q.closesWith;
-		if (pr && REF_SHAPES.pr.test(pr)) out.push({ id: q.id, kind: "pr", value: pr });
-		else if (issue && REF_SHAPES.issue.test(issue)) out.push({ id: q.id, kind: "issue", value: issue });
+		const secret = q.secret ? { secret: true as const } : {};
+		if (pr && REF_SHAPES.pr.test(pr)) out.push({ id: q.id, kind: "pr", value: pr, ...secret });
+		else if (issue && REF_SHAPES.issue.test(issue)) out.push({ id: q.id, kind: "issue", value: issue, ...secret });
 	}
 	return out;
 }
@@ -39,7 +40,9 @@ export function closeDoneQuestions(
 		const done = results.get(`${q.kind}:${q.value}`);
 		if (done?.state !== "done") continue;
 		try {
-			closeQuestionQuietly(store, q.id, { how: `${done.saw}; ${by}.`, now: new Date(now) });
+			// A secret's note never names what it waited on.
+			const how = q.secret ? `Its pull request or issue is done; ${by}.` : `${done.saw}; ${by}.`;
+			closeQuestionQuietly(store, q.id, { how, now: new Date(now) });
 			n++;
 		} catch {
 			// EMPTY_CATCH_OK: answered or closed since this pass began, or a card pointer: nothing left to close.

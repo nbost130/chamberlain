@@ -1,6 +1,7 @@
 /** Answering one queue item (or a batch of them): the checks, the claim, the ruling it saves and the reply. */
 
 import { crashPoint } from "../core/crash.ts";
+import { closedQuietly } from "../core/items/question-close.ts";
 import type { Answer, KeyUsed, QuestionState } from "../core/items/questions.ts";
 import { type Claim, claimWake, enqueueClaim, pageClaim, wokenBy } from "../core/items/questions-claim.ts";
 import { answerDeliveryId } from "../core/items/questions-wake.ts";
@@ -12,7 +13,7 @@ import { checkScopeChange, parseScope, type RulingScope, type ScopeAuthority } f
 import type { Ctx } from "./app-ctx.ts";
 import { INLINE_ANSWER_FIELDS } from "./app-http.ts";
 import { follow } from "./app-relay.ts";
-import { heardOn, takenReply, unsettleable } from "./queue-actions.ts";
+import { closedReply, heardOn, takenReply, unsettleable } from "./queue-actions.ts";
 import { VIEW_KEY_ANSWER_FIELDS } from "./view-key.ts";
 
 export type AnswerIn = {
@@ -180,8 +181,12 @@ function stagedAnswer(ctx: Ctx, i: QuestionState, base: Answer, save: ToSave | u
  */
 function claimAnswer(ctx: Ctx, i: QuestionState, base: Answer, save: ToSave | undefined) {
 	const { d } = ctx;
-	const made: { claim?: Claim; lost?: Claim } = {};
+	const made: { claim?: Claim; lost?: Claim; gone?: true } = {};
 	d.store.tx(() => {
+		if (closedQuietly(d.store, i.id)) {
+			made.gone = true;
+			return;
+		}
 		// The ruling is saved only once the claim is won, in this same transaction.
 		const { staged, ruling, answer } = stagedAnswer(ctx, i, base, save);
 		const c = pageClaim(i, answer, ruling);
@@ -271,6 +276,7 @@ function answerNow(ctx: Ctx, id: string, body: AnswerIn, { by, inline, key, choi
 		deliveryId: answerDeliveryId(i.id),
 	};
 	const made = claimAnswer(ctx, i, base, wording.value);
+	if (made.gone) return closedReply;
 	if (!made.claim) return takenReply(made.lost?.owner ?? "");
 	return recordedReply(ctx, i, made.claim, {
 		by,

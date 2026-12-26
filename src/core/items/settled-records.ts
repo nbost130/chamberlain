@@ -27,7 +27,8 @@ export function isDecline(q: QuestionState): boolean {
 const closedAt = (q: QuestionState) => q.dismissal?.t ?? q.answer?.t ?? q.createdAt;
 
 function canMatch(q: QuestionState, ideaDeclineSince?: number): boolean {
-	if (q.status === "open") return false;
+	// A quiet close (replaced, or answered in its thread) is housekeeping, not a decision: it never settles or cools down anything.
+	if (q.status === "open" || q.dismissal?.quiet) return false;
 	const ideaLookup = q.kind === "idea" && ideaDeclineSince !== undefined;
 	if (ideaLookup && (q.status === "dismissed" || isDecline(q))) return Date.parse(closedAt(q)) >= ideaDeclineSince;
 	return q.status !== "dismissed";
