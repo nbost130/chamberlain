@@ -90,7 +90,7 @@ export async function main(argv: string[] = process.argv.slice(2)) {
 	const decisions = privateFile("decisions-thread");
 	const titled =
 		qs && decisions ? servers().find((x) => x.server.origin === qs.origin && has(x.adapter, "setTitle")) : undefined;
-	const keepTitle = TEST ? undefined : titleKeeperFor(titled, app.openCount, log);
+	const keepTitle = TEST ? undefined : titleKeeperFor(titled, app.openCount, log, app.reviewCount);
 	log("web-start", { host: cfg.host, port: server.port, test: TEST, title: keepTitle ? "live" : "fixed" });
 	// The address only: the links with the key on them are `chamberlain web link`, never this log.
 	console.log(
@@ -181,10 +181,11 @@ function titleKeeperFor(
 	titled: ServerAdapter | undefined,
 	openCount: Parameters<typeof titleKeeper>[0],
 	log: Logger,
+	reviewCount: () => number,
 ): (() => Promise<void>) | undefined {
 	const adapter = titled?.adapter;
 	if (!adapter || !has(adapter, "setTitle")) return undefined;
-	return titleKeeper(openCount, (title) => adapter.setTitle(title), log);
+	return titleKeeper(openCount, (title) => adapter.setTitle(title), log, reviewCount);
 }
 
 /** The page's recovery and mirror polls: each once now, then on its interval. A failure is logged and never stops the next. */

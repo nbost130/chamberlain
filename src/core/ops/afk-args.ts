@@ -1,7 +1,7 @@
 /** The arguments of `afk.ts hold`: reading them, and the checks that refuse a hold on a settled question. */
 
 import { principal, selfCommand } from "../config/config.ts";
-import { getQuestion } from "../items/questions.ts";
+import { getQuestion, isBlockingKind } from "../items/questions.ts";
 import { findSettled, refusalLines } from "../items/settled.ts";
 import type { Store } from "../store/store.ts";
 import { usageExit } from "./afk-exit.ts";
@@ -51,7 +51,10 @@ export function openQuestionOf(store: Store, item: string) {
 		usageExit(
 			`afk.ts hold: refused, ${item} is already answered (${queued.answer ? `"${queued.answer.label}"` : "on its card"}). Act on the answer; nothing waits on ${principal()}.`,
 		);
-	if (queued.kind === "idea") usageExit(`afk.ts hold: refused, ${item} is an idea: nothing waits on it.`);
+	if (!isBlockingKind(queued.kind))
+		usageExit(
+			`afk.ts hold: refused, ${item} is ${queued.kind === "idea" ? "an idea" : "a review of merged work"}: nothing waits on it.`,
+		);
 	return queued;
 }
 

@@ -59,6 +59,7 @@ export const KIND = f(
 		"product",
 		"ruling",
 		"idea",
+		"review",
 	),
 	"kind",
 );

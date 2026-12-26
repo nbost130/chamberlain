@@ -41,8 +41,21 @@ export const isSecretItem = (q: Pick<Question, "secret">): boolean => q.secret =
  */
 export function redactSecretFields<T extends SecretFields>(q: T): T {
 	if (!isSecretItem(q)) return q;
-	const { evidence: _evidence, blocks: _blocks, details: _details, risk: _risk, recommendation: _rec, ...rest } = q;
-	return { ...rest, title: SECRET_TITLE, context: SECRET_CONTEXT, options: [] } as unknown as T;
+	const {
+		evidence: _e,
+		blocks: _b,
+		details: _d,
+		risk: _r,
+		recommendation: _rec,
+		closesWith: _c,
+		...rest
+	} = q as T & {
+		closesWith?: unknown;
+	};
+	// A quiet close's note can name what it waited on: the dismissal keeps its time and its kind, never its words.
+	const dismissal = (rest as { dismissal?: { t: string; quiet?: true } }).dismissal;
+	const safeDismissal = dismissal ? { dismissal: { t: dismissal.t, ...(dismissal.quiet ? { quiet: true } : {}) } } : {};
+	return { ...rest, ...safeDismissal, title: SECRET_TITLE, context: SECRET_CONTEXT, options: [] } as unknown as T;
 }
 
 /**

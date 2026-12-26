@@ -10,10 +10,11 @@ import { type Recommendation, type RiskDeclaration, riskFlag } from "../../risk/
 import { ledgerEvents } from "../obs/ledger.ts";
 import type { RulingScope } from "../ops/rulings-scope.ts";
 import type { ClaimRecord, EvidenceRow, Item, RelayRecord, Store } from "../store/store.ts";
+import { dismissalOf, isBlockingKind, type Kind, type QuestionStatus, quietClose, statusOf } from "./question-kinds.ts";
 import type { Tradeoffs } from "./tradeoffs.ts";
 
-export type Kind = "only-you" | "product" | "ruling" | "idea";
-export const KINDS: Kind[] = ["only-you", "product", "ruling", "idea"];
+export { compatibleKinds, isBlockingKind, KINDS, type Kind } from "./question-kinds.ts";
+
 /**
  * `route: "thread"` sends this option straight to the item's thread, as its `relay` text, when the principal picks it with no
  * note; anything else goes to the Steward as an answer wake. Default "steward".
@@ -71,6 +72,10 @@ export type Question = {
 	 * src/core/items/card-hold.ts). The question is answered on that card, and closes when the card leaves its thread.
 	 */
 	cardRequest?: string;
+	/** The open questions this one replaced when filed (src/core/items/supersede.ts); they closed quietly, superseded by it. */
+	supersedes?: string[];
+	/** The pull request or issue (`owner/repo#n`) whose merge or close makes this question moot: the daemon then closes it quietly. */
+	closesWith?: { pr?: string; issue?: string };
 	createdAt: string;
 };
 
@@ -112,10 +117,10 @@ type Snooze = {
 	returned: boolean;
 };
 export type QuestionState = Question & {
-	status: "open" | "answered" | "answered-on-card" | "dismissed";
+	status: QuestionStatus;
 	answer?: Answer;
 	/** A dismissed item: "already handled / no longer needed", with the principal's optional note. Never an answer. */
-	dismissal?: { note?: string; t: string };
+	dismissal?: { note?: string; t: string; quiet?: true };
 	snooze?: Snooze;
 	delivered: boolean;
 	notNowAt?: string;
@@ -144,9 +149,9 @@ export const alwaysUrgent = (q: Pick<Question, "secret" | "tag" | "cardRequest" 
 	(typeof q.cardRequest === "string" && q.cardRequest !== "") ||
 	/^\s*(approval|secret)\s*$/i.test(q.tag ?? "") ||
 	riskFlag(q.risk).flagged;
-/** Pure: ideas default to silent; approvals, secrets, flagged risks and backend card pointers always take precedence. */
+/** Pure: ideas and post-merge reviews default to silent; approvals, secrets, flagged risks and backend card pointers always take precedence. */
 export const isUrgent = (q: Pick<Question, "kind" | "urgent" | "secret" | "tag" | "cardRequest" | "risk">): boolean =>
-	alwaysUrgent(q) || (q.kind !== "idea" && q.urgent !== false);
+	alwaysUrgent(q) || (isBlockingKind(q.kind) && q.urgent !== false);
 /** Every read and write exposes effective urgency, including ideas filed before they defaulted to silent. */
 function withUrgency(q: Question): Question {
 	if (!isUrgent(q)) return { ...q, urgent: false };
@@ -230,6 +235,7 @@ const SNOOZE_FIELDS = ["snoozedUntil", "snoozedAt", "snoozedKey", "snoozeReturne
 const withoutSnoozeFields = (q: Question): Question => {
 	const filed: Record<string, unknown> = { ...q };
 	for (const k of SNOOZE_FIELDS) delete filed[k];
+	delete filed.closedQuietly;
 	return filed as Question;
 };
 
@@ -244,13 +250,13 @@ function outcomeOf(
 	now: number,
 ): Pick<QuestionState, "status" | "answer" | "dismissal" | "snooze"> {
 	const dismissed = given?.kind === "dismissed";
+	const closed = quietClose(payload);
 	const snooze = answered ? undefined : snoozeOf(payload, now);
-	const status =
-		payload.answeredOnCard === true ? "answered-on-card" : dismissed ? "dismissed" : answered ? "answered" : "open";
+	const dismissal = dismissalOf(dismissed ? given : undefined, closed);
 	return {
-		status,
+		status: statusOf(payload, { dismissed: dismissed || closed !== undefined, answered }),
 		...(given && !dismissed ? { answer: given } : {}),
-		...(given && dismissed ? { dismissal: { ...(given.note ? { note: given.note } : {}), t: given.t } } : {}),
+		...(dismissal ? { dismissal } : {}),
 		...(snooze ? { snooze } : {}),
 	};
 }
@@ -295,7 +301,7 @@ function stateOf(
 ): QuestionState {
 	// Answered is the claim on its one wake (taken in the same transaction as the answer), or resolved.
 	const answered = claim !== undefined || i.status === "resolved";
-	const onCard = i.payload.answeredOnCard === true;
+	const onCard = i.payload.answeredOnCard === true || quietClose(i.payload) !== undefined;
 	const setAside = i.payload.notNowAt;
 	const outcome = relay?.outcome;
 	const sent =

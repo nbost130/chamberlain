@@ -48,3 +48,28 @@ test("a throwing rename is logged and retried", async () => {
 	expect(logged).toContain("title-error");
 	expect(logged).toContain("title-set");
 });
+
+test("the title names the open reviews after the waiting count, and leaves the suffix off at none", () => {
+	expect(decisionsTitle(2, 0)).toBe("Decisions · 2 waiting");
+	expect(decisionsTitle(2, 1)).toBe("Decisions · 2 waiting · 1 review");
+	expect(decisionsTitle(0, 25)).toBe("Decisions · clear · 25 reviews");
+});
+
+test("the keeper renames when only the review count changes", async () => {
+	let reviews = 0;
+	const calls: string[] = [];
+	const tick = titleKeeper(
+		() => 1,
+		async (t) => {
+			calls.push(t);
+			return "set";
+		},
+		() => {},
+		() => reviews,
+	);
+	await tick();
+	reviews = 3;
+	await tick();
+	await tick();
+	expect(calls).toEqual(["Decisions · 1 waiting", "Decisions · 1 waiting · 3 reviews"]);
+});

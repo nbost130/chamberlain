@@ -6,10 +6,12 @@ const KINDS = [
 	{ kind: "product", label: "PRODUCT REVIEW", filter: "Product", chip: "PRODUCT REVIEW" },
 	{ kind: "ruling", label: "SETS A RULING", filter: "Rulings", chip: "SETS A RULING" },
 	{ kind: "idea", label: "IDEAS FROM LEADS", filter: "Ideas", chip: "IDEA" },
+	// Work that already merged (the act-first PR review cards): nobody waits on it, so it has its own tab and is never counted as waiting.
+	{ kind: "review", label: "REVIEWS OF MERGED WORK", filter: "Reviews", chip: "REVIEW" },
 ];
-const DEFAULT_TAG = { "only-you": "Only you", product: "Review", ruling: "Ruling", idea: "Idea" };
+const DEFAULT_TAG = { "only-you": "Only you", product: "Review", ruling: "Ruling", idea: "Idea", review: "Merged" };
 const S = {
-	route: "queue", items: [], ideas: [], inForce: 0, unconfirmed: 0, testMode: false, filter: "all", ideaTab: false, sel: 0,
+	route: "queue", items: [], ideas: [], reviews: [], inForce: 0, unconfirmed: 0, testMode: false, filter: "all", sideTab: false, sel: 0,
 	pick: {}, note: {}, save: {}, wording: {}, scope: {}, editing: {}, busy: false, total: 0, done: 0,
 	// The batch review open before Accept all: per item, whether to save its ruling, the wording and the scope.
 	batch: undefined,
@@ -86,15 +88,15 @@ async function load(opts) {
 		} else {
 			const j = await api("/api/queue");
 			S.health = j.health; S.overhead = j.overhead;
-			Object.assign(S, { items: j.items, ideas: j.ideas || [], snoozed: j.snoozed || [], cards: j.cards || [], inForce: j.inForce, unconfirmed: j.unconfirmed, testMode: j.testMode });
+			Object.assign(S, { items: j.items, ideas: j.ideas || [], reviews: j.reviews || [], snoozed: j.snoozed || [], cards: j.cards || [], inForce: j.inForce, unconfirmed: j.unconfirmed, testMode: j.testMode });
 			scheduleReturn();
 			if (!S.total || S.items.length > S.total - S.done) { S.total = S.items.length + S.done; }
 			S.route = r.route;
 			if (r.id) {
-				const item = [...S.items, ...S.ideas, ...S.snoozed].find((i) => i.id === r.id);
+				const item = [...S.items, ...S.ideas, ...S.reviews, ...S.snoozed].find((i) => i.id === r.id);
 				if (item) {
-					S.ideaTab = item.kind === "idea";
-					if (!S.ideaTab && item.kind !== S.filter) S.filter = "all";
+					S.sideTab = item.kind === "idea" ? "ideas" : item.kind === "review" ? "reviews" : false;
+					if (!S.sideTab && item.kind !== S.filter) S.filter = "all";
 				}
 				const k = visible().findIndex((i) => i.id === r.id);
 				if (k >= 0) S.sel = k;
@@ -164,7 +166,7 @@ function scheduleReturn() {
 // A flagged risk declaration (the server's riskView, src/core/items/risk.ts) is always urgent too: the flag only ever adds urgency.
 const urgentOf = (i) => i.urgent !== false || i.secret === true || Boolean(i.cardRequest) || /^\s*(approval|secret)\s*$/i.test(i.tag || "") || Boolean(i.riskView?.flagged);
 const visible = () => {
-	if (S.ideaTab) return S.ideas;
+	if (S.sideTab) return S[S.sideTab];
 	const f = S.filter === "all" ? S.items : S.items.filter((i) => i.kind === S.filter);
 	// Urgent first, grouped in kind order, then the non-urgent ones (urgent: false) in kind order; the server ranks within each kind.
 	const byKind = (list) => KINDS.flatMap((k) => list.filter((i) => i.kind === k.kind));
@@ -189,12 +191,13 @@ function header() {
 		<div class="brand">${ICON.list}<b>Decisions</b><span class="pill">${n} waiting</span><span class="sub">${n ? `about ${mins} min to clear` : "nothing waiting"}</span>
 			<a class="rulings-link" href="/rulings" data-nav="/rulings">Rulings <span class="n">${S.inForce}</span></a></div>
 		<nav class="filters" aria-label="Decision lists">
-			<button type="button" data-list="waiting" aria-pressed="${!S.ideaTab}">Waiting ${n}</button>
-			<button type="button" data-list="ideas" aria-pressed="${S.ideaTab}">Ideas ${S.ideas.length}</button>
+			<button type="button" data-list="waiting" aria-pressed="${!S.sideTab}">Waiting ${n}</button>
+			<button type="button" data-list="ideas" aria-pressed="${S.sideTab === "ideas"}">Ideas ${S.ideas.length}</button>
+			<button type="button" data-list="reviews" aria-pressed="${S.sideTab === "reviews"}">Reviews ${S.reviews.length}</button>
 		</nav>
-		${S.ideaTab ? "" : `<nav class="filters" aria-label="Filter">
+		${S.sideTab ? "" : `<nav class="filters" aria-label="Filter">
 			<button type="button" data-filter="all" aria-pressed="${S.filter === "all"}">All ${n}</button>
-			${KINDS.filter((k) => k.kind !== "idea").map((k) => `<button type="button" data-filter="${k.kind}" aria-pressed="${S.filter === k.kind}">${k.filter} ${count(k.kind)}</button>`).join("")}
+			${KINDS.filter((k) => k.kind !== "idea" && k.kind !== "review").map((k) => `<button type="button" data-filter="${k.kind}" aria-pressed="${S.filter === k.kind}">${k.filter} ${count(k.kind)}</button>`).join("")}
 		</nav>`}
 		<div class="actions">
 			<button type="button" class="btn-primary" data-act="accept-all" ${batch ? "" : "disabled"}>Accept ${batch} recommendation${batch === 1 ? "" : "s"} <span class="k">Shift Enter</span></button>
@@ -204,7 +207,7 @@ function header() {
 
 function listHtml() {
 	const v = visible();
-	if (!v.length) return `<section class="list" aria-label="Queue"><div class="empty">${S.ideaTab ? "No ideas waiting." : "Nothing waiting on you.<br>New questions from the Steward land here."}</div>${snoozedHtml()}</section>`;
+	if (!v.length) return `<section class="list" aria-label="Queue"><div class="empty">${S.sideTab === "ideas" ? "No ideas waiting." : S.sideTab === "reviews" ? "No reviews open." : "Nothing waiting on you.<br>New questions from the Steward land here."}</div>${snoozedHtml()}</section>`;
 	let n = 0;
 	const rowHtml = (i) => {
 		const idx = n++;
@@ -263,7 +266,8 @@ function actionsHtml(i, settles, lead = "") {
 	return `<div class="item-actions" role="group" aria-label="Ways to handle this">${lead}${link}<button type="button" class="mini" data-act="snooze-panel" aria-expanded="${open}" title="Put it off until later; it returns on its own">Snooze</button>${direction}${dismiss}</div>${choices}`;
 }
 function snoozedHtml() {
-	const snoozed = S.snoozed.filter((i) => (i.kind === "idea") === S.ideaTab);
+	const sideKind = S.sideTab === "ideas" ? "idea" : S.sideTab === "reviews" ? "review" : undefined;
+	const snoozed = S.snoozed.filter((i) => (sideKind ? i.kind === sideKind : i.kind !== "idea" && i.kind !== "review"));
 	if (!snoozed.length) return "";
 	const row = (i) => `<div class="srow" data-snoozed="${esc(i.id)}"><span class="body"><span class="title">${esc(i.title)}</span><span class="meta"><span>${esc(i.thread)}</span><span>returns ${esc(when(i.snooze.until))}</span></span></span>
 		<span class="sact">${threadHref(i) ? `<a class="mini" href="${esc(threadHref(i))}">Open thread</a>` : ""}<button type="button" class="mini" data-act="unsnooze" data-id="${esc(i.id)}">Un-snooze</button></span></div>`;
@@ -397,8 +401,8 @@ function detailHtml() {
 	const kind = KINDS.find((k) => k.kind === i.kind);
 	// The thread link lives in the row of buttons along the bottom (actionsHtml); with no link, the crumbs say where the thread is.
 	const link = threadHref(i) ? "" : `<span class="open">${esc(i.server)} · ${esc(i.threadId || "")}</span>`;
-	const done = S.ideaTab ? 0 : S.done;
-	const pos = done + S.sel + 1, total = S.ideaTab ? v.length : S.total || v.length;
+	const done = S.sideTab ? 0 : S.done;
+	const pos = done + S.sel + 1, total = S.sideTab ? v.length : S.total || v.length;
 	const mtop = `<div class="mtop"><a href="/" data-nav="/" aria-label="Back to decisions">${ICON.back}</a><span class="pos">${S.sel + 1} of ${v.length}</span><div class="bar" aria-hidden="true">${Array.from({ length: Math.min(total, 12) }, (_, k) => `<span class="${k < S.done ? "done" : k === pos - 1 ? "here" : ""}"></span>`).join("")}</div></div>`;
 	const head = `<div class="crumbs"><span class="chip ${i.kind}">${kind.chip}</span>${riskChipHtml(i)}<span>${esc(i.thread)}</span><span>${agoLong(i.createdAt)}</span>${i.blocks ? `<span>${esc(i.blocks)}</span>` : ""}${link}</div>
 		<div class="headline"><h1>${esc(i.title)}</h1>${i.context ? contextHtml(i.context) : ""}${!i.secret && i.details ? `<details class="technical-details"><summary>Details</summary><pre>\n${esc(i.details)}</pre></details>` : ""}</div>`;
@@ -446,7 +450,7 @@ async function answerCurrent() {
 		const body = { choice: defaultPick(i), note: S.note[i.id] || undefined, saveRuling: Boolean(S.save[i.id]) };
 		if (S.save[i.id]) { body.rulingWording = S.wording[i.id] ?? i.proposedRuling; body.rulingScope = scopeOf(i); }
 		const r = await api(`/api/items/${encodeURIComponent(i.id)}/answer`, body);
-		if (!S.ideaTab) S.done++;
+		if (!S.sideTab) S.done++;
 		toast(`Answered “${i.title}”${r.ruling ? `, and saved ruling ${r.ruling} (${scopeLabel(r.scope ?? "steward")})` : ""}. ${r.to === "thread" ? "It goes straight to its thread." : "Recorded; the wake to the Steward is queued."}`);
 		const onItem = S.route === "item";
 		S.busy = false;
@@ -475,7 +479,7 @@ async function settleCurrent(kind) {
 	try {
 		await api(`/api/items/${encodeURIComponent(i.id)}/${kind}`, { note: note || undefined });
 		delete S.note[i.id];
-		if (!S.ideaTab) S.done++;
+		if (!S.sideTab) S.done++;
 		toast(kind === "direction" ? `Direction sent on “${i.title}”. The Steward reads your note; no option was chosen.` : `Dismissed “${i.title}”. It is off the queue and nothing was answered.`);
 		await afterSettle(S.route === "item");
 	} catch (e) { S.busy = false; failed(e); }
@@ -515,7 +519,7 @@ function acceptAll() {
 	render();
 	document.getElementById("batch")?.querySelector("button")?.focus();
 }
-const batchItems = () => (S.batch ? S.batch.ids.map((id) => S.items.find((i) => i.id === id)).filter(Boolean) : []);
+const batchItems = () => (S.batch ? S.batch.ids.map((id) => [...S.items, ...S.ideas, ...S.reviews].find((i) => i.id === id)).filter(Boolean) : []);
 function batchRowHtml(i) {
 	const b = S.batch;
 	const pick = i.options[Number.isInteger(i.recommended) ? i.recommended : 0];
@@ -546,7 +550,7 @@ async function batchGo() {
 	S.busy = true;
 	try {
 		const r = await api("/api/accept-all", { ids: b.ids, ...(Object.keys(rulings).length ? { rulings } : {}) });
-		S.done += r.answered.length;
+		S.done += r.answered.filter((id) => S.items.some((i) => i.id === id)).length;
 		S.batch = undefined;
 		const saved = Object.keys(rulings).filter((id) => r.answered.includes(id)).length;
 		toast(`Accepted ${r.answered.length}.${saved ? ` Saved ${saved} ruling${saved === 1 ? "" : "s"}.` : ""}${r.skipped.length ? ` Left ${r.skipped.length} for you.` : ""}`);
@@ -578,7 +582,7 @@ function cardHtml(c) {
 		${cardDismiss(c)}${armed ? '<div class="from">This is an approval: it needs this second tap, which expires in a minute. Changing the option cancels it.</div>' : ""}</article>`;
 }
 function cardsHtml() {
-	if (S.ideaTab) return "";
+	if (S.sideTab) return "";
 	if (!S.cards.length) return "";
 	return `<section class="cards" aria-label="Waiting in threads"><div class="group"><span class="dot"></span>WAITING IN THREADS · ${S.cards.length}<button type="button" class="linkbtn" data-cact="refresh">Refresh</button></div>${S.cards.map(cardHtml).join("")}</section>`;
 }
@@ -710,7 +714,7 @@ app.addEventListener("click", (ev) => {
 		return;
 	}
 	if (t.dataset.filter) { S.filter = t.dataset.filter; S.sel = 0; render(); return; }
-	if (t.dataset.list) { S.ideaTab = t.dataset.list === "ideas"; S.sel = 0; render(); return; }
+	if (t.dataset.list) { S.sideTab = t.dataset.list === "ideas" ? "ideas" : t.dataset.list === "reviews" ? "reviews" : false; S.sel = 0; render(); return; }
 	if (t.dataset.rfilter) { S.rfilter = t.dataset.rfilter; S.rsel = 0; render(); return; }
 	if (t.dataset.rsel !== undefined) { S.rsel = Number(t.dataset.rsel); render(); if (matchMedia("(max-width: 760px)").matches) document.querySelector(".raside")?.scrollIntoView({ behavior: "smooth" }); return; }
 	if (t.dataset.ract) { rulingAct(t.dataset.ract); return; }

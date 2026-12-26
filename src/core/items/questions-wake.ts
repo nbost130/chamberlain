@@ -8,6 +8,7 @@ import type { Store } from "../store/store.ts";
 import {
 	type Answer,
 	type AnswerKind,
+	isBlockingKind,
 	isUrgent,
 	type Kind,
 	QUEUE,
@@ -16,7 +17,7 @@ import {
 } from "./questions.ts";
 import { redactSecretFields } from "./secret-fields.ts";
 
-const KIND_RANK: Record<Kind, number> = { "only-you": 0, product: 1, ruling: 2, idea: 3 };
+const KIND_RANK: Record<Kind, number> = { "only-you": 0, product: 1, ruling: 2, idea: 3, review: 4 };
 /** How many threads an item holds up, read from its blocks text ("blocks 3 threads", "holds 2 PRs"). */
 const blockWeight = (blocks?: string) => (blocks ? Number(blocks.match(/\d+/)?.[0] ?? 1) || 1 : 0);
 
@@ -47,10 +48,14 @@ export const snoozed = (items: Iterable<QuestionState>): QuestionState[] =>
 			(a, b) => (a.snooze?.until ?? "").localeCompare(b.snooze?.until ?? "") || a.createdAt.localeCompare(b.createdAt),
 		);
 
-/** Pure: the open list as the two lists a page shows: ideas have their own and never wait. */
-export const splitIdeas = <T extends { kind: Kind }>(open: readonly T[]) => ({
-	items: open.filter((i) => i.kind !== "idea"),
+/**
+ * Pure: the open list as the three lists a page shows. The decisions somebody waits on are `items`; ideas and post-merge reviews
+ * (kind `review`) each have their own list and never wait, so they are never counted as waiting.
+ */
+export const splitQueue = <T extends { kind: Kind }>(open: readonly T[]) => ({
+	items: open.filter((i) => isBlockingKind(i.kind)),
 	ideas: open.filter((i) => i.kind === "idea"),
+	reviews: open.filter((i) => i.kind === "review"),
 });
 
 /** Pure: what "Accept all recommendations" may answer. Never an only-you item, a secret, or one with no recommendation. */

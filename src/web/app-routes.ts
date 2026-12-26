@@ -9,7 +9,7 @@ import {
 	sessionOf,
 } from "../core/challenge.ts";
 import { type KeyUsed, notNow, type QuestionState } from "../core/items/questions.ts";
-import { ranked, snoozed, splitIdeas } from "../core/items/questions-wake.ts";
+import { ranked, snoozed, splitQueue } from "../core/items/questions-wake.ts";
 import { readRulings } from "../core/ops/rulings.ts";
 import { inForceNow } from "../core/ops/rulings-read.ts";
 import { overheadView } from "../core/overhead/format.ts";
@@ -53,7 +53,7 @@ function queueResponse(ctx: Ctx): Response {
 	const list = readRulings(d.store);
 	const health = readHealth(d.store);
 	return json({
-		...splitIdeas(ranked(states).map((i) => view(d, i))),
+		...splitQueue(ranked(states).map((i) => view(d, i))),
 		snoozed: later,
 		cards: (d.mirror?.list() ?? []).map((c) => cardView(d, c)),
 		unreachable: d.mirror?.unreachable?.() ?? [],
