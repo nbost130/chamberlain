@@ -60,13 +60,20 @@ describe("chamberlain note receipts (#222)", () => {
 		}
 	});
 
-	test("a dead-lettered repeat names the retry for its own id; a cancelled one says nothing sends it under this id", () => {
-		const dead = givenUpText("note:abc", "dead_letter", "chamberlain wakes");
+	test("a given-up receipt asks for a look at the Steward's thread, and a dead letter names the retry for the wake that carries it", () => {
+		const dead = givenUpText("note:abc", "dead_letter", "note:abc", "chamberlain wakes");
+		expect(dead).toContain("not confirmed delivered");
+		expect(dead).toContain("Look at the Steward's thread first");
 		expect(dead).toContain("`chamberlain wakes retry note:abc`");
 		expect(dead).toContain("t3_thread_send");
-		const cancelled = givenUpText("note:abc", "cancelled", "chamberlain wakes");
-		expect(cancelled).toContain("cancelled: it did not reach the Steward");
+		// Carried in a digest or claimed by a fresh wake, the retry names that wake: `wakes` finds it by its own id.
+		const inDigest = givenUpText("note:abc", "dead_letter", "digest:1", "chamberlain wakes");
+		expect(inDigest).toContain("(in wake digest:1)");
+		expect(inDigest).toContain("`chamberlain wakes retry digest:1`");
+		const cancelled = givenUpText("note:abc", "cancelled", "note:abc", "chamberlain wakes");
+		expect(cancelled).toContain("cancelled: it was not confirmed delivered");
+		expect(cancelled).toContain("Look at the Steward's thread first");
 		expect(cancelled).not.toContain("retry");
-		expect(cancelled).toContain("t3_thread_send");
+		expect(cancelled).not.toContain("did not reach");
 	});
 });

@@ -24,13 +24,14 @@ const FROM_MAX_CHARS = 120;
 
 export type Note = { from: string; text: string; thread?: string; server?: string };
 /**
- * Where the earlier copy of a repeated note stands: held for the next digest, or its row's outbox status. held, pending and delivered are on
- * their way or arrived; cancelled and dead_letter were given up and did not reach the Steward (see `noteGivenUp`).
+ * Where the earlier copy of a repeated note stands: held for the next digest, or the outbox status of the wake that carries it. held, pending
+ * and delivered are on their way or arrived; cancelled and dead_letter were given up without a confirmed delivery (see `noteGivenUp`).
  */
 export type NoteState = "held" | OutboxStatus;
 export type NoteResult =
 	| { ok: true; deliveryId: string; status: "held" }
-	| { ok: true; deliveryId: string; status: "known"; state: NoteState }
+	/** `carrier`: the delivery id of the wake that carries it (its own, a digest's, or a fresh wake's that claimed it), the id `wakes` takes. */
+	| { ok: true; deliveryId: string; status: "known"; state: NoteState; carrier?: string }
 	| { ok: false; code: 2 | 3; error: string };
 
 /** Pure: a note's delivery id, from what it says and who sent it, so the same note sent twice is one wake. */
@@ -40,7 +41,7 @@ export const noteDeliveryId = (n: Note): string =>
 		.digest("hex")
 		.slice(0, 16)}`;
 
-/** Pure: whether a repeated note's earlier copy was given up (cancelled, or dead-lettered and not retried), so the report did not get through. */
+/** Pure: whether a repeated note's earlier copy was given up (cancelled, or dead-lettered and not retried) without a confirmed delivery. */
 export const noteGivenUp = (state: NoteState): state is "cancelled" | "dead_letter" =>
 	state === "cancelled" || state === "dead_letter";
 
@@ -65,6 +66,19 @@ function daemonLive(store: Store, now: number): boolean {
 	const beat = store.state.get("heartbeat") as { t?: unknown } | undefined;
 	const t = typeof beat?.t === "string" ? Date.parse(beat.t) : Number.NaN;
 	return Number.isFinite(t) && now - t <= DAEMON_STALE_MS && t - now <= HEARTBEAT_SKEW_MS;
+}
+
+/**
+ * How far an already-known note got: the row that carries it (its own, or a digest's); else the wake of an unanswered fresh command that
+ * claimed it, which keeps it out of every later digest; else its tombstone once retention pruned the row. None of them: it is still held.
+ */
+function earlierCopy(store: Store, id: string): { state: NoteState; carrier?: string } {
+	const row = store.wakes.find(id);
+	if (row) return { state: row.status, carrier: row.deliveryId };
+	const claim = store.fresh.unresolved().find((c) => c.newsIds.includes(id));
+	const claimed = claim && store.wakes.status(claim.deliveryId);
+	if (claim && claimed) return { state: claimed, carrier: claim.deliveryId };
+	return { state: store.wakes.status(id) ?? "held" };
 }
 
 /** Holds one note for the Steward. Refuses a malformed note (code 2) and a store no live daemon reads (code 3), writing nothing. */
@@ -93,8 +107,5 @@ export function queueNote(store: Store, raw: Note, now = Date.now()): NoteResult
 	const outbox = createOutbox({ store, log: () => {}, now: () => now });
 	const meta = { kind: "note", ...(n.thread ? { thread: n.thread } : {}) };
 	if (outbox.deliver(message, deliveryId, meta) === "queued") return { ok: true, deliveryId, status: "held" };
-	// Already known: the row under this id (its own, or a digest that carries it), or its tombstone once pruned, says how far it got; neither
-	// means it is still held.
-	const state: NoteState = store.wakes.status(deliveryId) ?? "held";
-	return { ok: true, deliveryId, status: "known", state };
+	return { ok: true, deliveryId, status: "known", ...earlierCopy(store, deliveryId) };
 }

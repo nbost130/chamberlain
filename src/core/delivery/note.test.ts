@@ -65,7 +65,7 @@ describe("chamberlain note", () => {
 		const repeat = (store: Store) => queueNote(store, NOTE, now + MIN);
 
 		const pending = sentOnce();
-		expect(repeat(pending.store)).toEqual({ ok: true, deliveryId: id, status: "known", state: "pending" });
+		expect(repeat(pending.store)).toEqual({ ok: true, deliveryId: id, status: "known", state: "pending", carrier: id });
 
 		const delivered = sentOnce();
 		expect(delivered.store.wakes.finish(delivered.row.id, "delivered", now)).toBe(true);
@@ -120,7 +120,37 @@ describe("chamberlain note", () => {
 		);
 		expect(row?.members).toHaveLength(2);
 		expect(store.wakes.cancel("digest:1", now)).toBe("pending");
-		expect(queueNote(store, NOTE, now)).toMatchObject({ status: "known", state: "cancelled" });
+		expect(queueNote(store, NOTE, now)).toMatchObject({ status: "known", state: "cancelled", carrier: "digest:1" });
+	});
+
+	test("a note claimed by an unanswered fresh wake reports that wake's state and names it, so a cancelled carrier exits as given up", () => {
+		const now = 1_800_000_000_000;
+		const id = noteDeliveryId(NOTE);
+		const claimedBy = (end?: "cancel" | "dead_letter" | "rejected") => {
+			const store = memStore();
+			beat(store, now);
+			queueNote(store, NOTE, now);
+			store.wakes.enqueue({ deliveryId: "w", message: "wake", queuedAt: now });
+			store.fresh.mint({
+				commandId: "w#1",
+				deliveryId: "w",
+				seq: 1,
+				threadId: "t",
+				gen: 1,
+				text: "x",
+				newsIds: [id],
+				createdAt: now,
+			});
+			if (end === "cancel") store.wakes.cancel("w", now);
+			if (end === "dead_letter") store.wakes.finish(store.wakes.find("w")!.id, "dead_letter", now);
+			if (end === "rejected") store.fresh.record("w#1", "rejected", now, now);
+			return queueNote(store, NOTE, now + MIN);
+		};
+		expect(claimedBy()).toEqual({ ok: true, deliveryId: id, status: "known", state: "pending", carrier: "w" });
+		expect(claimedBy("cancel")).toMatchObject({ status: "known", state: "cancelled", carrier: "w" });
+		expect(claimedBy("dead_letter")).toMatchObject({ status: "known", state: "dead_letter", carrier: "w" });
+		// A proven rejection releases the claim: the note is held again for the next digest.
+		expect(claimedBy("rejected")).toMatchObject({ status: "known", state: "held" });
 	});
 
 	test("a note cannot close its fence early", () => {

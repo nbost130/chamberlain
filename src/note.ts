@@ -8,8 +8,8 @@
  * Steward gets it in its next digest instead of as one more queued turn. It runs on the Steward's machine, against the daemon's state
  * directory; from another machine run it there over ssh.
  * Prints the delivery id. Exits 0 held, or the same note was sent before and is held, pending or delivered; 2 usage or a malformed note; 3 no
- * live daemon here (or a database from a newer Chamberlain); 4 a state directory that is not private; 5 the same note was sent before and given up (cancelled, or dead-lettered), so it did not reach the Steward and is not
- * sent again under this id.
+ * live daemon here (or a database from a newer Chamberlain); 4 a state directory that is not private; 5 the same note was sent before and
+ * given up (cancelled, or dead-lettered) without a confirmed delivery, and is not sent again under this id.
  */
 import { parseArgs } from "node:util";
 import { selfCommand } from "./core/config/config.ts";
@@ -30,15 +30,21 @@ const ON_ITS_WAY: Record<Exclude<NoteState, "cancelled" | "dead_letter">, string
 	delivered: "delivered to the Steward",
 };
 
-/** Pure: why a repeated note whose earlier copy was given up did not get through, and what to do instead. */
+/**
+ * Pure: what a repeated note whose earlier copy was given up says. Neither state proves the note never arrived (a reply lost after T3 took it
+ * looks the same), so it asks for a look at the Steward's thread first. `carrier` is the wake that carries it, the id `wakes retry` takes.
+ */
 export function givenUpText(
 	deliveryId: string,
 	state: "cancelled" | "dead_letter",
+	carrier = deliveryId,
 	wakes = selfCommand("wakes"),
 ): string {
+	const inWake = carrier === deliveryId ? "" : ` (in wake ${carrier})`;
+	const look = "Look at the Steward's thread first: it may have arrived.";
 	return state === "dead_letter"
-		? `note: ${deliveryId} was sent before and dead-lettered: its attempts ran out without a confirmed delivery, and it is not sent again on its own. Look at the Steward's thread first (it may have arrived); if it did not, run \`${wakes} retry ${deliveryId}\`, or send the report with t3_thread_send.`
-		: `note: ${deliveryId} was sent before and cancelled: it did not reach the Steward, and nothing sends it again under this id. Send the report with t3_thread_send, or reword it so it is a new note.`;
+		? `note: ${deliveryId} was sent before and dead-lettered${inWake}: it was not confirmed delivered, and nothing sends it again on its own. ${look} If it did not, run \`${wakes} retry ${carrier}\` (it refuses a wake too large to send), or send the report with t3_thread_send.`
+		: `note: ${deliveryId} was sent before and cancelled${inWake}: it was not confirmed delivered, and nothing sends it again under this id. ${look} If it did not, send the report with t3_thread_send, or reword it so it is a new note.`;
 }
 
 const USAGE = "usage: note --from <thread title> [--thread <thread id>] [--server <name>] '<text>' | -";
@@ -88,7 +94,7 @@ export async function main(argv: string[] = process.argv.slice(2)) {
 			return;
 		}
 		if (noteGivenUp(r.state)) {
-			console.error(givenUpText(r.deliveryId, r.state));
+			console.error(givenUpText(r.deliveryId, r.state, r.carrier));
 			process.exitCode = EXIT_GIVEN_UP;
 			return;
 		}
