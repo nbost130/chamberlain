@@ -10,7 +10,7 @@
         "jscpd": "5.4.2",
         "knip": "6.44.2",
         "lefthook": "2.2.2",
-        "plumline": "github:nbost130/plumbline#v0.1.6",
+        "plumline": "github:nbost130/plumbline#v0.1.8",
         "typescript": "^7.0.2",
       },
     },
@@ -232,7 +232,7 @@
 
     "picomatch": ["picomatch@4.0.7", "", {}, "sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA=="],
 
-    "plumline": ["plumline@github:nbost130/plumbline#042b3ca", { "bin": { "plumbline": "src/cli.ts", "plumline": "src/cli.ts" } }, "nbost130-plumbline-042b3ca", "sha512-qVomi1TsVcgXtMeribQnRi90pDBGx1AlD8z4SycVD+h8dOAyMduSl5XBy5lY79z/y48bFdg2ocSRrhAbke09bg=="],
+    "plumline": ["plumline@github:nbost130/plumbline#28c58f7", { "bin": { "plumbline": "src/cli.ts", "plumline": "src/cli.ts" } }, "nbost130-plumbline-28c58f7", "sha512-lxJmh0o8/+3B7OnjeuPvjuQCX+oXKQgu0rgqRLBW3kBkRnGnZAqVpw6JIApKvDSVb/UpbNOpAGQlCYJGvjPV3w=="],
 
     "resolve-pkg-maps": ["resolve-pkg-maps@1.0.0", "", {}, "sha512-seS2Tj26TBVOC2NIc2rOe2y2ZO7efxITtLZcGSOnHHNOQ7CkiUBfw0Iw2ck6xkIhPwLhKNLS8BO+hEpngQlqzw=="],
 
