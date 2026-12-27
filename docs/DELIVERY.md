@@ -35,7 +35,10 @@ chamberlain note --from "<your thread's title>" --thread <your thread id> - < re
 ```
 
 The note is held (kind `note`): an idle Steward gets it at once, a busy one gets it in its next digest, each note its own item and never
-folded into another. Its delivery id is made from the sender and the text, so the same note sent twice is one wake. Run it on the Steward's
+folded into another. Its delivery id is made from the sender and the text, so the same note sent twice is one wake. A repeat is never sent
+again under that id, and its receipt says how far the first copy got: held, pending or delivered exits 0; cancelled or dead-lettered exits
+5, because that report was not confirmed delivered. Neither proves it never arrived, so check the Steward's thread first; if it did not,
+retry a dead letter with `chamberlain wakes retry <id>` (the receipt names the wake that carries it), or send the report with `t3_thread_send`. Run it on the Steward's
 machine, where the daemon reads the database; from another machine, over ssh. It refuses (exit 3) when no daemon has beaten in that
 state directory in the last five minutes, because a note written where no daemon reads would never go: send it with `t3_thread_send` then.
 A note is at most 8000 characters and must fit the relay's 24,000-byte bound once UTF-8 encoded, with room for a Steward switch's transfer

@@ -81,6 +81,10 @@ const findWake = (c: Db, id: string) => {
 	);
 	return r ? toOutboxRow(c, r) : undefined;
 };
+/** The status of the row an id belongs to, or the outcome its tombstone kept once retention pruned that row. */
+const wakeStatus = (c: Db, id: string): OutboxStatus | undefined =>
+	findWake(c, id)?.status ??
+	(c.one("SELECT outcome FROM wake_tombstones WHERE delivery_id = ?", id)?.outcome as OutboxStatus | undefined);
 /** Inserts a row and binds its members, inside the caller's transaction. */
 export function insertRow(c: Db, w: WakeRow & { folded?: number }, members: HeldItem[]): number {
 	const id = c.run(
@@ -239,10 +243,8 @@ export const makeWakes = (c: Db, claims: Claims): Store["wakes"] => ({
 		const r = c.one("SELECT * FROM outbox WHERE id = ?", id);
 		return r ? toOutboxRow(c, r) : undefined;
 	},
-	isDelivered: (id) =>
-		(findWake(c, id)?.status ??
-			(c.one("SELECT outcome FROM wake_tombstones WHERE delivery_id = ?", id)?.outcome as string | undefined)) ===
-		"delivered",
+	status: (id) => wakeStatus(c, id),
+	isDelivered: (id) => wakeStatus(c, id) === "delivered",
 	known: (id) => knownWake(c, id),
 	beginAttempt: (id, now, expectGen) => beginAttemptRow(c, id, now, expectGen),
 	refundAttempt: (id) => {

@@ -8,6 +8,7 @@ import { TRANSFER_WRAP_RESERVE_BYTES } from "../decide/hold-digest-batch.ts";
 import { noteWakeText } from "../messages.ts";
 import { exceedsEncodedCap, TRANSFER_DIGEST_MAX_BYTES } from "../steward/steward-types.ts";
 import type { Store } from "../store/store.ts";
+import type { OutboxStatus } from "../store/store-wakes.ts";
 import { createOutbox } from "./deliver.ts";
 
 /** The longest note body, in characters. A longer report belongs in a file the note names. */
@@ -22,8 +23,18 @@ const TOKEN = /^[A-Za-z0-9._:%@/-]{1,200}$/;
 const FROM_MAX_CHARS = 120;
 
 export type Note = { from: string; text: string; thread?: string; server?: string };
+/**
+ * Where the earlier copy of a repeated note stands: held for the next digest, or the outbox status of the wake that carries it. held, pending
+ * and delivered are on their way or arrived; cancelled and dead_letter were given up without a confirmed delivery (see `noteGivenUp`).
+ */
+export type NoteState = "held" | OutboxStatus;
 export type NoteResult =
-	| { ok: true; deliveryId: string; status: "held" | "known" }
+	| { ok: true; deliveryId: string; status: "held" }
+	/**
+	 * `carrier`: the delivery id of the wake that carries it (its own, a digest's, or a fresh wake's that claimed it): the id `wakes` takes while
+	 * that row lasts. Absent once retention pruned the note's own row; a pruned carrier of a claim is named for the record only.
+	 */
+	| { ok: true; deliveryId: string; status: "known"; state: NoteState; carrier?: string }
 	| { ok: false; code: 2 | 3; error: string };
 
 /** Pure: a note's delivery id, from what it says and who sent it, so the same note sent twice is one wake. */
@@ -32,6 +43,10 @@ export const noteDeliveryId = (n: Note): string =>
 		.update([n.from, n.server ?? "", n.thread ?? "", n.text].join("\u0000"))
 		.digest("hex")
 		.slice(0, 16)}`;
+
+/** Pure: whether a repeated note's earlier copy was given up (cancelled, or dead-lettered and not retried) without a confirmed delivery. */
+export const noteGivenUp = (state: NoteState): state is "cancelled" | "dead_letter" =>
+	state === "cancelled" || state === "dead_letter";
 
 /** The first thing wrong with a note, or undefined. */
 function noteProblem(n: Note): string | undefined {
@@ -54,6 +69,23 @@ function daemonLive(store: Store, now: number): boolean {
 	const beat = store.state.get("heartbeat") as { t?: unknown } | undefined;
 	const t = typeof beat?.t === "string" ? Date.parse(beat.t) : Number.NaN;
 	return Number.isFinite(t) && now - t <= DAEMON_STALE_MS && t - now <= HEARTBEAT_SKEW_MS;
+}
+
+/**
+ * How far an already-known note got: the row that carries it (its own, or a digest's); else the wake of an unanswered fresh command that
+ * claimed it, which keeps it out of every later digest; else its tombstone once retention pruned the row. None of them: it is still held.
+ * One transaction (it takes the write lock), so a rejection that releases the claim and dead-letters its wake in one commit is read either
+ * wholly before or wholly after, never as the old claim with the new status.
+ */
+function earlierCopy(store: Store, id: string): { state: NoteState; carrier?: string } {
+	return store.tx(() => {
+		const row = store.wakes.find(id);
+		if (row) return { state: row.status, carrier: row.deliveryId };
+		const claim = store.fresh.unresolved().find((c) => c.newsIds.includes(id));
+		const claimed = claim && store.wakes.status(claim.deliveryId);
+		if (claim && claimed) return { state: claimed, carrier: claim.deliveryId };
+		return { state: store.wakes.status(id) ?? "held" };
+	});
 }
 
 /** Holds one note for the Steward. Refuses a malformed note (code 2) and a store no live daemon reads (code 3), writing nothing. */
@@ -81,6 +113,6 @@ export function queueNote(store: Store, raw: Note, now = Date.now()): NoteResult
 		};
 	const outbox = createOutbox({ store, log: () => {}, now: () => now });
 	const meta = { kind: "note", ...(n.thread ? { thread: n.thread } : {}) };
-	const status = outbox.deliver(message, deliveryId, meta);
-	return { ok: true, deliveryId, status: status === "queued" ? "held" : "known" };
+	if (outbox.deliver(message, deliveryId, meta) === "queued") return { ok: true, deliveryId, status: "held" };
+	return { ok: true, deliveryId, status: "known", ...earlierCopy(store, deliveryId) };
 }
