@@ -66,7 +66,7 @@ export const COMMANDS = {
 	compat: "src/adapters/t3/compat.ts",
 	"queue-waits": "src/adapters/t3/queue-waits.ts",
 	"switch-steward": "src/adapters/t3/switch-steward.ts",
-	steward: "src/core/steward/steward-switch.ts",
+	steward: "src/adapters/t3/steward-cli.ts",
 	"synthetic-wake": "src/adapters/t3/synthetic-wake.ts",
 	"prepare-pr": "src/prepare-pr.ts",
 	mail: "src/modules/mail/cli.ts",
