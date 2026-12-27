@@ -398,7 +398,7 @@ built in (`idleThreadsWake`, `src/core/messages.ts`); it is not a ruling and nee
 | `enabled` | `true` | `false` turns the check off. |
 | `intervalMinutes` | `15` | A positive number of minutes between runs. The housekeeping tick is once a minute, so a run starts within a minute of when it is due. |
 | `thresholdMinutes` | `5` | A positive number of minutes a thread must have been idle. The default was 30 before the Steward was told to move every idle thread forward; raise it to make the check quieter. |
-| `maxThreads` | `10` | The most NEW threads one wake lists, asks first, then the longest idle; the rest are listed on a later run. A thread already reported never counts as new. |
+| `maxThreads` | `10` | The most NEW threads one wake lists, asks first, then the longest idle; the rest are listed on a later run. A thread already reported never counts as new. A list too long for one wake (the relay's 24,000-byte bound) is sent as several, marked `part 1 of N`. |
 | `repeatHours` | `2` | Hours between re-notifies of the same still-open idle finding (same last-message key). |
 
 A key it does not know is refused. A configured check cannot be named `idle-parents`. The check reads each candidate thread's last

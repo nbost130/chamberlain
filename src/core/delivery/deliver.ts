@@ -129,31 +129,38 @@ export function createOutbox(d: OutboxDeps) {
 	 * The one way a wake enters the outbox. `decide` runs inside the transaction that writes the wake's row: it records whatever made the
 	 * wake necessary and returns the wake, or nothing. Both commit together or neither does, so a notification is never recorded as sent
 	 * without its wake. An id that is already known (pending, held, delivered, dead-lettered or cancelled) writes nothing more.
+	 * A wake split into parts is returned as a list: every part commits with the decision.
 	 */
-	function commit(decide: () => WakeDraft | undefined): Committed {
-		const out = store.tx((): { kind: "none" } | { kind: Exclude<Committed, "none">; wake: WakeDraft } => {
-			const wake = decide();
-			if (!wake) return { kind: "none" };
+	function commit(decide: () => WakeDraft | readonly WakeDraft[] | undefined): Committed {
+		const out = store.tx(() => {
+			const decided = decide();
+			const wakes = decided === undefined ? [] : [decided].flat();
+			if (!wakes.length) return [];
 			// A kill here leaves neither the decision nor the wake: they are one transaction.
 			crashPoint("notified");
-			if (d.dry) return { kind: "dry", wake };
-			const row = {
-				deliveryId: wake.deliveryId,
-				message: wake.message,
-				queuedAt: d.now?.() ?? Date.now(),
-				...wake.meta,
-			};
-			return {
-				kind: (holdable(wake.meta) || wake.meta?.parked ? store.wakes.hold(row) : store.wakes.enqueue(row))
-					? "queued"
-					: "known",
-				wake,
-			};
+			return wakes.map(write);
 		});
-		if (out.kind === "none") return "none";
-		const { deliveryId, message, meta } = out.wake;
-		if (out.kind === "dry") d.log("dry", { deliveryId, message });
-		else if (out.kind === "known") d.log("deliver-already-queued", { deliveryId });
+		for (const written of out) announce(written);
+		return out.find((w) => w.kind !== "known")?.kind ?? out[0]?.kind ?? "none";
+	}
+	type Written = { kind: Exclude<Committed, "none">; draft: WakeDraft };
+	/** Writes one wake's row, inside `commit`'s transaction. */
+	function write(wake: WakeDraft): Written {
+		if (d.dry) return { kind: "dry", draft: wake };
+		const row = {
+			deliveryId: wake.deliveryId,
+			message: wake.message,
+			queuedAt: d.now?.() ?? Date.now(),
+			...wake.meta,
+		};
+		const held = holdable(wake.meta) || wake.meta?.parked;
+		return { kind: (held ? store.wakes.hold(row) : store.wakes.enqueue(row)) ? "queued" : "known", draft: wake };
+	}
+	/** Logs one written wake, after its transaction committed. */
+	function announce({ kind, draft }: Written): void {
+		const { deliveryId, message, meta } = draft;
+		if (kind === "dry") d.log("dry", { deliveryId, message });
+		else if (kind === "known") d.log("deliver-already-queued", { deliveryId });
 		else {
 			crashPoint("enqueued");
 			// A card held for the principal is logged by the engine (`active-hold-held`) and has nothing for the relay to look at yet.
@@ -162,7 +169,6 @@ export function createOutbox(d: OutboxDeps) {
 				d.queued?.();
 			}
 		}
-		return out.kind;
 	}
 	/** A wake with nothing else to record. `alongside` returning false means the decision was already taken elsewhere: nothing is written. */
 	const deliver = (
