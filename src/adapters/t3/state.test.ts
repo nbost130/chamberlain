@@ -18,7 +18,22 @@ describe("toState", () => {
 			now,
 		);
 		expect(s).toMatchObject({ parentThreadId: "p", pendingRequestId: "r", settled: true, snoozed: true });
-		expect(toState({ id: "x", settledAt: "a", unsettledAt: "b" }, now).settled).toBe(false);
+	});
+
+	test("settlement follows the most recent valid timestamp, with ties settled", () => {
+		const earlier = "2026-10-30T00:00:00Z";
+		const later = "2026-10-30T00:01:00Z";
+		expect(toState({ id: "x", settledAt: earlier, unsettledAt: later }).settled).toBe(false);
+		expect(toState({ id: "x", settledAt: later, unsettledAt: earlier }).settled).toBe(true);
+		expect(toState({ id: "x", settledAt: later, unsettledAt: "2026-10-29T20:01:00-04:00" }).settled).toBe(true);
+	});
+
+	test("settlement ignores values that are not ISO timestamps", () => {
+		const stamp = "2026-10-30T00:00:00Z";
+		for (const invalid of [undefined, null, true, {}, 123, "a", "2026-10-31", "2026-10-31T99:00:00Z"]) {
+			expect(toState({ id: "x", settledAt: invalid, unsettledAt: stamp }).settled).toBe(false);
+			expect(toState({ id: "x", settledAt: stamp, unsettledAt: invalid }).settled).toBe(true);
+		}
 	});
 
 	test("applyShellValue records project titles, marks complete snapshots synced, and rejects partial snapshots", () => {

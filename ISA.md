@@ -304,3 +304,10 @@ Evidence (#151 rebuilt on immutable commands, replacing the #153/#154/#156 trans
 | Manual renewal uses the configured T3 host and managed binary, requests only `orchestration:read` for `3650d`, and replaces the token atomically at mode `0600`. Child output stays private on failure. The watcher loads the replacement on reconnect. | `bun test src/adapters/t3/renew-token.test.ts` |
 
 The CLI also issued a token through the active T3 binary against a disposable data directory. The T3 session list reported one read-only session expiring in 3650 days, and the saved file had mode `0600`. The SSH test uses a stand-in for the remote host.
+
+## Re-settled threads and hook-dropped prompts (#203, #208)
+
+| Criterion | Evidence |
+| --- | --- |
+| Thread state, goal scans and prepare-pr use the same settlement timestamp comparison. A newer unset wins, equal timestamps count as settled, and malformed timestamps are ignored. | `bun test src/adapters/t3/state.test.ts src/adapters/t3/waiting.secret-or-link-request.test.ts` |
+| A hook-drop notice after the latest user message suppresses the resend wake. Silent drops and unrelated notices still count, and a later user message is evaluated on its own. | `bun test src/core/decide/undelivered.test.ts src/adapters/t3/watch.test.ts` |

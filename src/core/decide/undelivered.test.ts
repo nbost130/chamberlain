@@ -50,6 +50,21 @@ describe("undelivered config", () => {
 
 describe("D: isUndeliveredRun (Pilot B short no-model runs)", () => {
 	test("the 12:34 stuck shape is undelivered", () => expect(isUndeliveredRun(B_RUN, B_ITEMS_STUCK, 10_000)).toBe(true));
+	test("a hook-drop notice after the last user message accounts for the run", () => {
+		for (const field of ["title", "text"]) {
+			const notice = { type: "system_notice", [field]: "Prompt dropped by a hook: cache-tax" };
+			const items = [{ type: "user_message" }, notice, { type: "checkpoint" }];
+			expect(isUndeliveredRun(B_RUN, items, 10_000)).toBe(false);
+			expect(isUndeliveredRun(B_RUN, [...items, { type: "user_message" }], 10_000)).toBe(true);
+		}
+	});
+	test("a silent drop still counts with no notice or with unrelated notices", () => {
+		const user = { type: "user_message" };
+		const notice = { type: "system_notice", text: "Context checkpoint created" };
+		for (const items of [[user], [notice, user], [user, notice]]) {
+			expect(isUndeliveredRun(B_RUN, items, 10_000)).toBe(true);
+		}
+	});
 	test("after a real assistant reply it is not", () =>
 		expect(isUndeliveredRun(B_RUN, B_ITEMS_AFTER_RESEND, 10_000)).toBe(false));
 	test("a short run that did execute a model is not", () =>

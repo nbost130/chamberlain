@@ -13,6 +13,7 @@
 import { homedir } from "node:os";
 import { connect } from "./adapters/t3/rpc.ts";
 import { t3Server } from "./adapters/t3/server.ts";
+import { isThreadSettled } from "./adapters/t3/state.ts";
 import { CONF, selfCommand } from "./core/config/config.ts";
 import { readSecret } from "./core/config/layout.ts";
 import { startup } from "./core/config/migrate.ts";
@@ -77,7 +78,7 @@ function collectSettledFromSnapshot(
 	for (const x of threads) {
 		const id = typeof x.id === "string" ? x.id : "";
 		if (!want.has(id)) continue;
-		if (x.settledAt && !x.unsettledAt) into.add(id);
+		if (isThreadSettled(x.settledAt, x.unsettledAt)) into.add(id);
 	}
 }
 

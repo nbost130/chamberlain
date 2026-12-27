@@ -2,6 +2,7 @@
 import type { ListWaitingOptions } from "../../core/adapter/adapter-waiting.ts";
 import { readToken, redact } from "./ping.ts";
 import type { Rpc } from "./rpc.ts";
+import { isThreadSettled } from "./state.ts";
 import {
 	BUSY,
 	type CardScope,
@@ -107,7 +108,7 @@ const goalCandidate = (t: ShellThread, skip: ReadonlySet<string>): boolean =>
 		skip.has(t.id) ||
 		t.pendingRuntimeRequest?.id ||
 		BUSY.has(String(t.status ?? "")) ||
-		(t.settledAt && !t.unsettledAt)
+		isThreadSettled(t.settledAt, t.unsettledAt)
 	);
 
 /** Goal proposals: idle, unsettled, unarchived threads changed in the last week. */

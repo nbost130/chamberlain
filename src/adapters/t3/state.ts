@@ -37,6 +37,16 @@ export const isWaitKind = (type: string): type is WaitKind =>
 /** Pure: a timestamp field that is set: a string that parses as a date. Anything else (`{}`, `true`, a number, junk text) is not. */
 const isStamp = (v: unknown): boolean => typeof v === "string" && Number.isFinite(Date.parse(v));
 
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const parseTimestamp = (v: unknown): number => (typeof v === "string" && ISO_TIMESTAMP.test(v) ? Date.parse(v) : NaN);
+
+/** T3 keeps the previous unset timestamp after a thread is settled again. */
+export function isThreadSettled(settledAt: unknown, unsettledAt: unknown): boolean {
+	const settled = parseTimestamp(settledAt);
+	const unsettled = parseTimestamp(unsettledAt);
+	return Number.isFinite(settled) && (!Number.isFinite(unsettled) || settled >= unsettled);
+}
+
 /** Applies one `orchestration.subscribeShell` value via `emit` and `projects`, returning the updated sequence and snapshot sync state. */
 export function applyShellValue(
 	v: {
@@ -144,7 +154,7 @@ export function toState(t: Raw, now = Date.now(), projectNames?: ReadonlyMap<str
 		status: String(t.status ?? "idle"),
 		parentThreadId: t.lineage?.parentThreadId ?? null,
 		pendingRequestId: t.pendingRuntimeRequest?.id ? String(t.pendingRuntimeRequest.id) : null,
-		settled: isStamp(t.settledAt) && !t.unsettledAt,
+		settled: isThreadSettled(t.settledAt, t.unsettledAt),
 		// Archived only on a real timestamp: `archivedAt: {}` is not one. Nothing closes a card hold on it either way (card-hold.ts).
 		archived: isStamp(t.archivedAt),
 		snoozed: snoozedUntil > now,

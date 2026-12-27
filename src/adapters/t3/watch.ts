@@ -22,6 +22,20 @@ import { WatchToken } from "./watch-token.ts";
 /** How long the watcher waits to connect, and for one projection, before it gives up on that call. */
 const DEADLINES = { connectMs: 15_000, projectionMs: 30_000 };
 
+const turnSnapshot = (item: Record<string, unknown>) => ({
+	type: typeof item.type === "string" ? item.type : undefined,
+	id: typeof item.id === "string" ? item.id : undefined,
+	itemId: typeof item.itemId === "string" ? item.itemId : undefined,
+	status: typeof item.status === "string" ? item.status : undefined,
+	updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : undefined,
+	...(item.type === "system_notice"
+		? {
+				title: typeof item.title === "string" ? item.title : undefined,
+				text: typeof item.text === "string" ? item.text : undefined,
+			}
+		: {}),
+});
+
 export class T3Link {
 	rpc: Rpc | undefined;
 	private compatChecked = false;
@@ -256,13 +270,7 @@ export class T3Link {
 					executedModel: run.executedModel ?? null,
 					...(typeof run.userMessageId === "string" ? { userMessageId: run.userMessageId } : {}),
 				},
-				items: (p.turnItems ?? []).map((i) => ({
-					type: typeof i.type === "string" ? i.type : undefined,
-					id: typeof i.id === "string" ? i.id : undefined,
-					itemId: typeof i.itemId === "string" ? i.itemId : undefined,
-					status: typeof i.status === "string" ? i.status : undefined,
-					updatedAt: typeof i.updatedAt === "string" ? i.updatedAt : undefined,
-				})),
+				items: (p.turnItems ?? []).map(turnSnapshot),
 			};
 		},
 		runs: async (threadId) => {

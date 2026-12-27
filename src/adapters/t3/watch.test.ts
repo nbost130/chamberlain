@@ -138,6 +138,17 @@ describe("readCards: per card item, never all or nothing; only a terminal status
 	});
 });
 
+test("T3 latestRun preserves hook-drop notice fields", async () => {
+	const notice = { type: "system_notice", title: "Hook decision", text: "Prompt dropped by a hook: cache-tax" };
+	const l = link(async () => ({
+		runs: [{ id: "r1", ordinal: 1, status: "completed", executedModel: null }],
+		turnItems: [{ type: "user_message", text: "Continue" }, notice],
+	}));
+	const snapshot = await l.inspector.latestRun!("th-1");
+	expect(snapshot?.items[1]).toMatchObject(notice);
+	expect(snapshot?.items[0]).not.toHaveProperty("text");
+});
+
 describe("T3 lastAssistant: the last finished assistant message with its id and time", () => {
 	const msg = (itemId: string, text: string, updatedAt: string, status = "completed") => ({
 		type: "assistant_message",
