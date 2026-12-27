@@ -154,7 +154,7 @@ test("a busy, settled, archived or stale thread is not scanned, and an unchanged
 	const { m, sent, set } = goalRig({
 		threads: [
 			{ id: "busy", status: "running", updatedAt: now },
-			{ id: "settled", status: "completed", updatedAt: now, settledAt: now },
+			{ id: "settled", status: "completed", updatedAt: now, settledAt: now, unsettledAt: old },
 			{ id: "arch", status: "completed", updatedAt: now, archivedAt: now },
 			{ id: "stale", status: "completed", updatedAt: old },
 			{ id: "ok", status: "completed", updatedAt: now },

@@ -63,10 +63,21 @@ export type RunSnap = {
 	userMessageId?: string;
 };
 
-/** A turn item used only to see whether an assistant reply followed the trigger. */
-export type TurnSnap = { type?: string; id?: string; itemId?: string; status?: string; updatedAt?: string };
+/** A turn item used to see whether an assistant reply or hook decision followed the trigger. */
+export type TurnSnap = {
+	type?: string;
+	id?: string;
+	itemId?: string;
+	status?: string;
+	updatedAt?: string;
+	title?: string;
+	text?: string;
+};
 
 const CHAT = new Set(["user_message", "assistant_message"]);
+const HOOK_DROP = /^Prompt dropped by a hook(?::|$)/;
+const isHookDrop = (item: TurnSnap): boolean =>
+	item.type === "system_notice" && (HOOK_DROP.test(item.title ?? "") || HOOK_DROP.test(item.text ?? ""));
 
 /** Pure: ms between two ISO timestamps, or undefined when either is missing/unparseable. */
 const durationMs = (start?: string, end?: string): number | undefined => {
@@ -94,7 +105,7 @@ export function latestCompletedRun(runs: readonly RunSnap[]): RunSnap | undefine
 
 /**
  * Pure: did this completed run look like "message delivered, model never ran"? Short duration, no executed model, and
- * the last chat item is a user_message with no assistant_message after it (Pilot B 23:55 / 04:41 / 12:34).
+ * the last user_message has no assistant reply or explicit hook-drop notice after it (Pilot B 23:55 / 04:41 / 12:34).
  */
 export function isUndeliveredRun(run: RunSnap, items: readonly TurnSnap[], maxDurationMs: number): boolean {
 	if (run.status !== "completed") return false;
@@ -102,8 +113,7 @@ export function isUndeliveredRun(run: RunSnap, items: readonly TurnSnap[], maxDu
 	const start = run.startedAt ?? run.requestedAt;
 	const ms = durationMs(start, run.completedAt);
 	if (ms === undefined || ms >= maxDurationMs) return false;
-	const chat = items.filter((i) => i.type && CHAT.has(i.type));
-	const last = chat[chat.length - 1];
+	const last = items.findLast((i) => CHAT.has(i.type ?? "") || isHookDrop(i));
 	return last?.type === "user_message";
 }
 
