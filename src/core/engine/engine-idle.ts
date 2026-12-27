@@ -1,27 +1,21 @@
 /**
  * The idle-parents timer: on its own schedule (`sweep.idleParents.intervalMinutes`, default 15), list the top-level
- * threads that finished and went quiet, and wake the Steward once with the ones due (first report or a `repeatHours`
- * re-raise). When `threads.steward` changes, open idle findings are resolved and re-queued as one digest for the new Steward
+ * threads that finished and went quiet, and wake the Steward with the ones due (first report or a `repeatHours`
+ * re-raise), in as many parts as the relay's byte bound needs. When `threads.steward` changes, open idle findings are resolved and re-queued for the new Steward
  * (uncapped, including persisted findings for servers that cannot be reread), in the same outbox commit as the wake.
  */
 
 import { type ClassifyDeps, classifyIdle } from "../classifier/classify.ts";
 import { thread as stewardThread } from "../config/layout.ts";
-import {
-	DIGEST_PREFIX,
-	idleParentsSource,
-	idlePrior,
-	openIdleParents,
-	resolveOpenIdleParents,
-} from "../decide/idle-parents.ts";
+import { idleParentsSource, idlePrior, openIdleParents, resolveOpenIdleParents } from "../decide/idle-parents.ts";
 import { type IdleThreadSource, selectIdleThreads } from "../decide/idle-select.ts";
+import { idleWakes } from "../decide/idle-wake.ts";
 import type { Outbox } from "../delivery/deliver.ts";
 import { evaluateSource, recordEvaluation } from "../items/source.ts";
 import type { Log } from "../log.ts";
-import { idleThreadsWake } from "../messages.ts";
 import { heldOpen } from "../ops/afk-held.ts";
 import type { Store } from "../store/store.ts";
-import { fencedFindings, idleParentsConfig } from "../sweep/sweep.ts";
+import { idleParentsConfig } from "../sweep/sweep.ts";
 
 const IDLE_CLOCK = "idle-parents-clock";
 const STEWARD_STATE = "idle-parents-steward";
@@ -129,15 +123,7 @@ async function runIdlePass(p: Pass): Promise<void> {
 			...(stewardChanged ? { stewardChanged: true } : {}),
 			...(outcome.ok ? {} : { error: outcome.error }),
 		});
-		if (!outcome.notified.length) return undefined;
-		return {
-			message: idleThreadsWake(
-				outcome.notified.filter((i) => !i.dedupKey.startsWith(DIGEST_PREFIX)).length,
-				fencedFindings(outcome.notified),
-				cfg.classifier.provider !== "none" && cfg.classifier.mode === "live",
-			),
-			deliveryId: `idle-parents:${at}`,
-			meta: { kind: "sweep" },
-		};
+		const classified = cfg.classifier.provider !== "none" && cfg.classifier.mode === "live";
+		return idleWakes(outcome.notified, classified, at).map((w) => ({ ...w, meta: { kind: "sweep" } }));
 	});
 }
