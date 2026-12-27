@@ -1,6 +1,7 @@
 import { selfArgv } from "../../core/config/config.ts";
 import { runPiped } from "../../core/llm/spawn.ts";
 import type { EvidenceCandidate, EvidenceFinder } from "../../core/steward/steward-evidence.ts";
+import { type RecoverDeps, recoverSteward, recoveryReceiptCandidates } from "../../core/steward/steward-recover.ts";
 import type { ReceiptHit } from "../../core/steward/steward-types.ts";
 import { findReceipts } from "./receipts.ts";
 
@@ -20,10 +21,14 @@ function candidateKey(c: EvidenceCandidate): string {
 }
 
 /** Resolve from a single batch. The caller keeps Steward state writes on the daemon thread. */
-export async function prefetchReceipts(dbPath: string, candidates: EvidenceCandidate[]): Promise<EvidenceFinder> {
+export async function prefetchReceipts(
+	dbPath: string,
+	candidates: EvidenceCandidate[],
+	runWorker = runPiped,
+): Promise<EvidenceFinder> {
 	if (!candidates.length) return () => undefined;
 	const request: ReceiptRequest = { dbPath, candidates };
-	const { code, stdout } = await runPiped(
+	const { code, stdout } = await runWorker(
 		[...selfArgv("daemon"), RECEIPT_WORKER_ARG],
 		JSON.stringify(request),
 		RECEIPT_TIMEOUT_MS,
@@ -32,4 +37,20 @@ export async function prefetchReceipts(dbPath: string, candidates: EvidenceCandi
 	const matches: (ReceiptHit | null)[] = JSON.parse(stdout);
 	const byCandidate = new Map(candidates.map((c, i) => [candidateKey(c), matches[i] ?? undefined] as const));
 	return (candidate) => byCandidate.get(candidateKey(candidate));
+}
+
+/** A failed T3 lookup leaves receipts unseen and lets the rest of daemon startup finish. */
+export async function recoverStewardWithReceipts(
+	deps: Omit<RecoverDeps, "findReceipt">,
+	dbPath: string,
+	prefetch = prefetchReceipts,
+): Promise<void> {
+	let find: EvidenceFinder = () => undefined;
+	try {
+		find = await prefetch(dbPath, [...recoveryReceiptCandidates(deps.store)]);
+	} catch {
+		// The failure may include a database path or child output. Record the event without that detail.
+		deps.log("steward-startup-receipt-error", {});
+	}
+	recoverSteward({ ...deps, findReceipt: (candidate) => find({ ...candidate, threads: undefined }) });
 }

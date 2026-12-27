@@ -1,10 +1,91 @@
 import { expect, test } from "bun:test";
+import { runPiped } from "../../core/llm/spawn.ts";
 import { useStewardSwitchFixtures } from "../../testing/steward-switch-fixtures.ts";
 import { fakeT3 } from "../../testing/steward-switch-t3-fixtures.ts";
 import { EVIDENCE_SQL, renderFencedWake, rpcWakeMessageIds, THREAD_EVIDENCE_SQL } from "./receipts.ts";
-import { prefetchReceipts } from "./receipts-async.ts";
+import { prefetchReceipts, recoverStewardWithReceipts } from "./receipts-async.ts";
 
-const { scratch } = useStewardSwitchFixtures();
+const { scratch, confWorld, memStoreSeeded } = useStewardSwitchFixtures();
+
+test("startup uses both adoption timestamps to look up a delivered wake", async () => {
+	const { conf, stewardThread } = confWorld();
+	const createdAt = Date.parse("2026-10-01T12:00:00.000Z");
+	const finishedAt = createdAt + 10;
+	const store = memStoreSeeded(conf, createdAt);
+	try {
+		const deliveryId = "startup-wake";
+		store.wakes.enqueue({ deliveryId, message: "Wake body", queuedAt: createdAt });
+		const outboxId = store.wakes.find(deliveryId)!.id;
+		store.wakes.finish(outboxId, "delivered", finishedAt);
+		const runId = "startup-run";
+		const hits = [null, { outboxId, runId, thread: stewardThread, recordedAt: finishedAt }];
+		await recoverStewardWithReceipts(
+			{ store, conf, log: () => {}, now: finishedAt + 1 },
+			"fixture.sqlite",
+			(dbPath, candidates) =>
+				prefetchReceipts(dbPath, candidates, async (_argv, stdin) => {
+					expect(JSON.parse(stdin)).toEqual({
+						dbPath,
+						candidates: [
+							{ outboxId, deliveryId, landedAt: createdAt },
+							{ outboxId, deliveryId, landedAt: finishedAt },
+						],
+					});
+					return { code: 0, stdout: JSON.stringify(hits) };
+				}),
+		);
+		expect(store.steward.ledger(outboxId)?.origin).toBe("adopted");
+		expect(store.steward.receiptFor(outboxId)).toMatchObject({ runId, recordedAt: finishedAt });
+	} finally {
+		store.close();
+	}
+});
+
+test("receipt prefetch rejects on a non-zero exit or a worker deadline", async () => {
+	const candidates = [{ outboxId: 1, deliveryId: "wake", landedAt: 0 }];
+	await expect(
+		prefetchReceipts("fixture.sqlite", candidates, (_argv, stdin, timeoutMs) =>
+			runPiped([process.execPath, "-e", "await Bun.stdin.text(); process.exit(7)"], stdin, timeoutMs),
+		),
+	).rejects.toThrow("T3 receipt lookup worker failed");
+	await expect(
+		prefetchReceipts("fixture.sqlite", candidates, (_argv, stdin) =>
+			runPiped([process.execPath, "-e", "await Bun.stdin.text(); await Bun.sleep(30_000)"], stdin, 150),
+		),
+	).rejects.toThrow("T3 receipt lookup was interrupted");
+});
+
+test("startup logs a failed lookup and finishes recovery with receipts unseen", async () => {
+	const { conf } = confWorld();
+	const now = Date.parse("2026-10-01T12:00:00.000Z");
+	const store = memStoreSeeded(conf, now);
+	const events: Record<string, Record<string, unknown> | undefined> = {};
+	try {
+		store.wakes.enqueue({ deliveryId: "startup-failure", message: "Wake body", queuedAt: now });
+		const outboxId = store.wakes.find("startup-failure")!.id;
+		store.wakes.finish(outboxId, "delivered", now);
+		await recoverStewardWithReceipts(
+			{
+				store,
+				conf,
+				log: (event, data) => {
+					events[event] = data;
+				},
+				now,
+			},
+			"fixture.sqlite",
+			async () => {
+				throw Error("details from the subprocess");
+			},
+		);
+		expect(events["steward-startup-receipt-error"]).toEqual({});
+		expect(events["steward-recovered"]).toMatchObject({ adopted: 1, receipts: 0 });
+		expect(store.steward.ledger(outboxId)?.origin).toBe("adopted");
+		expect(store.steward.receiptFor(outboxId)).toBeUndefined();
+	} finally {
+		store.close();
+	}
+});
 
 test("webhook evidence uses existing index searches for both thread scopes", () => {
 	const t3 = fakeT3(`${scratch()}/t3.sqlite`);

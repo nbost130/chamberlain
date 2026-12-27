@@ -8,7 +8,12 @@ import { execFileSync } from "node:child_process";
 
 import { adapterNames, loadServers, makeAdapter } from "./adapters/index.ts";
 import { investigatorFor } from "./adapters/t3/investigator.ts";
-import { prefetchReceipts, RECEIPT_WORKER_ARG, runReceiptWorker } from "./adapters/t3/receipts-async.ts";
+import {
+	prefetchReceipts,
+	RECEIPT_WORKER_ARG,
+	recoverStewardWithReceipts,
+	runReceiptWorker,
+} from "./adapters/t3/receipts-async.ts";
 import { t3StateDbPath } from "./adapters/t3/settings.ts";
 import { postQuestion } from "./ask.ts";
 import { parseActiveHold } from "./core/config/active-hold-config.ts";
@@ -41,7 +46,6 @@ import {
 } from "./core/steward/fresh-context.ts";
 import { evidenceCandidates, evidencePass } from "./core/steward/steward-evidence.ts";
 import { checkSwitchNotice } from "./core/steward/steward-notice.ts";
-import { recoverSteward, recoveryReceiptCandidates } from "./core/steward/steward-recover.ts";
 import { transferPass } from "./core/steward/steward-transfer.ts";
 import { defaultStore } from "./core/store/default-store.ts";
 import { checkTool } from "./desk-allowlist.ts";
@@ -98,15 +102,7 @@ async function startStewardRecovery(
 	// Steward switch recovery (§2.7): seed, clear attempt_gen, adopt, mirror, evidence, transfer — before modules/engine.
 	const t3db = t3StateDbPath();
 	const transferMaxAgeMs = setting("stewardTransferMaxAgeMs", CONF);
-	const findStartupReceipt = await prefetchReceipts(t3db, [...recoveryReceiptCandidates(store)]);
-	recoverSteward({
-		store,
-		conf: CONF,
-		log,
-		findReceipt: (c) => findStartupReceipt({ ...c, threads: undefined }),
-		alarm: raise,
-		transferMaxAgeMs,
-	});
+	await recoverStewardWithReceipts({ store, conf: CONF, log, alarm: raise, transferMaxAgeMs }, t3db);
 	let evidenceRunning = false;
 	setInterval(async () => {
 		if (evidenceRunning) return;
