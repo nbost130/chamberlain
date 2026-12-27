@@ -5,7 +5,7 @@
  */
 import { homedir } from "node:os";
 import type { ItemMode } from "../store/store.ts";
-import { DEFAULT_NO_MISTAKES_STATE, DEFAULT_REPOS, type RepoTarget } from "./discover.ts";
+import { DEFAULT_NO_MISTAKES_STATE, type RepoTarget } from "./discover.ts";
 
 export const PREPARE_PR = "prepare-pr";
 export const PREPARE_PR_OTHER = "prepare-pr-other";
@@ -47,7 +47,7 @@ export const PREPARE_PR_DEFAULTS: PreparePrConfig = {
 	enabled: false,
 	intervalMinutes: 1,
 	stateDb: DEFAULT_NO_MISTAKES_STATE,
-	repos: DEFAULT_REPOS,
+	repos: [],
 	oneWayMode: "shadow",
 	otherMode: "shadow",
 	hosts: [],

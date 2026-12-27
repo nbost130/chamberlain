@@ -6,9 +6,6 @@ import { parseAxiOverviewActiveRunIds } from "./axi-parse.ts";
 
 export type RepoTarget = { name: string; path: string };
 
-/** Default v1 target: MemberHero on Mithrandir. */
-export const DEFAULT_REPOS: readonly RepoTarget[] = [{ name: "MemberHero", path: "/home/nbost/dev/MemberHero" }];
-
 export const DEFAULT_NO_MISTAKES_STATE = `${process.env.HOME ?? ""}/.no-mistakes/state.sqlite`;
 
 /** Merge discovery sources (deduped, first occurrence wins). Typical order: DB, AXI, open links. */

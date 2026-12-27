@@ -37,6 +37,34 @@ jobs:
         run: bun install --frozen-lockfile
         timeout-minutes: 5
       - run: bun run checks
+      # Config values typed into code. Fails on a warn-tier hit that plumbline.baseline.json does not hold.
+      - run: bun run plumbline:check
+        env:
+          PLUMBLINE_HOSTS: ${{ secrets.PLUMBLINE_HOSTS }}
+
+  # Secrets anywhere in the history of the checked-out commit. .gitleaksignore holds the findings that predate the scan.
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The release binary, not gitleaks-action, which needs a licence key for organisation repositories.
+      - name: Install gitleaks
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+      - run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="--full-history HEAD" .'
 
   # The same four binaries the release builds, all from one runner. The macOS job below runs the Apple Silicon one.
   binaries:

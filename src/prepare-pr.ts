@@ -17,7 +17,8 @@ import { CONF, selfCommand } from "./core/config/config.ts";
 import { readSecret } from "./core/config/layout.ts";
 import { startup } from "./core/config/migrate.ts";
 import { readServers } from "./core/config/servers.ts";
-import { DEFAULT_NO_MISTAKES_STATE, DEFAULT_REPOS, type RepoTarget } from "./core/prepare-pr/discover.ts";
+import { preparePrConfig } from "./core/engine/engine-prepare-pr.ts";
+import { DEFAULT_NO_MISTAKES_STATE, type RepoTarget } from "./core/prepare-pr/discover.ts";
 import type { PreparePrKindFilter, PreparePrLink } from "./core/prepare-pr/findings.ts";
 import { pollPreparePr } from "./core/prepare-pr/poll.ts";
 import { defaultStore } from "./core/store/default-store.ts";
@@ -51,7 +52,11 @@ const allArgs = (argv: string[], name: string): string[] => {
 
 function parseRepos(argv: string[]): RepoTarget[] {
 	const specs = allArgs(argv, "--repo").filter((s) => s.includes("="));
-	if (!specs.length) return [...DEFAULT_REPOS];
+	if (!specs.length) {
+		const { repos } = preparePrConfig(CONF);
+		if (!repos.length) throw Error("prepare-pr: no repos: pass --repo Name=/path or set sweep.preparePr.repos");
+		return [...repos];
+	}
 	return specs.map((s) => {
 		const eq = s.indexOf("=");
 		const name = s.slice(0, eq).trim();
@@ -166,7 +171,8 @@ function cmdLink(argv: string[]): void {
 	const [threadId, runId] = argv;
 	if (!threadId || !runId || threadId.startsWith("-") || runId.startsWith("-"))
 		throw Error(`usage: ${selfCommand("prepare-pr")} link <threadId> <runId> [--repo Name]`);
-	const repo = arg(argv, "--repo") ?? DEFAULT_REPOS[0]?.name ?? "MemberHero";
+	const repo = arg(argv, "--repo") ?? preparePrConfig(CONF).repos[0]?.name;
+	if (!repo) throw Error("prepare-pr: link needs --repo Name, or set sweep.preparePr.repos");
 	const store = defaultStore();
 	try {
 		const wrote = store.preparePrLinks.link(threadId, runId, repo);

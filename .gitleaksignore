@@ -1,0 +1,8 @@
+# Findings already in history when the secret scan was added, all in test files. New findings still fail.
+03c1015d53325f8d973999fc586babd60a6720f0:src/core/steward/fresh-context.test.ts:aws-access-token:101
+20f77ca016ceb20e3bc9a48417b3e7e4d87cf166:src/adapters/t3/wake-url-safe.integration.test.ts:generic-api-key:19
+20f77ca016ceb20e3bc9a48417b3e7e4d87cf166:src/adapters/t3/wake-url-safe.test.ts:generic-api-key:21
+20f77ca016ceb20e3bc9a48417b3e7e4d87cf166:src/core/obs/legacy-url-redact.test.ts:generic-api-key:15
+83e31868a887e2e8f29771c16a9b01e004e18c91:src/adapters/t3/wake-url-safe.test.ts:generic-api-key:21
+b5a9a0f523d632f20442571739bce6698ddb1aca:src/adapters/t3/wake-url-safe.integration.test.ts:generic-api-key:22
+b5a9a0f523d632f20442571739bce6698ddb1aca:src/core/obs/legacy-url-redact.test.ts:generic-api-key:15
