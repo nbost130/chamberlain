@@ -16,13 +16,57 @@ test("webhook evidence uses existing index searches for both thread scopes", () 
 				.all(bound, ...bindings)
 				.map(({ detail }) => detail);
 		expect(plan(EVIDENCE_SQL)).toEqual([
-			expect.stringMatching(/SEARCH m USING INDEX .*message.*message_id>.*message_id</),
-			expect.stringContaining("SEARCH r USING INDEX orchestration_v2_projection_runs_scheduled_prompt_idx"),
+			expect.stringContaining("SCAN r USING INDEX orchestration_v2_projection_runs_scheduled_prompt_idx"),
+			expect.stringMatching(/SEARCH m USING INDEX .*message.*\(message_id=\?\)/),
 		]);
 		expect(plan(THREAD_EVIDENCE_SQL, "thread")).toEqual([
-			expect.stringMatching(/SEARCH m USING INDEX .*thread_id=/),
 			expect.stringContaining("SEARCH r USING INDEX orchestration_v2_projection_runs_scheduled_prompt_idx"),
+			expect.stringMatching(/SEARCH m USING INDEX .*message.*\(message_id=\?\)/),
 		]);
+	} finally {
+		t3.close();
+	}
+});
+
+test("a busy thread keeps the earliest eligible receipt and skips unreadable projection rows", async () => {
+	const t3 = fakeT3(`${scratch()}/t3.sqlite`);
+	const at = Date.parse("2026-10-01T12:00:00.000Z");
+	try {
+		const syntheticRows = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 18000)";
+		t3.db.exec(`
+			${syntheticRows}
+			INSERT INTO orchestration_v2_projection_messages (message_id, thread_id, role, payload_json)
+			SELECT 'scheduled-task-message:noise:' || i, 'busy', 'user', '{"scheduledTaskId":"noise"}' FROM n;
+			${syntheticRows}
+			INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, status, payload_json, requested_at)
+			SELECT 'noise-' || i, 'busy', 'completed',
+				json_object('userMessageId', 'scheduled-task-message:noise:' || i), '2026-09-01T00:00:00.000Z' FROM n;
+		`);
+		for (const [suffix, completedAt] of [
+			["a", at + 1],
+			["z", at],
+		] as const) {
+			t3.seedCompletedWake({
+				threadId: "busy",
+				deliveryId: "wanted",
+				runId: `run-${suffix}`,
+				messageId: `scheduled-task-message:task:webhook:delivery:${suffix}`,
+				requestedAt: new Date(at).toISOString(),
+				completedAt: new Date(completedAt).toISOString(),
+			});
+		}
+		const unreadable = t3.seedCompletedWake({ threadId: "broken", deliveryId: "unreadable" });
+		t3.db.run("UPDATE orchestration_v2_projection_messages SET payload_json = ? WHERE message_id = ?", [
+			"malformed JSON",
+			unreadable.messageId,
+		]);
+		const wanted = { outboxId: 1, deliveryId: "wanted", landedAt: at };
+		const broken = { outboxId: 2, deliveryId: "unreadable", landedAt: Date.now(), threads: ["broken"] };
+		const scoped = { ...wanted, threads: ["busy"] };
+		const find = await prefetchReceipts(t3.path, [broken, wanted, scoped]);
+		expect(find(broken)).toBeUndefined();
+		expect(find(wanted)).toEqual({ outboxId: 1, runId: "run-z", thread: "busy", recordedAt: at });
+		expect(find(scoped)).toEqual(find(wanted));
 	} finally {
 		t3.close();
 	}

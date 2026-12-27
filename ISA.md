@@ -316,5 +316,5 @@ The CLI also issued a token through the active T3 binary against a disposable da
 
 | Criterion | Evidence |
 | --- | --- |
-| Webhook receipt discovery seeks into T3's existing indexes during both all-thread recovery and thread-scoped polling. Candidates in one batch keep their own time window and thread scope. RPC receipts still count. | `bun test src/adapters/t3/receipts-batch.test.ts` verifies both query plans and batch results. |
+| Webhook receipt discovery reads the scheduled-run index once per scope and looks up each input message by ID. Candidates keep their own time window and thread scope. The earliest eligible completion counts, malformed rows do not hide valid receipts, and RPC receipts still count. | `bun test src/adapters/t3/receipts-batch.test.ts` verifies both query plans and batch results, including a thread with 18,000 unrelated scheduled runs. |
 | Startup and polling look up receipts in a read-only subprocess. Startup recovery still records the receipt before wake delivery begins. | `bun test src/crash.steward-switch.test.ts` and `bun scripts/smoke.ts <release-tarball>` verify crash recovery and a persisted receipt from the standalone daemon. |

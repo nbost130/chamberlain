@@ -57,11 +57,12 @@ export function fakeT3(path: string) {
 			payload_json TEXT NOT NULL,
 			requested_at TEXT
 		);
-		CREATE INDEX orchestration_v2_projection_messages_latest_user_idx
-			ON orchestration_v2_projection_messages(thread_id, message_id) WHERE role = 'user';
 		CREATE INDEX orchestration_v2_projection_runs_scheduled_prompt_idx
 			ON orchestration_v2_projection_runs(thread_id, json_extract(payload_json, '$.userMessageId'))
 			WHERE json_valid(payload_json) AND json_extract(payload_json, '$.userMessageId') GLOB 'scheduled-task-message:*';
+		CREATE INDEX orchestration_v2_projection_runs_started_idx
+			ON orchestration_v2_projection_runs(thread_id, json_extract(payload_json, '$.startedAt'))
+			WHERE status = 'completed' AND json_valid(payload_json);
 		CREATE INDEX orchestration_v2_projection_runs_thread_status_idx
 			ON orchestration_v2_projection_runs(thread_id, status);
 	`);

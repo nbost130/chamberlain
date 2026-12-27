@@ -101,9 +101,8 @@ type MsgRow = {
 
 type WebhookRow = MsgRow & { requested_at: string | null };
 
-// Start with the message-id range, then use T3's partial scheduled-run index for the join.
-// The literal GLOB and json_valid predicates also match that index's WHERE clause.
-export const EVIDENCE_SQL = `
+// Read T3's partial scheduled-run index once, then look up each run's user message by its primary key.
+const SCHEDULED_RUNS_SQL = `
 SELECT m.message_id AS message_id, m.thread_id AS thread_id, m.role AS role,
 	json_extract(m.payload_json, '$.text') AS text,
 	json_extract(m.payload_json, '$.scheduledTaskId') AS scheduled,
@@ -112,20 +111,22 @@ SELECT m.message_id AS message_id, m.thread_id AS thread_id, m.role AS role,
 	json_extract(r.payload_json, '$.userMessageId') AS user_msg,
 	json_extract(r.payload_json, '$.completedAt') AS completed_at,
 	r.requested_at AS requested_at
-FROM orchestration_v2_projection_messages m
-CROSS JOIN orchestration_v2_projection_runs r
-	ON r.thread_id = m.thread_id
-	AND json_extract(r.payload_json, '$.userMessageId') = m.message_id
+FROM orchestration_v2_projection_runs r
+CROSS JOIN orchestration_v2_projection_messages m
+	ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
+	AND m.thread_id = r.thread_id
 WHERE m.role = 'user'
-	AND m.message_id GLOB 'scheduled-task-message:*'
 	AND json_valid(r.payload_json)
 	AND json_extract(r.payload_json, '$.userMessageId') GLOB 'scheduled-task-message:*'
-	AND json_extract(m.payload_json, '$.scheduledTaskId') IS NOT NULL
+	AND CASE WHEN json_valid(m.payload_json) THEN json_extract(m.payload_json, '$.scheduledTaskId') END IS NOT NULL
 	AND r.status = 'completed'
 	AND (r.requested_at IS NULL OR r.requested_at >= ?1)
 `;
 
-export const THREAD_EVIDENCE_SQL = `${EVIDENCE_SQL} AND m.thread_id = ?2`;
+// The ordering lets SQLite use the scheduled-run index for all-thread recovery as well as scoped seeks.
+const SCHEDULED_RUN_ORDER = "ORDER BY r.thread_id, json_extract(r.payload_json, '$.userMessageId')";
+export const EVIDENCE_SQL = `${SCHEDULED_RUNS_SQL} ${SCHEDULED_RUN_ORDER}`;
+export const THREAD_EVIDENCE_SQL = `${SCHEDULED_RUNS_SQL} AND r.thread_id = ?2 ${SCHEDULED_RUN_ORDER}`;
 
 /** T3 names a message a webhook delivered `scheduled-task-message:<task>:webhook:delivery:...`; any other scheduled prompt is not a wake. */
 const WEBHOOK_MESSAGE = /^scheduled-task-message:.+:webhook:delivery:/;
@@ -158,8 +159,9 @@ SELECT m.message_id AS message_id, m.thread_id AS thread_id, m.role AS role,
 FROM orchestration_v2_projection_messages m
 CROSS JOIN orchestration_v2_projection_runs r
 	ON r.thread_id = m.thread_id
-	AND json_extract(r.payload_json, '$.userMessageId') = m.message_id
-WHERE m.role = 'user' AND m.message_id IN (SELECT value FROM json_each(?1)) AND r.status = 'completed' AND (?2 IS NULL OR m.thread_id = ?2)
+	AND CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.userMessageId') END = m.message_id
+WHERE m.role = 'user' AND json_valid(m.payload_json)
+	AND m.message_id IN (SELECT value FROM json_each(?1)) AND r.status = 'completed' AND (?2 IS NULL OR m.thread_id = ?2)
 `;
 
 /** The message id the FIRST fresh command of this delivery id carries (ping.ts `messageCommand`: `stableId("msg\\0" + seed)`, the seed being the delivery id): what the freshContext-off path's transport (fresh-wake.ts) sends. */
@@ -174,9 +176,16 @@ export const rpcWakeMessageIds = (deliveryId: string): string[] =>
 const receiptThreads = (c: EvidenceCandidate): (string | null)[] => (c.threads?.length ? c.threads : [null]);
 const since = (c: EvidenceCandidate): string => new Date(c.landedAt - 3600_000).toISOString();
 
+/** An earlier valid completion can discharge a wake even if a later repeat crosses a transfer cutoff. */
+function firstCompletion(current: ReceiptHit | undefined, hit: ReceiptHit | undefined): ReceiptHit | undefined {
+	if (!hit || !current) return hit ?? current;
+	if (hit.recordedAt !== current.recordedAt) return hit.recordedAt < current.recordedAt ? hit : current;
+	return hit.runId < current.runId ? hit : current;
+}
+
 function addWebhookHit(matches: Map<EvidenceCandidate, ReceiptHit>, c: EvidenceCandidate, row: WebhookRow): void {
-	if (matches.has(c) || (row.requested_at !== null && row.requested_at < since(c))) return;
-	const hit = hitFromRow(c, row);
+	if (row.requested_at !== null && row.requested_at < since(c)) return;
+	const hit = firstCompletion(matches.get(c), hitFromRow(c, row));
 	if (hit) matches.set(c, hit);
 }
 
@@ -210,12 +219,16 @@ function webhookMatches(
 
 function rpcMatch(db: Database, thread: string | null, c: EvidenceCandidate): ReceiptHit | undefined {
 	const ids = JSON.stringify(rpcWakeMessageIds(c.deliveryId));
-	for (const row of db.query(RPC_EVIDENCE_SQL).iterate(ids, thread) as Iterable<MsgRow>) {
-		if (lastFencedDeliveryId(row.text ?? "") !== c.deliveryId) continue;
-		const hit = hitFromRow(c, row);
-		if (hit) return hit;
+	let first: ReceiptHit | undefined;
+	try {
+		for (const row of db.query(RPC_EVIDENCE_SQL).iterate(ids, thread) as Iterable<MsgRow>) {
+			if (lastFencedDeliveryId(row.text ?? "") === c.deliveryId) first = firstCompletion(first, hitFromRow(c, row));
+		}
+	} catch {
+		// An unreadable RPC candidate is unseen. Other candidates and threads can still match.
+		return undefined;
 	}
-	return undefined;
+	return first;
 }
 
 function scanDb(db: Database, candidates: EvidenceCandidate[]): (ReceiptHit | undefined)[] {
@@ -227,9 +240,14 @@ function scanDb(db: Database, candidates: EvidenceCandidate[]): (ReceiptHit | un
 			byThread.set(thread, group);
 		}
 	}
-	const webhook = new Map(
-		Array.from(byThread, ([thread, group]) => [thread, webhookMatches(db, thread, group)] as const),
-	);
+	const webhook = new Map<string | null, Map<EvidenceCandidate, ReceiptHit>>();
+	for (const [thread, group] of byThread) {
+		try {
+			webhook.set(thread, webhookMatches(db, thread, group));
+		} catch {
+			// Keep the results from other scopes and allow RPC to supply evidence for this one.
+		}
+	}
 	return candidates.map((c) => {
 		for (const thread of receiptThreads(c)) {
 			const hit = webhook.get(thread)?.get(c) ?? rpcMatch(db, thread, c);
