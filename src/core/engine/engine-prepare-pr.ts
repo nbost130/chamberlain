@@ -103,6 +103,21 @@ function passRunner({ store, log, outbox, conf, now = Date.now }: PreparePrDeps,
 	};
 }
 
+/** False when this host has no `repos` to look at. Its sources are then not run, so none of its findings reads as cleared. */
+function localRepoCheck(conf: string): () => boolean {
+	let warned = false;
+	return () => {
+		const { enabled, repos } = preparePrConfig(conf);
+		if (!enabled || repos.length) return true;
+		if (!warned)
+			console.error(
+				"chamberlain: sweep.preparePr is enabled with no repos, so this host is not checked. Set sweep.preparePr.repos.",
+			);
+		warned = true;
+		return false;
+	};
+}
+
 export function createPreparePr(d: PreparePrDeps) {
 	const { store, listRunning, parkedSinceOf, settledThreadIds, exec, now = Date.now } = d;
 	const links = (): readonly PreparePrLink[] =>
@@ -130,9 +145,10 @@ export function createPreparePr(d: PreparePrDeps) {
 		sources: (cfg) => preparePrHostSources(cfg, remote),
 		head: (n) => `[chamberlain] prepare-pr on other hosts: ${n} finding${n === 1 ? "" : "s"}.`,
 	});
+	const hasLocalRepos = localRepoCheck(d.conf);
 	return {
 		tick: async (): Promise<void> => {
-			await Promise.all([local(), hosts()]);
+			await Promise.all([hasLocalRepos() ? local() : undefined, hosts()]);
 		},
 	};
 }

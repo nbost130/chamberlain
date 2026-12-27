@@ -56,8 +56,8 @@
       "otherMode": "live",
       "repos": [
         {
-          "name": "MemberHero",
-          "path": "/home/nbost/dev/MemberHero"
+          "name": "my-repo",
+          "path": "/home/me/dev/my-repo"
         }
       ]
     },

@@ -5,7 +5,7 @@
 import type { Finding } from "../items/source.ts";
 import { spawnBounded } from "../sweep/spawn-bounded.ts";
 import { type AxiParkedRun, isValidAxiOverview, parseAxiStatus } from "./axi-parse.ts";
-import { activeRunIdsFromAxiOverview, DEFAULT_REPOS, mergeActiveRunIds, type RepoTarget } from "./discover.ts";
+import { activeRunIdsFromAxiOverview, mergeActiveRunIds, type RepoTarget } from "./discover.ts";
 import { type PreparePrKindFilter, type PreparePrLink, preparePrFindings } from "./findings.ts";
 
 type ExecFn = (cmd: string[], cwd: string, timeoutMs: number) => Promise<{ stdout: string; code: number }>;
@@ -130,7 +130,7 @@ async function pollRepo(
 
 /** Poll every configured repo and return sweep findings. Throws → evaluation_error (fail closed). */
 export async function pollPreparePr(opts: PollOptions = {}): Promise<Finding[]> {
-	const repos = opts.repos ?? DEFAULT_REPOS;
+	const repos = opts.repos ?? [];
 	const nowMs = opts.nowMs ?? Date.now();
 	const exec = opts.exec ?? defaultExec;
 	const axiPrefix = opts.axiPrefix ?? AXI;

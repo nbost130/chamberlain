@@ -39,6 +39,8 @@ jobs:
       - run: bun run checks
       # Config values typed into code. Fails on a warn-tier hit that plumbline.baseline.json does not hold.
       - run: bun run plumbline:check
+        env:
+          PLUMBLINE_HOSTS: ${{ secrets.PLUMBLINE_HOSTS }}
 
   # Secrets anywhere in the history of the checked-out commit. .gitleaksignore holds the findings that predate the scan.
   secrets:

@@ -14,6 +14,7 @@
 			},
 			"style": {
 				"noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 300 } },
+				"noProcessEnv": "error",
 				"useTemplate": "error"
 			}
 		}
@@ -63,7 +64,7 @@
 			"linter": {
 				"rules": {
 					"complexity": { "noExcessiveCognitiveComplexity": "off", "noExcessiveLinesPerFunction": "off" },
-					"style": { "noNonNullAssertion": "off" },
+					"style": { "noNonNullAssertion": "off", "noProcessEnv": "off" },
 					"suspicious": { "noExplicitAny": "off" }
 				}
 			}

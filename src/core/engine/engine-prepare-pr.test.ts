@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,6 +47,39 @@ describe("createPreparePr timer", () => {
 		now += 60_000;
 		await prep.tick();
 		expect(polls).toBe(4);
+	});
+
+	test("enabled with no repos warns once, polls nothing and records nothing", async () => {
+		const conf = confWithPreparePr({ enabled: true });
+		const warn = spyOn(console, "error").mockImplementation(() => {});
+		let polls = 0;
+		let commits = 0;
+		let now = 1_000_000;
+		const prep = createPreparePr({
+			store: memStore(),
+			log: () => {},
+			outbox: { commit: () => commits++ } as never,
+			conf,
+			listRunning: () => [],
+			parkedSinceOf: () => new Map(),
+			settledThreadIds: () => new Set(),
+			now: () => now,
+			exec: async () => {
+				polls++;
+				return { code: 0, stdout: "daemon: running\n" };
+			},
+		});
+		try {
+			await prep.tick();
+			now += 60_000;
+			await prep.tick();
+			expect(warn.mock.calls.filter((c) => String(c[0]).includes("no repos"))).toHaveLength(1);
+		} finally {
+			warn.mockRestore();
+		}
+		expect(polls).toBe(0);
+		// Only the hosts pass commits (once a tick); this host's pass does not.
+		expect(commits).toBe(2);
 	});
 
 	test("disabled preparePr never polls", async () => {

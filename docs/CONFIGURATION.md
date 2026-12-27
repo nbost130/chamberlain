@@ -282,7 +282,7 @@ turns of their own (a runaway), with no configuration, and one built-in check on
 ([`ARCHITECTURE.md`](ARCHITECTURE.md#the-item-system)).
 
 **`sweep.preparePr`** tunes the built-in prepare-pr monitor (item sources `check:prepare-pr` and `check:prepare-pr-other`).
-It polls no-mistakes / AXI for parked prepare-pr runs on the **same host as the daemon** (v1: MemberHero on Mithrandir; other machines: `hosts`, below), on
+It polls no-mistakes / AXI for parked prepare-pr runs on the **same host as the daemon** (other machines: `hosts`, below), on
 **its own timer** (`intervalMinutes`, default 1) — not the two-hourly routine sweep — so the 1m / 15m wake policy can fire.
 Do not register `prepare-pr` under `sweep.checks` (reserved built-in names). Code defaults keep both modes **`shadow`**
 and `enabled: false` until configured. **Nathan 2026-11-16:** Mithrandir runs both modes **`live`** (no shadow soak).
@@ -294,7 +294,7 @@ and `enabled: false` until configured. **Nathan 2026-11-16:** Mithrandir runs bo
       "enabled": true,
       "intervalMinutes": 1,
       "stateDb": "~/.no-mistakes/state.sqlite",
-      "repos": [{ "name": "MemberHero", "path": "/home/nbost/dev/MemberHero" }],
+      "repos": [{ "name": "my-repo", "path": "/home/me/dev/my-repo" }],
       "oneWayMode": "live",
       "otherMode": "live"
     }
@@ -307,7 +307,7 @@ and `enabled: false` until configured. **Nathan 2026-11-16:** Mithrandir runs bo
 | `enabled` | `false` | `true` turns the built-in on. |
 | `intervalMinutes` | `1` | Minutes between scans; housekeeping asks each minute whether due. |
 | `stateDb` | `~/.no-mistakes/state.sqlite` | Read-only no-mistakes state database. |
-| `repos` | MemberHero path | Non-empty list of `{ name, path }` targets. |
+| `repos` | none | `{ name, path }` targets on the daemon's host; non-empty when given. With none, this host is not checked and the daemon logs one warning. `prepare-pr status` and `link` use it when `--repo` is left out. |
 | `oneWayMode` | `shadow` | Mode for urgent one-way-door findings (`check:prepare-pr`). Mithrandir: `live`. |
 | `otherMode` | `shadow` | Mode for other gates + settled-mismatch (`check:prepare-pr-other`). Mithrandir: `live`. |
 | `hosts` | none | Other machines to look on, below. |
@@ -363,7 +363,7 @@ call. It reports the same states at the same ages as the table above, with these
 - Link a run on another host with `--repo <repo>@<host>`. Under the plain repo name this host's check would look for it here and fail.
   There is no settled-thread finding for other hosts.
 
-**Thread ↔ run links** (optional): `chamberlain prepare-pr link <threadId> <runId> [--repo MemberHero]` writes a row in
+**Thread ↔ run links** (optional): `chamberlain prepare-pr link <threadId> <runId> [--repo my-repo]` writes a row in
 `prepare_pr_links`. While a link is open, the other-mode source also emits `prepare-pr:settled-mismatch:<runId>:…` if that
 thread is settled but the run is still open. Linked run ids are always statused even when discovery would miss them.
 `prepare-pr clear` / `prepare-pr links` manage the table.

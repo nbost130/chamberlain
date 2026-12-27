@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PREPARE_PR_DEFAULTS, parsePreparePr } from "./config.ts";
+import { parsePreparePr } from "./config.ts";
 
 describe("parsePreparePr", () => {
 	test("defaults when omitted", () => {
@@ -9,7 +9,8 @@ describe("parsePreparePr", () => {
 			oneWayMode: "shadow",
 			otherMode: "shadow",
 		});
-		expect(parsePreparePr(undefined).repos).toEqual([...PREPARE_PR_DEFAULTS.repos]);
+		expect(parsePreparePr(undefined).repos).toEqual([]);
+		expect(parsePreparePr({ enabled: true }).repos).toEqual([]);
 	});
 	test("independent oneWayMode and otherMode", () => {
 		const c = parsePreparePr({ enabled: true, oneWayMode: "live", otherMode: "shadow" });
