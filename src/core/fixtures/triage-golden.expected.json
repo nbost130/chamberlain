@@ -138,7 +138,7 @@
 		},
 		{
 			"kind": "window",
-			"dedupKey": "A#critical#window",
+			"dedupKey": "A#window!critical",
 			"status": "triggered",
 			"mode": "live",
 			"payload": {},

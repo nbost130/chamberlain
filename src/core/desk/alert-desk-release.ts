@@ -6,10 +6,11 @@ import type { Pass } from "./alert-desk.ts";
 import { ALERT_DESK, DAY_MS, DESK_KIND, DESK_RECEIVER, type DeskEvent } from "./alert-desk-config.ts";
 import { alertMessage, clip, type Reason, signature, wakeId } from "./alert-desk-events.ts";
 
-/** A critical event has a window and a pending slot of its own: a warning of the same family can neither delay nor replace it. */
-const slot = (e: DeskEvent) => (e.severity === "critical" ? `${e.family}#critical` : e.family);
-const windowKey = (e: DeskEvent) => `${slot(e)}#window`;
-const pendingKey = (e: DeskEvent) => `${slot(e)}#pending`;
+/** A critical event has a window and a pending slot of its own: a warning of the same family can neither delay nor replace it. The
+ * mark goes last, so no family's ordinary key (`<family>#window`, `<family>#pending`) can equal one of these. */
+const own = (e: DeskEvent) => (e.severity === "critical" ? "!critical" : "");
+const windowKey = (e: DeskEvent) => `${e.family}#window${own(e)}`;
+const pendingKey = (e: DeskEvent) => `${e.family}#pending${own(e)}`;
 export type PendingPayload = {
 	event: DeskEvent;
 	sig: string /** `repeat`: the 24 h repeat already notified, so it goes without resolving the item. */;
@@ -157,6 +158,20 @@ export function decide(c: Pass, e: DeskEvent): void {
 		return;
 	}
 	c.store.tx(() => repeatOrFold(c, e, sig, at));
+}
+
+/** A critical event parked by an earlier version sits in the family's ordinary slot. It moves to its own before anything is decided,
+ * so a newer event there replaces it and its delivery resolves it. */
+export function moveOldCriticals(c: Pass): void {
+	c.store.tx(() => {
+		for (const p of c.store.items.list({ source: ALERT_DESK, kind: "pending", status: "triggered" })) {
+			const { event, sig, reason } = p.payload as PendingPayload;
+			if (p.dedupKey === pendingKey(event)) continue;
+			if (c.store.items.get(ALERT_DESK, pendingKey(event))?.status !== "triggered")
+				parkPending(c, { e: event, sig, at: p.lastSeen }, reason ?? "changed");
+			c.store.items.resolve(ALERT_DESK, p.dedupKey, c.now);
+		}
+	});
 }
 
 /** A change that waited for its window to close, or a wake the cap deferred. */

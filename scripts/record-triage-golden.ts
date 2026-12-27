@@ -73,11 +73,11 @@ appendFileSync(inbox, line({ family: "C", title: "C", at: min(1) }));
 appendFileSync(inbox, line({ family: "A", title: "A", at: min(3) }));
 pass(min(3));
 
-// Tick 3 @ +5m: change on A parked as pending (inside window)
+// Tick 3 @ +5m: A turns critical: it wakes at once, past the full cap and A's open window
 appendFileSync(inbox, line({ family: "A", title: "A changed", severity: "critical", at: min(5) }));
 pass(min(5));
 
-// Tick 4 @ +15m: window closes — pending A releases
+// Tick 4 @ +15m: A's first window closes; C is still held by the cap
 pass(min(15));
 
 // Tick 5 @ +16m: pad past rotateBytes with a fully-read inbox so rotation starts

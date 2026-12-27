@@ -43,7 +43,7 @@ import {
 	sweepStrays,
 } from "./alert-desk-cursor.ts";
 import { capMessage, localDay, morningMessage } from "./alert-desk-events.ts";
-import { decide, type PendingPayload, releasePending } from "./alert-desk-release.ts";
+import { decide, moveOldCriticals, type PendingPayload, releasePending } from "./alert-desk-release.ts";
 
 /** Items of a family no one has reported for this long are resolved, so a later event is a new occurrence and retention can prune them. */
 const FORGET_MS = 3 * DAY_MS;
@@ -179,6 +179,7 @@ export function drainAlertDesk(d: DrainDeps): { read: number; woke: number; skip
 	const r = readInbox(cur, d.inbox, now, cfg);
 	const c: Pass = { store, outbox, now, cfg, woke: [], deferred: new Set() };
 
+	moveOldCriticals(c);
 	for (const e of r.events) decide(c, e);
 	releasePending(c);
 	noteCap(c);

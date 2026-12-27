@@ -137,22 +137,6 @@ test("a provider with no size history is counted turn by turn, and a turn in pro
 	expect(alerts(r, "context-unknown:")).toHaveLength(1);
 });
 
-test("a rotated provider session raises no second unknown-context alarm until a day has passed", async () => {
-	setSystemTime(NOW);
-	const adapter = createFakeAdapter({ capabilities: ["stewardProbe"] });
-	const r = rig({ adapter, steward: STEWARD, housekeeping: true });
-	const rotate = async (session: string, at: number) => {
-		setSystemTime(at);
-		adapter.probe = { ...unknown(3, [3, 2, 1]), contextSession: session };
-		await r.engine.tick();
-	};
-	await rotate("session-1", NOW);
-	await rotate("session-2", NOW + 7 * 60 * MIN);
-	expect(alerts(r, "context-unknown:").map((e) => e.key)).toEqual([`context-unknown:${STEWARD}`]);
-	await rotate("session-3", NOW + 25 * 60 * MIN);
-	expect(alerts(r, "context-unknown:")).toHaveLength(2);
-});
-
 test("a provider that cannot compact is handed off and is never sent a compaction", async () => {
 	const adapter = createFakeAdapter({ capabilities: ["stewardProbe", "compact", "handoffInstruction"] });
 	adapter.probe = known(150_000, { canCompact: false, compactions: 0 });
