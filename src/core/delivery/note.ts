@@ -30,7 +30,10 @@ export type Note = { from: string; text: string; thread?: string; server?: strin
 export type NoteState = "held" | OutboxStatus;
 export type NoteResult =
 	| { ok: true; deliveryId: string; status: "held" }
-	/** `carrier`: the delivery id of the wake that carries it (its own, a digest's, or a fresh wake's that claimed it), the id `wakes` takes. */
+	/**
+	 * `carrier`: the delivery id of the wake that carries it (its own, a digest's, or a fresh wake's that claimed it): the id `wakes` takes while
+	 * that row lasts. Absent once retention pruned the note's own row; a pruned carrier of a claim is named for the record only.
+	 */
 	| { ok: true; deliveryId: string; status: "known"; state: NoteState; carrier?: string }
 	| { ok: false; code: 2 | 3; error: string };
 
@@ -71,14 +74,18 @@ function daemonLive(store: Store, now: number): boolean {
 /**
  * How far an already-known note got: the row that carries it (its own, or a digest's); else the wake of an unanswered fresh command that
  * claimed it, which keeps it out of every later digest; else its tombstone once retention pruned the row. None of them: it is still held.
+ * One transaction (it takes the write lock), so a rejection that releases the claim and dead-letters its wake in one commit is read either
+ * wholly before or wholly after, never as the old claim with the new status.
  */
 function earlierCopy(store: Store, id: string): { state: NoteState; carrier?: string } {
-	const row = store.wakes.find(id);
-	if (row) return { state: row.status, carrier: row.deliveryId };
-	const claim = store.fresh.unresolved().find((c) => c.newsIds.includes(id));
-	const claimed = claim && store.wakes.status(claim.deliveryId);
-	if (claim && claimed) return { state: claimed, carrier: claim.deliveryId };
-	return { state: store.wakes.status(id) ?? "held" };
+	return store.tx(() => {
+		const row = store.wakes.find(id);
+		if (row) return { state: row.status, carrier: row.deliveryId };
+		const claim = store.fresh.unresolved().find((c) => c.newsIds.includes(id));
+		const claimed = claim && store.wakes.status(claim.deliveryId);
+		if (claim && claimed) return { state: claimed, carrier: claim.deliveryId };
+		return { state: store.wakes.status(id) ?? "held" };
+	});
 }
 
 /** Holds one note for the Steward. Refuses a malformed note (code 2) and a store no live daemon reads (code 3), writing nothing. */

@@ -123,7 +123,7 @@ describe("chamberlain note", () => {
 		expect(queueNote(store, NOTE, now)).toMatchObject({ status: "known", state: "cancelled", carrier: "digest:1" });
 	});
 
-	test("a note claimed by an unanswered fresh wake reports that wake's state and names it, so a cancelled carrier exits as given up", () => {
+	test("a note claimed by an unanswered fresh wake reports that wake's state and names it, so a cancelled carrier reads as given up", () => {
 		const now = 1_800_000_000_000;
 		const id = noteDeliveryId(NOTE);
 		const claimedBy = (end?: "cancel" | "dead_letter" | "rejected") => {
@@ -151,6 +151,50 @@ describe("chamberlain note", () => {
 		expect(claimedBy("dead_letter")).toMatchObject({ status: "known", state: "dead_letter", carrier: "w" });
 		// A proven rejection releases the claim: the note is held again for the next digest.
 		expect(claimedBy("rejected")).toMatchObject({ status: "known", state: "held" });
+	});
+
+	test("the claim and its wake's status are read in one transaction, so a rejection between them cannot read as a dead letter", () => {
+		const now = 1_800_000_000_000;
+		const id = noteDeliveryId(NOTE);
+		const store = memStore();
+		beat(store, now);
+		queueNote(store, NOTE, now);
+		store.wakes.enqueue({ deliveryId: "w", message: "wake", queuedAt: now });
+		store.fresh.mint({
+			commandId: "w#1",
+			deliveryId: "w",
+			seq: 1,
+			threadId: "t",
+			gen: 1,
+			text: "x",
+			newsIds: [id],
+			createdAt: now,
+		});
+		// Every read of the claimed path records whether it ran inside store.tx.
+		let depth = 0;
+		const outside: string[] = [];
+		const tx = store.tx;
+		const spy =
+			<A extends unknown[], R>(name: string, f: (...a: A) => R) =>
+			(...a: A): R => {
+				if (!depth) outside.push(name);
+				return f(...a);
+			};
+		const s = {
+			...store,
+			tx: <T>(fn: () => T): T => {
+				depth++;
+				try {
+					return tx(fn);
+				} finally {
+					depth--;
+				}
+			},
+			wakes: { ...store.wakes, find: spy("find", store.wakes.find), status: spy("status", store.wakes.status) },
+			fresh: { ...store.fresh, unresolved: spy("unresolved", store.fresh.unresolved) },
+		} as Store;
+		expect(queueNote(s, NOTE, now + MIN)).toMatchObject({ status: "known", state: "pending", carrier: "w" });
+		expect(outside).toEqual([]);
 	});
 
 	test("a note cannot close its fence early", () => {
