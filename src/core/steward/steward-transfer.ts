@@ -5,7 +5,7 @@
  */
 import { crashPoint } from "../crash.ts";
 import { composeWake, memberHash } from "../decide/hold.ts";
-import { composeDigestBatch } from "../decide/hold-digest-batch.ts";
+import { composeDigestBatch, TRANSFER_WRAP_RESERVE_BYTES } from "../decide/hold-digest-batch.ts";
 import type { Store } from "../store/store.ts";
 import type { HeldItem, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
 import { isDischarged } from "./steward-discharge.ts";
@@ -23,19 +23,19 @@ export const transferItemId = (origId: number, fromGen: number) => `transfer:${o
 /** Pointer-class stamp so transfer items wait on current decision rights. */
 const pointerStamp = (): RightsStamp[] => [{ hash: "" }];
 
-function rootIdOf(store: Store, rowId: number): { rootOutboxId: number; rootDeliveryId: string } {
-	const row = store.wakes.rows("all").find((r) => r.id === rowId);
-	const deliveryId = row?.deliveryId ?? String(rowId);
-	// Preserve the original root across re-transfers so a descendant receipt closes ancestors (M1 / J2 / J3).
-	const prior = row ? store.steward.transferItem(deliveryId) : undefined;
+function rootOf(store: Store, orig: OutboxRow): { rootOutboxId: number; rootDeliveryId: string; root?: OutboxRow } {
+	// Preserve the original root across re-transfers so a descendant receipt closes ancestors (M1 / J2 / J3),
+	// and re-wrap the root payload once rather than stacking headers across repeated switches.
+	const prior = store.steward.transferItem(orig.deliveryId);
 	if (prior) {
-		const root = store.wakes.rows("all").find((r) => r.id === prior.rootOutboxId);
+		const root = store.wakes.byId(prior.rootOutboxId);
 		return {
 			rootOutboxId: prior.rootOutboxId,
 			rootDeliveryId: root?.deliveryId ?? String(prior.rootOutboxId),
+			root,
 		};
 	}
-	return { rootOutboxId: rowId, rootDeliveryId: deliveryId };
+	return { rootOutboxId: orig.id, rootDeliveryId: orig.deliveryId };
 }
 
 /** Create one transfer item + hold it, in one transaction. Idempotent. */
@@ -46,19 +46,20 @@ export function holdTransferItem(
 ): string | undefined {
 	const existing = store.steward.transferItemForOrig(o.fromGen, o.origOutboxId);
 	if (existing) return existing.itemId;
-	const orig = store.wakes.rows("all").find((r) => r.id === o.origOutboxId);
+	const orig = store.wakes.byId(o.origOutboxId);
 	if (!orig) return undefined;
-	const { rootOutboxId, rootDeliveryId } = rootIdOf(store, o.origOutboxId);
+	const { rootOutboxId, rootDeliveryId, root } = rootOf(store, orig);
+	const source = root ?? orig;
 	const itemId = transferItemId(o.origOutboxId, o.fromGen);
 	const message = transferMessage(
 		{
 			rootId: rootDeliveryId,
 			fromGen: o.fromGen,
 			fromThread: o.fromThread,
-			createdAt: orig.createdAt,
+			createdAt: source.createdAt,
 			adoption: o.adoption ?? o.fromGen === 0,
 		},
-		orig.message,
+		source.message,
 	);
 	return store.tx(() => {
 		store.steward.insertTransferItem({
@@ -83,7 +84,10 @@ export function holdTransferItem(
 
 /**
  * Compose held transfer items into one digest, capping count and UTF-8 encoded size of the
- * final send message (composeWake body + delivery-id trailer). An item that alone exceeds the
+ * final send message (composeWake body + delivery-id trailer). Multi-item transfer digests leave
+ * TRANSFER_WRAP_RESERVE_BYTES under the bound so a subsequent Steward switch before acknowledgment
+ * can still wrap the digest within the replay cap; a solo item uses the full cap (matching
+ * isOversizedTransfer) so nothing that fits alone is left held. An item that alone exceeds the
  * byte cap is never admitted (R2); callers dead-letter it. Overflow that would break the bound stays held.
  */
 export function composeTransferBatch(
@@ -98,7 +102,8 @@ export function composeTransferBatch(
 	for (const item of transfers) {
 		const next = [...batch, item];
 		const trial = composeWake(next, now);
-		if (exceedsEncodedCap(trial.message, trial.deliveryId, maxBytes) || next.length > maxItems) {
+		const cap = next.length > 1 ? maxBytes - TRANSFER_WRAP_RESERVE_BYTES : maxBytes;
+		if (exceedsEncodedCap(trial.message, trial.deliveryId, cap) || next.length > maxItems) {
 			if (batch.length === 0) continue; // refuse oversized solo — never send
 			break;
 		}
