@@ -225,14 +225,20 @@ export function keptOpen(
 	return kept;
 }
 
-/** Steward hand-off: every open finding not already in the pass, from persisted text (no reread required). */
+/** A thread finding's key without its message hash: one per thread. The day's digest line is its own. */
+const threadOf = (key: string) => (key.startsWith(DIGEST_PREFIX) ? key : key.slice(0, key.lastIndexOf(":")));
+
+/**
+ * Steward hand-off: every open finding of a thread not already in the pass, from persisted text (no reread required). A thread the
+ * pass lists with a newer last message is not listed again with its old one.
+ */
 function handoffExtras(handoff: readonly PriorFinding[], out: readonly Finding[], repeatIntervalMs: number): Finding[] {
-	const have = new Set(out.map((f) => f.dedupKey));
+	const have = new Set(out.map((f) => threadOf(f.dedupKey)));
 	const extra: Finding[] = [];
 	for (const p of handoff) {
-		if (have.has(p.dedupKey)) continue;
+		if (have.has(threadOf(p.dedupKey))) continue;
 		extra.push({ dedupKey: p.dedupKey, text: p.text, repeatIntervalMs });
-		have.add(p.dedupKey);
+		have.add(threadOf(p.dedupKey));
 	}
 	return extra;
 }

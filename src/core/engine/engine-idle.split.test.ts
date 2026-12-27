@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { CFG, NOW, rec, sel } from "../../testing/core-idle-parents-fixtures.ts";
 import { memStore } from "../../testing/store.ts";
-import { idleParentsSource, idlePrior } from "../decide/idle-parents.ts";
+import { idleKey, idleParentFindings, idleParentsSource, idlePrior } from "../decide/idle-parents.ts";
 import { IDLE_WAKE_MAX_BYTES, idleWakes } from "../decide/idle-wake.ts";
 import { createOutbox } from "../delivery/deliver.ts";
 import { runSource } from "../items/source.ts";
@@ -50,6 +50,15 @@ describe("the idle-parents wake stays under the relay byte bound", () => {
 		expect(listed).toBe(COUNT);
 		const all = wakes.map((w) => w.message).join("\n");
 		for (let i = 0; i < COUNT; i++) expect(all).toContain(`(threadId t${i})`);
+	});
+
+	test("a hand-off does not list a thread again with its older last message", () => {
+		const old = rec("t0", 50, "earlier closing");
+		const now = rec("t0", 10, "newer closing");
+		const found = idleParentFindings(sel([now]), CFG, {
+			handoff: [{ dedupKey: idleKey(old), text: "old line" }],
+		});
+		expect(found.map((f) => f.dedupKey)).toEqual([idleKey(now)]);
 	});
 
 	test("a list that fits is one wake, with the plain delivery id and no part label", async () => {
