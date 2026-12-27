@@ -2,7 +2,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
-import { bin, check, empty, env, exec, port, ROOT } from "./smoke-lib.ts";
+import { openStore } from "../src/core/store/sqlite-store.ts";
+import { dbPath } from "../src/core/store/store.ts";
+import { fakeT3 } from "../src/testing/steward-switch-t3-fixtures.ts";
+import { bin, check, empty, env, exec, port, ROOT, state } from "./smoke-lib.ts";
 
 /** `--version`, `help` and an unknown command. */
 export function smokeBasics() {
@@ -55,8 +58,18 @@ export function smokeBriefs() {
 	}
 }
 
-/** The daemon, dry (no wakes sent), with no servers configured: it takes the relay lock, opens the database and stays up. */
+/** The dry daemon starts, recovers a receipt through its subprocess, and stays up. */
 export async function smokeDaemon() {
+	const deliveryId = "smoke-receipt";
+	const t3 = fakeT3(env.CHAMBERLAIN_T3_STATE_DB);
+	const { runId } = t3.seedCompletedWake({ threadId: "smoke-steward", deliveryId });
+	t3.close();
+	const store = openStore(dbPath(state));
+	const now = Date.now();
+	store.wakes.enqueue({ deliveryId, message: "Smoke test wake", queuedAt: now });
+	const row = store.wakes.find(deliveryId);
+	if (!row) throw Error("could not enqueue the smoke test wake");
+	store.wakes.finish(row.id, "delivered", now);
 	const daemon = Bun.spawn([bin, "daemon"], {
 		cwd: empty,
 		env: { ...env, CHAMBERLAIN_DRY: "1" },
@@ -68,6 +81,8 @@ export async function smokeDaemon() {
 	daemon.kill();
 	await daemon.exited;
 	check("daemon starts and stays up", up, await new Response(daemon.stderr).text());
+	check("daemon records a receipt through its subprocess", store.steward.receiptFor(row.id)?.runId === runId);
+	store.close();
 }
 
 /** Every command the hand-offs teach is `chamberlain <sub>`, and nothing names a checkout or Bun's embedded filesystem. */

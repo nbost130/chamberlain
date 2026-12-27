@@ -4,9 +4,9 @@
  */
 import type { Log } from "../log.ts";
 import type { Store } from "../store/store.ts";
-import { type AdoptFindReceipt, adoptPass } from "./steward-adopt.ts";
+import { adoptionCandidates, adoptPass } from "./steward-adopt.ts";
 import { finishMirrors } from "./steward-commit.ts";
-import { type EvidenceFinder, evidencePass } from "./steward-evidence.ts";
+import { type EvidenceCandidate, type EvidenceFinder, evidenceCandidates, evidencePass } from "./steward-evidence.ts";
 import { seedGen1 } from "./steward-gens.ts";
 import { checkSwitchNotice } from "./steward-notice.ts";
 import { transferPass } from "./steward-transfer.ts";
@@ -15,7 +15,7 @@ export type RecoverDeps = {
 	store: Store;
 	conf: string;
 	log: Log;
-	findReceipt: AdoptFindReceipt & EvidenceFinder;
+	findReceipt: EvidenceFinder;
 	now?: number;
 	/** How long before a switch an unreceipted wake may have landed and still be replayed (`stewardTransferMaxAgeMs`). */
 	transferMaxAgeMs?: number;
@@ -30,6 +30,16 @@ export type RecoverCounts = {
 	transfersHeld: number;
 	mirrors: number;
 };
+
+/** Startup searches every T3 thread, including for newly adopted rows that the evidence pass may revisit. */
+export function* recoveryReceiptCandidates(store: Store): Iterable<EvidenceCandidate> {
+	for (const c of evidenceCandidates(store)) yield { ...c, threads: undefined };
+	for (const c of adoptionCandidates(store)) {
+		yield c;
+		const finishedAt = store.wakes.byId(c.outboxId)?.finishedAt;
+		if (finishedAt !== undefined && finishedAt !== c.landedAt) yield { ...c, landedAt: finishedAt };
+	}
+}
 
 /** One recovery pass. Safe to re-run (adoption and transfer are idempotent). */
 export function recoverSteward(d: RecoverDeps): RecoverCounts {

@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 
 import { adapterNames, loadServers, makeAdapter } from "./adapters/index.ts";
 import { investigatorFor } from "./adapters/t3/investigator.ts";
-import { findReceipt } from "./adapters/t3/receipts.ts";
+import { prefetchReceipts, RECEIPT_WORKER_ARG, runReceiptWorker } from "./adapters/t3/receipts-async.ts";
 import { t3StateDbPath } from "./adapters/t3/settings.ts";
 import { postQuestion } from "./ask.ts";
 import { parseActiveHold } from "./core/config/active-hold-config.ts";
@@ -39,9 +39,9 @@ import {
 	type FreshConfig,
 	parseFreshPolicy,
 } from "./core/steward/fresh-context.ts";
-import { evidencePass } from "./core/steward/steward-evidence.ts";
+import { evidenceCandidates, evidencePass } from "./core/steward/steward-evidence.ts";
 import { checkSwitchNotice } from "./core/steward/steward-notice.ts";
-import { recoverSteward } from "./core/steward/steward-recover.ts";
+import { recoverSteward, recoveryReceiptCandidates } from "./core/steward/steward-recover.ts";
 import { transferPass } from "./core/steward/steward-transfer.ts";
 import { defaultStore } from "./core/store/default-store.ts";
 import { checkTool } from "./desk-allowlist.ts";
@@ -49,8 +49,9 @@ import { SWEEP_PROMPT_FILE } from "./embedded.ts";
 import { startModules } from "./modules/index.ts";
 import { listRunningRunIdsFromStateDb, parkedSinceFromStateDb } from "./prepare-pr-nm-state.ts";
 
-/** Runs the daemon until it is stopped. It takes no arguments: its settings are the environment and the config directory. */
-export async function main(_argv: string[] = process.argv.slice(2)) {
+/** Runs the daemon until it is stopped, or serves one internal receipt request over stdin. */
+export async function main(argv: string[] = process.argv.slice(2)) {
+	if (argv[0] === RECEIPT_WORKER_ARG) return runReceiptWorker();
 	const store = defaultStore();
 	const log = logFor(store);
 	const lock = takeRelayLock(store, log);
@@ -66,27 +67,7 @@ export async function main(_argv: string[] = process.argv.slice(2)) {
 	const fresh = startFreshContext(store, log);
 	/** Bound once the engine exists; recovery/notice before that no-ops until raise is wired. */
 	let raise: (key: string, title: string, summary: string) => void = () => {};
-	// Steward switch recovery (§2.7): seed, clear attempt_gen, adopt, mirror, evidence, transfer — before modules/engine.
-	const t3db = t3StateDbPath();
-	const transferMaxAgeMs = setting("stewardTransferMaxAgeMs", CONF);
-	recoverSteward({
-		store,
-		conf: CONF,
-		log,
-		findReceipt: (c) => findReceipt(t3db, { ...c, threads: undefined }),
-		alarm: (k, t, s) => raise(k, t, s),
-		transferMaxAgeMs,
-	});
-	setInterval(() => {
-		try {
-			evidencePass(store, (c) => findReceipt(t3db, c));
-			const { expired } = transferPass(store, Date.now(), transferMaxAgeMs);
-			if (expired) log("steward-transfer-expired", { expired });
-			checkSwitchNotice(store, raise);
-		} catch (e) {
-			log("steward-pass-error", { error: String(e).slice(0, 200) });
-		}
-	}, 30_000);
+	await startStewardRecovery(store, log, (k, t, s) => raise(k, t, s));
 	// The optional modules whose section of config.json turns them on (none by default: a module that is off starts nothing and makes no file).
 	const modules = startModules({ conf: CONF, state: STATE, log });
 	process.on("exit", () => modules.stop());
@@ -107,6 +88,41 @@ export async function main(_argv: string[] = process.argv.slice(2)) {
 	raise = engine.alarm;
 	log("adapters", { registered: adapterNames(), serving: servers.map((x) => `${x.server.name}:${x.server.adapter}`) });
 	await engine.start();
+}
+
+async function startStewardRecovery(
+	store: ReturnType<typeof defaultStore>,
+	log: Logger,
+	raise: (key: string, title: string, summary: string) => void,
+): Promise<void> {
+	// Steward switch recovery (§2.7): seed, clear attempt_gen, adopt, mirror, evidence, transfer — before modules/engine.
+	const t3db = t3StateDbPath();
+	const transferMaxAgeMs = setting("stewardTransferMaxAgeMs", CONF);
+	const findStartupReceipt = await prefetchReceipts(t3db, [...recoveryReceiptCandidates(store)]);
+	recoverSteward({
+		store,
+		conf: CONF,
+		log,
+		findReceipt: (c) => findStartupReceipt({ ...c, threads: undefined }),
+		alarm: raise,
+		transferMaxAgeMs,
+	});
+	let evidenceRunning = false;
+	setInterval(async () => {
+		if (evidenceRunning) return;
+		evidenceRunning = true;
+		try {
+			const find = await prefetchReceipts(t3db, [...evidenceCandidates(store)]);
+			evidencePass(store, find);
+			const { expired } = transferPass(store, Date.now(), transferMaxAgeMs);
+			if (expired) log("steward-transfer-expired", { expired });
+			checkSwitchNotice(store, raise);
+		} catch (e) {
+			log("steward-pass-error", { error: String(e).slice(0, 200) });
+		} finally {
+			evidenceRunning = false;
+		}
+	}, 30_000);
 }
 
 /** The adapters, made before the engine that raises their alarms, so the alarm is bound once the engine exists; each gets the one frozen freshContext. */
