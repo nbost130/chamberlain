@@ -317,7 +317,7 @@ and `enabled: false` until configured. **Nathan 2026-11-16:** Mithrandir runs bo
 | `hosts` | none | Other machines to look on, below. |
 
 Each finding is one parked run (`dedupKey` `prepare-pr:<runId>:<step>:<status>:<head>`): repo, branch, run id, short head, **exact gate step**, and
-seconds parked. Wake policy (Nathan 2026-11-16):
+seconds parked. A list too long for one wake (the relay's 24,000-byte bound) is sent as several, marked `part 1 of N`. Wake policy (Nathan 2026-11-16):
 
 | Condition | Source | Finding |
 | --- | --- | --- |
@@ -412,7 +412,7 @@ message, so it needs an adapter whose `inspect` has `lastAssistant` (the T3 adap
 server, it looks for a top-level idle/completed thread whose latest completed run finished in under `maxDurationSeconds`
 (default 10), has `executedModel` null, and whose last chat item is a user or agent message with no assistant reply after it
 (the 2026-11-15 Pilot B shape: message delivered, model never ran). It wakes the Steward promptly to resend. Default interval
-is 1 minute.
+is 1 minute. A list too long for one wake (the relay's 24,000-byte bound) is sent as several, marked `part 1 of N`.
 
 ```json
 { "sweep": { "undelivered": { "enabled": true, "intervalMinutes": 1, "maxDurationSeconds": 10 } } }
