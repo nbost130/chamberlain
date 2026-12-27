@@ -22,7 +22,7 @@ import type { Store } from "../store/store.ts";
 import type { createFleetReplenish } from "./engine-fleet-replenish.ts";
 import type { createIdleParents } from "./engine-idle.ts";
 import type { createPreparePr } from "./engine-prepare-pr.ts";
-import { type deskLaneOf, type EngineDeps, type EngineTiming, TOKEN_ALARM_WINDOW_MS } from "./engine-support.ts";
+import { alarmRepeatMs, alarmSeverity, type deskLaneOf, type EngineDeps, type EngineTiming } from "./engine-support.ts";
 import type { createSweep } from "./engine-sweep.ts";
 import type { createUndelivered } from "./engine-undelivered.ts";
 import type { Watcher } from "./engine-watcher.ts";
@@ -71,8 +71,7 @@ export abstract class CoreBase {
 	protected readonly cardReadFailing = new Map<string, string>();
 	protected interval: ReturnType<typeof setInterval> | undefined;
 	protected started: Promise<void> | undefined;
-	/** Dead-man alarms: a silent stop must become a loud one. An alarm is an item that re-notifies every 6 hours while it keeps being raised. */
-	protected readonly alarmRepeat = repeatEvery(TOKEN_ALARM_WINDOW_MS);
+	/** Dead-man alarms: a silent stop must become a loud one. An alarm is an item that re-notifies (`alarmRepeatMs`) while it keeps being raised. */
 	privateFile = (name: string) => readNamed(this.conf, name);
 	/**
 	 * Which wakes already went out is the item system's: a "notification-log" item per dedup key, notified once (Alertmanager
@@ -97,24 +96,25 @@ export abstract class CoreBase {
 				source: "alarm",
 				kind: "alarm",
 				dedupKey: key,
-				repeat: this.alarmRepeat,
+				repeat: repeatEvery(alarmRepeatMs(key)),
 				payload: { title },
 			}).notify
 		)
 			return;
 		this.log("alarm", { key, title });
 		if (this.DRY) return;
-		// An alert command is the operator's own (settings.json `alertCommand`): it gets `warning <title> <summary>`. It runs once the alarm row has
+		// An alert command is the operator's own (settings.json `alertCommand`): it gets `<severity> <title> <summary>`. It runs once the alarm row has
 		// committed: raised inside a transaction (the relay's), it waits for the commit and never runs on a rollback; outside one it runs at once.
 		const cmd = alertCommand();
 		if (!cmd) return;
 		const env = { ...process.env, CHAMBERLAIN_ALARM_KEY: key };
+		const args = [alarmSeverity(key), title, summary];
 		this.store.afterCommit(() => {
 			if (this.d.alert) {
-				this.d.alert(cmd, ["warning", title, summary], env);
+				this.d.alert(cmd, args, env);
 				return;
 			}
-			execFile(cmd, ["warning", title, summary], { timeout: 30000, env }, (err) => {
+			execFile(cmd, args, { timeout: 30000, env }, (err) => {
 				if (err) this.log("alarm-emit-failed", { key, error: String(err.message).slice(0, 200) });
 			});
 		});

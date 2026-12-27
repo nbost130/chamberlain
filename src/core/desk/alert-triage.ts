@@ -16,7 +16,7 @@ import {
 	sweepStrays,
 } from "./alert-desk-cursor.ts";
 import { type ReadFn, readInboxOpts } from "./alert-desk-cursor-opts.ts";
-import { decide, releasePending } from "./alert-desk-release.ts";
+import { decide, moveOldCriticals, releasePending } from "./alert-desk-release.ts";
 import { readTriageConfig, type TriageConfig } from "./alert-triage-config.ts";
 import { type DispatchCtx, runDispatch, runSla } from "./alert-triage-dispatch.ts";
 import { triageInit } from "./alert-triage-init.ts";
@@ -101,6 +101,7 @@ export function drainTriage(d: TriageDeps): { read: number; woke: number } {
 	});
 	const c: Pass = { store: d.store, outbox: d.outbox, now: d.now, cfg, woke: [], deferred: new Set() };
 	const ctx: RouteCtx = { c, triage, startAt: cfg.startAt };
+	moveOldCriticals(c);
 	for (const e of r.preInit) handleEvent(ctx, e, true);
 	for (const e of r.events) handleEvent(ctx, e, false);
 	housekeep(c, crash, cur, r.retiredRead);

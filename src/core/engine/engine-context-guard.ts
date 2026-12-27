@@ -6,7 +6,7 @@ import type { Store } from "../store/store.ts";
 import { type CompactState, createCompactionCheck } from "./engine-steward.ts";
 
 type Policy = ReturnType<typeof parseContextGuard>;
-type Episode = { session: string; turn: number; count: number; first: number; announced?: boolean };
+type Episode = { session: string; turn: number; count: number; first: number };
 type Notice = (key: string, title: string, summary: string) => void;
 type GuardDeps = { store: Store; policy: Policy; alarm: Notice };
 
@@ -29,7 +29,6 @@ function episode(prior: Episode | undefined, probe: StewardProbe): Episode | und
 		turn,
 		count: follows ? prior.count + unknownTurns.filter((n) => n > prior.turn).length : unknownTurns.length,
 		first: follows ? prior.first : oldest,
-		announced: follows ? prior.announced : undefined,
 	};
 }
 
@@ -53,20 +52,15 @@ function rememberKnown(store: Store, key: string, probe: StewardProbe, prior: Ep
 function watchUnknown({ store, policy, alarm }: GuardDeps, id: string, probe: StewardProbe): string | undefined {
 	const key = `context-unknown:${id}`;
 	const prior = store.state.get<Episode>(key);
-	let next = episode(prior, probe);
+	const next = episode(prior, probe);
 	if (!next) {
 		rememberKnown(store, key, probe, prior);
 		return undefined;
 	}
-	if (next.count >= policy.unknownTurns && !next.announced) {
-		const alarmKey = `${key}:${next.session}:${next.first}`;
-		alarm(
-			alarmKey,
-			"Thread context is unknown",
-			`Thread ${id}: ${next.count} completed turns without a context reading.`,
-		);
-		next = { ...next, announced: true };
-	}
+	// Raised for as long as it stays true and keyed by the thread alone: the alarm item tells it once a day (`alarmRepeatMs`), however
+	// often the provider session rotates.
+	if (next.count >= policy.unknownTurns)
+		alarm(key, "Thread context is unknown", `Thread ${id}: ${next.count} completed turns without a context reading.`);
 	if (next !== prior) store.state.set(key, next);
 	return next.count >= policy.handoffTurns
 		? `Context is unknown after at least ${policy.handoffTurns} consecutive completed turns. The turn-count fallback calls for a hand-off.`

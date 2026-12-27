@@ -62,21 +62,21 @@ describe("the dedupe windows, decided by the item system", () => {
 	});
 	test("a change inside the window is kept and wakes when the window closes, and not again", () => {
 		const r = rig();
-		feed(r, [{}, { at: min(5), severity: "critical" }]);
+		feed(r, [{}, { at: min(5), title: "a.service is flapping" }]);
 		expect(r.wakes()).toHaveLength(1);
 		expect(r.store.items.get(ALERT_DESK, `${ev().family}#pending`)?.status).toBe("triggered");
 		r.pass(min(10));
 		expect(r.wakes()).toHaveLength(1);
 		r.pass(min(15));
 		expect(r.reasons()).toEqual(["new", "changed"]);
-		expect(r.messages()[1]).toContain("CRITICAL");
+		expect(r.messages()[1]).toContain("a.service is flapping");
 		expect(r.store.items.get(ALERT_DESK, `${ev().family}#pending`)?.status).toBe("resolved");
 		r.pass(min(30));
 		expect(r.wakes()).toHaveLength(2);
 	});
 	test("a change that is undone inside the window cancels itself", () => {
 		const r = rig();
-		feed(r, [{}, { at: min(4), severity: "critical" }, { at: min(8) }]);
+		feed(r, [{}, { at: min(4), title: "a.service is flapping" }, { at: min(8) }]);
 		r.pass(min(20));
 		expect(r.wakes()).toHaveLength(1);
 	});

@@ -91,7 +91,7 @@ The desk is a standing thread that reads every alert and says what it is (docs/a
 | Repeat (`repeatMs`) | An unchanged family wakes again after 24 hours; a changed one wakes at once. | `repeat_interval` | The same page. A change is a new occurrence of the item (`resolve`, then `observe`), as a returning alert is in PagerDuty. |
 | Signature | What "changed" means for a family: its severity, its title and the first 300 characters of its body, with timestamps and numbers blanked. | Fingerprint | Alertmanager's *fingerprint* identifies a label set; this one identifies the content, so a counter ticking is not news. |
 | Pending (item kind `pending`, mode `silenced`) | A wake the window or the cap held back, kept to go on a later pass. | Silence-and-hold | An item in mode `silenced` is tracked and never notifies (see `mode` above); nothing is dropped. |
-| Daily cap (`dailyCap`) | At most this many alert wakes in a rolling 24 hours (0: no cap). Counted from the desk's own outbox rows. The desk is told once a day (item kind `cap-note`). | Rate limit | Chamberlain-specific: Alertmanager has none; PagerDuty rate-limits its Events API for the same reason. |
+| Daily cap (`dailyCap`) | At most this many alert wakes in a rolling 24 hours (0: no cap). Counted from the desk's own outbox rows. `critical` events are outside it. The desk is told once a day (item kind `cap-note`). | Rate limit | Chamberlain-specific: Alertmanager has none; PagerDuty rate-limits its Events API for the same reason. |
 | Morning wake (item kind `morning`) | The first pass of each local day from `morningHour` sends one wake that runs the desk's Morning sweep. | - | Chamberlain-specific: it replaces the operator's 07:00 triage task. |
 
 ## Sources and the sweep

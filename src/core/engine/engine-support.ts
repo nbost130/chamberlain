@@ -136,7 +136,14 @@ export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}â
 const shellWord = (s: string) => (/^[A-Za-z0-9_.:@%+=,/-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
 /** What an adapter without a history reports for every thread: nothing says who instructed it. */
 export const NO_HISTORY: InstructionRead = { items: [], state: "complete", byMachine: false };
-export const TOKEN_ALARM_WINDOW_MS = 6 * 3600_000;
+const TOKEN_ALARM_WINDOW_MS = 6 * 3600_000;
+/** The watcher is blind to a server, or a wake was dead-lettered unsent (a relay lane prefixes its name: `desk:digest-oversized`). */
+const CRITICAL_ALARM = /^(disconnected|token):|(^|:)(digest|transfer)-oversized$/;
+/** The severity the operator's alert command is given. The Alert Desk's daily cap never holds back a `critical` one. */
+export const alarmSeverity = (key: string) => (CRITICAL_ALARM.test(key) ? "critical" : "warning");
+/** How long until an alarm that stays true notifies again. A thread's unknown context is told once a day: its provider sessions rotate far more often. */
+export const alarmRepeatMs = (key: string) =>
+	key.startsWith("context-unknown:") ? 24 * 3600_000 : TOKEN_ALARM_WINDOW_MS;
 
 /** One fire being decided: the candidate, the thread as it stands now, the draft of the wake and the keys the fire has staged. */
 export type Fire = { c: Candidate; live: ThreadState; draft: Draft; mine: string[] };

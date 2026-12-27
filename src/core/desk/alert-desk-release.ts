@@ -6,15 +6,19 @@ import type { Pass } from "./alert-desk.ts";
 import { ALERT_DESK, DAY_MS, DESK_KIND, DESK_RECEIVER, type DeskEvent } from "./alert-desk-config.ts";
 import { alertMessage, clip, type Reason, signature, wakeId } from "./alert-desk-events.ts";
 
-const windowKey = (family: string) => `${family}#window`;
-const pendingKey = (family: string) => `${family}#pending`;
+/** A critical event has a window and a pending slot of its own: a warning of the same family can neither delay nor replace it. The
+ * mark goes last, so no family's ordinary key (`<family>#window`, `<family>#pending`) can equal one of these. */
+const own = (e: DeskEvent) => (e.severity === "critical" ? "!critical" : "");
+const windowKey = (e: DeskEvent) => `${e.family}#window${own(e)}`;
+const pendingKey = (e: DeskEvent) => `${e.family}#pending${own(e)}`;
 export type PendingPayload = {
 	event: DeskEvent;
 	sig: string /** `repeat`: the 24 h repeat already notified, so it goes without resolving the item. */;
 	reason?: Reason;
 };
 
-/** Alert wakes of the rolling 24 h: the desk's own outbox rows and held wakes. Morning and cap notes are not alerts and do not count. */
+/** Alert wakes of the rolling 24 h: the desk's own outbox rows and held wakes. Morning and cap notes are not alerts and do not count,
+ * and nor do critical wakes (`desk-crit:`), which the cap neither holds back nor makes room for. */
 function capFull(c: Pass): boolean {
 	if (c.cfg.dailyCap <= 0) return false;
 	const members = [
@@ -33,18 +37,18 @@ const parkPending = (c: Pass, { e, sig, at }: Occurrence, reason: Reason) =>
 	c.store.items.observe({
 		source: ALERT_DESK,
 		kind: "pending",
-		dedupKey: pendingKey(e.family),
+		dedupKey: pendingKey(e),
 		mode: "silenced",
 		payload: { event: e, sig, reason } satisfies PendingPayload,
 		now: at,
 	});
 
-function dropPending(c: Pass, family: string, at: number, opts: { keepRepeat?: boolean } = {}) {
-	const p = c.store.items.get(ALERT_DESK, pendingKey(family));
+function dropPending(c: Pass, e: DeskEvent, at: number, opts: { keepRepeat?: boolean } = {}) {
+	const p = c.store.items.get(ALERT_DESK, pendingKey(e));
 	if (p?.status !== "triggered") return;
 	// A change that was undone is cancelled; a 24 h repeat the cap held back is not a change and stays until it is delivered.
 	if (opts.keepRepeat && (p.payload as PendingPayload).reason === "repeat") return;
-	c.store.items.resolve(ALERT_DESK, pendingKey(family), at);
+	c.store.items.resolve(ALERT_DESK, pendingKey(e), at);
 }
 
 function absorb(c: Pass, family: string, at: number) {
@@ -82,8 +86,8 @@ function emit(c: Pass, { e, sig, at }: Occurrence, reason: Reason, consumed: boo
 			});
 			if (!o.notify) return undefined;
 		}
-		dropPending(c, e.family, at);
-		const id = wakeId(e.family, sig, e.ts);
+		dropPending(c, e, at);
+		const id = wakeId(e, sig);
 		return {
 			deliveryId: id,
 			message: alertMessage(e, reason, absorbed, Math.round(cfg.windowMs / 60_000)),
@@ -93,11 +97,11 @@ function emit(c: Pass, { e, sig, at }: Occurrence, reason: Reason, consumed: boo
 	if (out === "queued") c.woke.push(`${e.family}:${reason}`);
 }
 
-/** The gates a wake-worthy event passes: the daily cap, then the family's window. Returns whether it was emitted. */
+/** The gates a wake-worthy event passes: the daily cap (not for a critical one), then its window. Returns whether it was emitted. */
 function release(c: Pass, occ: Occurrence, reason: Reason, consumed: boolean): boolean {
 	const { e, at } = occ;
 	const { store, cfg } = c;
-	if (capFull(c)) {
+	if (e.severity !== "critical" && capFull(c)) {
 		c.deferred.add(e.family);
 		store.tx(() => parkPending(c, occ, reason));
 		return false;
@@ -105,7 +109,7 @@ function release(c: Pass, occ: Occurrence, reason: Reason, consumed: boolean): b
 	const gate = store.items.observe({
 		source: ALERT_DESK,
 		kind: "window",
-		dedupKey: windowKey(e.family),
+		dedupKey: windowKey(e),
 		repeat: repeatEvery(cfg.windowMs),
 		now: at,
 	});
@@ -136,7 +140,7 @@ function repeatOrFold(c: Pass, e: DeskEvent, sig: string, at: number): void {
 		}
 	} else {
 		absorb(c, e.family, at);
-		dropPending(c, e.family, at, { keepRepeat: true });
+		dropPending(c, e, at, { keepRepeat: true });
 	}
 }
 
@@ -154,6 +158,20 @@ export function decide(c: Pass, e: DeskEvent): void {
 		return;
 	}
 	c.store.tx(() => repeatOrFold(c, e, sig, at));
+}
+
+/** A critical event parked by an earlier version sits in the family's ordinary slot. It moves to its own before anything is decided,
+ * so a newer event there replaces it and its delivery resolves it. */
+export function moveOldCriticals(c: Pass): void {
+	c.store.tx(() => {
+		for (const p of c.store.items.list({ source: ALERT_DESK, kind: "pending", status: "triggered" })) {
+			const { event, sig, reason } = p.payload as PendingPayload;
+			if (p.dedupKey === pendingKey(event)) continue;
+			if (c.store.items.get(ALERT_DESK, pendingKey(event))?.status !== "triggered")
+				parkPending(c, { e: event, sig, at: p.lastSeen }, reason ?? "changed");
+			c.store.items.resolve(ALERT_DESK, p.dedupKey, c.now);
+		}
+	});
 }
 
 /** A change that waited for its window to close, or a wake the cap deferred. */

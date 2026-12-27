@@ -37,6 +37,7 @@ Every decision is the item system's (`src/core/items/notification.ts`); there is
 | Unchanged, inside 24 h | the `alert` item's repeat policy does not notify: folded |
 | 24 h after the last wake | the `alert` item's repeat policy notifies (reason `repeat`) |
 | Over `dailyCap` alert wakes in 24 h | parked as `pending`; the desk is told once a day (`cap-note` item); it goes as older wakes leave the window |
+| A `critical` event | the cap neither holds it back nor counts it; it has its own `window` and `pending` items (`<family>#window!critical`, `<family>#pending!critical`), so the family's other events cannot delay or replace it. With alert triage on, criticals are routed as triage says |
 
 A change is a different severity, title or the first 300 characters of the body, with timestamps and numbers blanked (`signature`). Events older
 than `maxAgeHours` (6) when read are not woken about. A cursor (inode and offset) in the `state` table keeps what was read; a replay after a crash is

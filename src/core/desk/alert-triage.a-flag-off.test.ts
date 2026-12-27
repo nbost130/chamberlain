@@ -164,7 +164,7 @@ describe("A flag off is today", () => {
 				ts,
 			}),
 		)!;
-		expect(held.deliveryId).toBe(wakeId("legacy-date", signature(parsed), ts));
+		expect(held.deliveryId).toBe(wakeId(parsed, signature(parsed)));
 		expect(held.message).toContain(`at ${ts}.`);
 		expect(held.deliveryId).toBe("desk:9c2d23b1b11269ce");
 	});
