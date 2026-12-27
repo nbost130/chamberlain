@@ -8,6 +8,7 @@ import { TRANSFER_WRAP_RESERVE_BYTES } from "../decide/hold-digest-batch.ts";
 import { noteWakeText } from "../messages.ts";
 import { exceedsEncodedCap, TRANSFER_DIGEST_MAX_BYTES } from "../steward/steward-types.ts";
 import type { Store } from "../store/store.ts";
+import type { OutboxStatus } from "../store/store-wakes.ts";
 import { createOutbox } from "./deliver.ts";
 
 /** The longest note body, in characters. A longer report belongs in a file the note names. */
@@ -22,8 +23,14 @@ const TOKEN = /^[A-Za-z0-9._:%@/-]{1,200}$/;
 const FROM_MAX_CHARS = 120;
 
 export type Note = { from: string; text: string; thread?: string; server?: string };
+/**
+ * Where the earlier copy of a repeated note stands: held for the next digest, or its row's outbox status. held, pending and delivered are on
+ * their way or arrived; cancelled and dead_letter were given up and did not reach the Steward (see `noteGivenUp`).
+ */
+export type NoteState = "held" | OutboxStatus;
 export type NoteResult =
-	| { ok: true; deliveryId: string; status: "held" | "known" }
+	| { ok: true; deliveryId: string; status: "held" }
+	| { ok: true; deliveryId: string; status: "known"; state: NoteState }
 	| { ok: false; code: 2 | 3; error: string };
 
 /** Pure: a note's delivery id, from what it says and who sent it, so the same note sent twice is one wake. */
@@ -32,6 +39,10 @@ export const noteDeliveryId = (n: Note): string =>
 		.update([n.from, n.server ?? "", n.thread ?? "", n.text].join("\u0000"))
 		.digest("hex")
 		.slice(0, 16)}`;
+
+/** Pure: whether a repeated note's earlier copy was given up (cancelled, or dead-lettered and not retried), so the report did not get through. */
+export const noteGivenUp = (state: NoteState): state is "cancelled" | "dead_letter" =>
+	state === "cancelled" || state === "dead_letter";
 
 /** The first thing wrong with a note, or undefined. */
 function noteProblem(n: Note): string | undefined {
@@ -81,6 +92,8 @@ export function queueNote(store: Store, raw: Note, now = Date.now()): NoteResult
 		};
 	const outbox = createOutbox({ store, log: () => {}, now: () => now });
 	const meta = { kind: "note", ...(n.thread ? { thread: n.thread } : {}) };
-	const status = outbox.deliver(message, deliveryId, meta);
-	return { ok: true, deliveryId, status: status === "queued" ? "held" : "known" };
+	if (outbox.deliver(message, deliveryId, meta) === "queued") return { ok: true, deliveryId, status: "held" };
+	// Already known: a row under this id (its own, or a digest that carries it) says how far it got; no row means it is still held.
+	const state: NoteState = store.wakes.find(deliveryId)?.status ?? "held";
+	return { ok: true, deliveryId, status: "known", state };
 }

@@ -3,7 +3,7 @@ import { useCoreHoldFixtures } from "../../testing/core-hold-fixtures.ts";
 import { memStore } from "../../testing/store.ts";
 import { fetchWake } from "../../testing/wake.ts";
 import type { Store } from "../store/store.ts";
-import { DAEMON_STALE_MS, NOTE_MAX_CHARS, noteDeliveryId, queueNote } from "./note.ts";
+import { DAEMON_STALE_MS, NOTE_MAX_CHARS, noteDeliveryId, noteGivenUp, queueNote } from "./note.ts";
 import { createRelay } from "./relay.ts";
 
 const { MIN, world } = useCoreHoldFixtures(createRelay, fetchWake);
@@ -30,11 +30,82 @@ describe("chamberlain note", () => {
 		);
 		expect(held!.message).toContain("<<<\nTest chamber packet is ready.\nNothing ran.\n>>>");
 		// The same note again is one wake; a different one is another.
-		expect(queueNote(store, NOTE, now)).toMatchObject({ ok: true, status: "known" });
+		expect(queueNote(store, NOTE, now)).toEqual({
+			ok: true,
+			deliveryId: noteDeliveryId(NOTE),
+			status: "known",
+			state: "held",
+		});
 		// Piped on stdin it carries a trailing newline: still the same note.
-		expect(queueNote(store, { ...NOTE, text: `${NOTE.text}\n` }, now)).toMatchObject({ ok: true, status: "known" });
+		expect(queueNote(store, { ...NOTE, text: `${NOTE.text}\n` }, now)).toMatchObject({
+			ok: true,
+			status: "known",
+			state: "held",
+		});
 		expect(queueNote(store, { ...NOTE, text: "Second report." }, now)).toMatchObject({ ok: true, status: "held" });
 		expect(store.wakes.held(null)).toHaveLength(2);
+	});
+
+	test("a repeat reports how far the earlier copy got, and tells given up (cancelled, dead-lettered) from on its way (#222)", () => {
+		const now = 1_800_000_000_000;
+		const id = noteDeliveryId(NOTE);
+		/** A store where the note was sent once and composed into a lone pending row, as the relay does. */
+		const sentOnce = () => {
+			const store = memStore();
+			beat(store, now);
+			expect(queueNote(store, NOTE, now)).toMatchObject({ status: "held" });
+			const row = store.wakes.compose(
+				now,
+				(held) => ({ deliveryId: id, message: held[0]!.message, folded: 0, members: held.map((h) => h.deliveryId) }),
+				null,
+			);
+			expect(row).toMatchObject({ deliveryId: id, status: "pending" });
+			return { store, row: row! };
+		};
+		const repeat = (store: Store) => queueNote(store, NOTE, now + MIN);
+
+		const pending = sentOnce();
+		expect(repeat(pending.store)).toEqual({ ok: true, deliveryId: id, status: "known", state: "pending" });
+
+		const delivered = sentOnce();
+		expect(delivered.store.wakes.finish(delivered.row.id, "delivered", now)).toBe(true);
+		expect(repeat(delivered.store)).toMatchObject({ status: "known", state: "delivered" });
+
+		const dead = sentOnce();
+		expect(dead.store.wakes.finish(dead.row.id, "dead_letter", now)).toBe(true);
+		expect(repeat(dead.store)).toMatchObject({ status: "known", state: "dead_letter" });
+		// Only the report changes: the repeat is still refused, so the dead letter is the one row under this id.
+		expect(dead.store.wakes.rows("all", null)).toHaveLength(1);
+		expect(dead.store.wakes.held(null)).toHaveLength(0);
+		// After the operator's retry it is on its way again.
+		expect(dead.store.wakes.retry(id)).toBe("dead_letter");
+		expect(repeat(dead.store)).toMatchObject({ status: "known", state: "pending" });
+
+		const cancelled = sentOnce();
+		expect(cancelled.store.wakes.cancel(id, now)).toBe("pending");
+		expect(repeat(cancelled.store)).toMatchObject({ status: "known", state: "cancelled" });
+		expect(cancelled.store.wakes.rows("all", null)).toHaveLength(1);
+
+		expect((["held", "pending", "delivered", "dead_letter", "cancelled"] as const).filter(noteGivenUp)).toEqual([
+			"dead_letter",
+			"cancelled",
+		]);
+	});
+
+	test("a repeat carried in a digest with other notes reports the digest's state", () => {
+		const store = memStore();
+		const now = 1_800_000_000_000;
+		beat(store, now);
+		queueNote(store, NOTE, now);
+		queueNote(store, { ...NOTE, text: "Another report." }, now);
+		const row = store.wakes.compose(
+			now,
+			(held) => ({ deliveryId: "digest:1", message: "digest", folded: 0, members: held.map((h) => h.deliveryId) }),
+			null,
+		);
+		expect(row?.members).toHaveLength(2);
+		expect(store.wakes.cancel("digest:1", now)).toBe("pending");
+		expect(queueNote(store, NOTE, now)).toMatchObject({ status: "known", state: "cancelled" });
 	});
 
 	test("a note cannot close its fence early", () => {
