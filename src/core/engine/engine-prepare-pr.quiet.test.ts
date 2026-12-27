@@ -34,9 +34,9 @@ function harness() {
 		store,
 		log: () => {},
 		outbox: {
-			commit: (decide: () => { message: string } | undefined) => {
+			commit: (decide: () => { message: string } | readonly { message: string }[] | undefined) => {
 				const draft = store.tx(decide);
-				if (draft) wakes.push(draft.message);
+				for (const w of draft === undefined ? [] : [draft].flat()) wakes.push(w.message);
 			},
 		} as never,
 		conf,
