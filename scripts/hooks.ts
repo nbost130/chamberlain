@@ -2,9 +2,10 @@
 // Git hook helpers. lefthook.yml calls these; nothing here is needed to build or run Chamberlain.
 //
 //   install     lefthook install (skipped in CI and outside a git checkout)
-//   pre-commit  refuse an environment that drops hook jobs (LEFTHOOK_EXCLUDE, LEFTHOOK_ONLY); on a snapshot of the INDEX
-//               (what the commit will contain, not the working tree): Biome on the staged files and the typecheck; then
-//               record the staged tree as verified
+//   pre-commit  refuse an environment that drops hook jobs (LEFTHOOK_EXCLUDE, LEFTHOOK_ONLY); gitleaks on the staged
+//               changes when it is installed; on a snapshot of the INDEX (what the commit will contain, not the working
+//               tree): Biome on the staged files and the typecheck; plumbline on the added lines (warns only); then record
+//               the staged tree as verified
 //   audit       post-commit: log a commit whose tree no pre-commit run verified (git commit --no-verify)
 //   pre-push    the same refusal; then, for each commit being pushed (git hands them on stdin, so a push of another branch
 //               or a dirty working tree is not what gets checked), on a snapshot of that commit: the typecheck, Biome on
@@ -102,6 +103,28 @@ async function lint(files: string[] | undefined, dir: string): Promise<number> {
 	return files.length === 0 ? 0 : await run([...BIOME, ...files], dir);
 }
 
+// ---- scans of the staged changes ------------------------------------------------------------------------------------
+
+// Both run in the real repository with the hook's own environment, not the sealed one: they read the index being committed
+// (GIT_INDEX_FILE names it) and write nothing.
+
+/** gitleaks on the staged changes, when it is installed; a finding fails the commit. */
+export async function secretScan(root: string, env: Record<string, string | undefined> = process.env): Promise<number> {
+	const gitleaks = Bun.which("gitleaks", { PATH: env.PATH ?? "" });
+	if (gitleaks === null) {
+		console.warn("hooks: gitleaks is not installed, so the staged changes were not scanned for secrets (CI scans).");
+		return 0;
+	}
+	return await run([gitleaks, "git", "--staged", "--redact", "--no-banner", "."], root, env);
+}
+
+/** plumbline on the added lines. Warn-only during the burn-in: no --block, and a run that fails does not stop the commit. */
+export async function configScan(root: string, env: Record<string, string | undefined> = process.env): Promise<number> {
+	const code = await run([process.execPath, "run", "plumbline", "staged", "."], root, env);
+	if (code !== 0) console.warn("hooks: plumbline could not run, so nothing was checked (CI checks).");
+	return 0;
+}
+
 type Step = [name: string, run: () => number | Promise<number>];
 
 /** Runs the steps in order and stops at the first one that fails. */
@@ -127,6 +150,7 @@ const preCommit = () => {
 	const staged = listed(["diff", "--cached", "--name-only", "--diff-filter=ACMR"], root);
 	return sequence([
 		["guard", guard],
+		["secret scan", () => secretScan(root)],
 		[
 			"checks on the staged files",
 			() =>
@@ -140,6 +164,7 @@ const preCommit = () => {
 						]),
 				),
 		],
+		["config scan", () => configScan(root)],
 		["mark", mark],
 	]);
 };

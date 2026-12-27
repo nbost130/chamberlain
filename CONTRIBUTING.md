@@ -14,15 +14,19 @@ bun run checks        # everything CI runs: lint, typecheck, knip, jscpd, tests
 bun run lint:fix      # Biome's format and import-order fixes
 ```
 
-`bun run checks` is exactly what CI runs, and the tree has zero findings: no baseline, no warnings. It runs
+`bun run checks` is what CI's `checks` job runs, and it has zero findings: no baseline, no warnings. It runs
 
-- `biome check --error-on-warnings`: format, the recommended lint rules, import order, and two size limits, cognitive complexity 15 and 50 lines per function (`biome.json`; test files are exempt from the size limits and from `noNonNullAssertion` and `noExplicitAny`);
+- `biome check --error-on-warnings`: format, the recommended lint rules, import order, `noProcessEnv`, and two size limits, cognitive complexity 15 and 50 lines per function (`biome.json`; test files are exempt from the size limits and from `noNonNullAssertion`, `noExplicitAny` and `noProcessEnv`);
 - `tsc --noEmit`;
 - `knip`: unused files, exports and dependencies (tests count as entry points);
 - `jscpd`: any copy-pasted block of 50 or more tokens fails (`.jscpd.json`);
 - `bun run test` (`bun test` with a 20 s limit per test: many start child processes, and a busy machine slows those).
 
-The hooks run the same checks on less: pre-commit is Biome on the staged files plus the typecheck; pre-push is the typecheck, Biome on everything changed against `origin/main`, knip, jscpd and the full tests, under one lock so pushes from several worktrees queue. The hooks cannot be skipped by setting `LEFTHOOK_EXCLUDE` or `LEFTHOOK_ONLY`; a `git commit --no-verify` is logged to `<git-common-dir>/chamberlain-hooks/bypass.log` by the post-commit hook, and CI runs everything again. (`scripts/hooks.ts` says what git cannot see.)
+Environment variables are read in `src/core/config/`. `biome.json` lists the files that read `process.env` directly from before that rule; take a file off the list when you move its reads, and do not add one.
+
+CI also runs `bun run plumbline:check` ([plumbline](https://github.com/nbost130/plumbline): config values typed into code), which fails on a warn-tier hit that `plumbline.baseline.json` does not hold, and [gitleaks](https://github.com/gitleaks/gitleaks) over the history.
+
+The hooks run the same checks on less: pre-commit is gitleaks on the staged changes (when it is installed), Biome on the staged files, the typecheck and `plumbline staged`, which only warns; pre-push is the typecheck, Biome on everything changed against `origin/main`, knip, jscpd and the full tests, under one lock so pushes from several worktrees queue. The hooks cannot be skipped by setting `LEFTHOOK_EXCLUDE` or `LEFTHOOK_ONLY`; a `git commit --no-verify` is logged to `<git-common-dir>/chamberlain-hooks/bypass.log` by the post-commit hook, and CI runs everything again. (`scripts/hooks.ts` says what git cannot see.)
 
 `bun test` seals itself off from your machine (`src/test-setup.ts`): it
 runs with a scratch `HOME`, `CHAMBERLAIN_CONF` and `CHAMBERLAIN_STATE`, drops every `CHAMBERLAIN_*` variable your shell has, and points the

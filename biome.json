@@ -22,6 +22,43 @@
 	"javascript": { "formatter": { "quoteStyle": "double" } },
 	"overrides": [
 		{
+			"includes": ["src/core/config/**"],
+			"linter": { "rules": { "style": { "noProcessEnv": "off" } } }
+		},
+		{
+			"includes": [
+				"scripts/git-env.ts",
+				"scripts/hooks-base.ts",
+				"scripts/hooks-run.ts",
+				"scripts/hooks.ts",
+				"src/adapters/t3/contract-env.ts",
+				"src/adapters/t3/desk-hook.ts",
+				"src/adapters/t3/settings.ts",
+				"src/adapters/t3/transcript.ts",
+				"src/ask.ts",
+				"src/core/classifier/providers.ts",
+				"src/core/crash.ts",
+				"src/core/delivery/deliver.ts",
+				"src/core/delivery/relay-ctx.ts",
+				"src/core/delivery/wakes-cli.ts",
+				"src/core/desk/alert-desk-prompt.ts",
+				"src/core/desk/alert-triage-engine.ts",
+				"src/core/engine/engine-core.ts",
+				"src/core/engine/engine-support.ts",
+				"src/core/llm/reader.ts",
+				"src/core/log.ts",
+				"src/core/obs/obs-spec.ts",
+				"src/core/obs/obs-store.ts",
+				"src/core/ops/rules.ts",
+				"src/core/prepare-pr/discover.ts",
+				"src/core/test-env.ts",
+				"src/daemon.ts",
+				"src/desk-allowlist.ts",
+				"src/web/server.ts"
+			],
+			"linter": { "rules": { "style": { "noProcessEnv": "off" } } }
+		},
+		{
 			"includes": ["**/*.test.ts", "src/testing/**", "src/test-setup.ts"],
 			"linter": {
 				"rules": {

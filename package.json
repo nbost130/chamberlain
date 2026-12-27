@@ -24,6 +24,7 @@
 		"knip": "knip --no-progress",
 		"jscpd": "jscpd src scripts --silent",
 		"cycles": "bun scripts/cycles.ts",
+		"plumbline:check": "plumbline check .",
 		"checks": "bun run lint && bun run typecheck && bun run knip && bun run jscpd && bun run cycles && bun run test",
 		"migrate": "bun src/core/migrate.ts",
 		"format": "biome format --write .",
@@ -35,6 +36,7 @@
 		"jscpd": "5.4.2",
 		"knip": "6.44.2",
 		"lefthook": "2.2.2",
+		"plumline": "github:nbost130/plumbline#v0.1.2",
 		"typescript": "^7.0.2"
 	}
 }
