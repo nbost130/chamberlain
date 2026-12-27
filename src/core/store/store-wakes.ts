@@ -119,6 +119,11 @@ export interface WakeStore {
 	find(deliveryId: string): OutboxRow | undefined;
 	/** The row with this row number, or undefined (never written, or deleted by retention). */
 	byId(id: number): OutboxRow | undefined;
+	/**
+	 * How far the row an id belongs to got: its status, or, once retention pruned the row, the outcome its tombstone kept (delivered or
+	 * cancelled). Undefined when no row has ever carried the id (never sent, or still held).
+	 */
+	status(deliveryId: string): OutboxStatus | undefined;
 	/** Is this id bound to a delivered row? */
 	isDelivered(deliveryId: string): boolean;
 	/** Is this id held or bound to a row of any status? */

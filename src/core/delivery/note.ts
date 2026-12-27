@@ -93,7 +93,8 @@ export function queueNote(store: Store, raw: Note, now = Date.now()): NoteResult
 	const outbox = createOutbox({ store, log: () => {}, now: () => now });
 	const meta = { kind: "note", ...(n.thread ? { thread: n.thread } : {}) };
 	if (outbox.deliver(message, deliveryId, meta) === "queued") return { ok: true, deliveryId, status: "held" };
-	// Already known: a row under this id (its own, or a digest that carries it) says how far it got; no row means it is still held.
-	const state: NoteState = store.wakes.find(deliveryId)?.status ?? "held";
+	// Already known: the row under this id (its own, or a digest that carries it), or its tombstone once pruned, says how far it got; neither
+	// means it is still held.
+	const state: NoteState = store.wakes.status(deliveryId) ?? "held";
 	return { ok: true, deliveryId, status: "known", state };
 }

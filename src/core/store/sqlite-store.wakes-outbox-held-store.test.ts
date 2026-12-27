@@ -98,6 +98,15 @@ describe("wakes: the outbox and the held store", () => {
 		expect([s.wakes.known("old"), s.wakes.known("gone"), s.wakes.known("never")]).toEqual([true, true, false]);
 		expect(s.wakes.isDelivered("old")).toBe(true);
 		expect(s.wakes.isDelivered("gone")).toBe(false);
+		// status: a row's own, or its tombstone's outcome once pruned; nothing for an id no row ever carried.
+		expect(["old", "gone", "new", "dead", "pending", "never"].map((id) => s.wakes.status(id))).toEqual([
+			"delivered",
+			"cancelled",
+			"delivered",
+			"dead_letter",
+			"pending",
+			undefined,
+		]);
 	});
 });
 

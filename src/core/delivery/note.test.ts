@@ -86,6 +86,21 @@ describe("chamberlain note", () => {
 		expect(repeat(cancelled.store)).toMatchObject({ status: "known", state: "cancelled" });
 		expect(cancelled.store.wakes.rows("all", null)).toHaveLength(1);
 
+		// Retention prunes delivered and cancelled rows; the id stays known by its tombstone, which keeps the outcome.
+		for (const [end, state] of [
+			["delivered", "delivered"],
+			["cancel", "cancelled"],
+		] as const) {
+			const x = sentOnce();
+			if (end === "cancel") x.store.wakes.cancel(id, now);
+			else x.store.wakes.finish(x.row.id, "delivered", now);
+			// A Steward-lane delivered row prunes only once ledgered (B2).
+			x.store.steward.insertLedger({ outboxId: x.row.id, gen: 1, origin: "unrecoverable" });
+			expect(x.store.wakes.prune(now + 1)).toBe(1);
+			expect(x.store.wakes.find(id)).toBeUndefined();
+			expect(repeat(x.store)).toMatchObject({ status: "known", state });
+		}
+
 		expect((["held", "pending", "delivered", "dead_letter", "cancelled"] as const).filter(noteGivenUp)).toEqual([
 			"dead_letter",
 			"cancelled",
