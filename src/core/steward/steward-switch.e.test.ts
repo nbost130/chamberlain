@@ -9,8 +9,10 @@ import { prepareSwitch } from "./steward-prepare.ts";
 import { stewardStatus } from "./steward-status.ts";
 import { composeTransferBatch, transferPass } from "./steward-transfer.ts";
 
-const { confWorld, memStoreSeeded, fakeClock, writeSwitchRefs, deliverAndLedger } = useStewardSwitchFixtures();
-const DAY = 24 * 3600_000;
+const { confWorld, memStoreSeeded, fakeClock, writeSwitchRefs, deliverAndLedger, switchWorld } =
+	useStewardSwitchFixtures();
+const HOUR = 3600_000;
+const DAY = 24 * HOUR;
 
 function twoHandoffs(now: number) {
 	const w = confWorld();
@@ -141,5 +143,112 @@ describe("E. retention (B2)", () => {
 		expect(roots.map((id) => isDischarged(s, id))).toEqual([false, false]);
 		expect(stewardStatus(s).join("\n")).toMatch(/orig-A/);
 		expect(stewardStatus(s).join("\n")).toMatch(/orig-B/);
+	});
+
+	test("E4 (#213): a delivered replay whose original gets a counting receipt is pruned", () => {
+		const t0 = 1_700_000_000_000;
+		const { s, switchTo, land, replay } = switchWorld(t0);
+		const orig = land("orig-r", t0);
+		switchTo("g2", t0 + 2 * HOUR);
+		transferPass(s, t0 + 2 * HOUR);
+		const env = replay(2, t0 + 2 * HOUR + 1);
+		s.steward.insertReceipt({ outboxId: orig, kind: "t3-run", runId: "run-g1", thread: "g1", recordedAt: t0 + HOUR });
+		expect(transferPass(s, t0 + 3 * HOUR)).toMatchObject({ closed: 1 });
+		expect(isDischarged(s, env.id)).toBe(true);
+
+		s.wakes.prune(t0 + DELIVERED_KEEP_MS + DAY);
+		expect(s.wakes.byId(orig)).toBeUndefined();
+		expect(s.wakes.byId(env.id)).toBeUndefined();
+	});
+
+	test("E4b (#213): a delivered replay whose original expired is pruned", () => {
+		const t0 = 1_700_000_000_000;
+		const { s, switchTo, land, replay } = switchWorld(t0);
+		const orig = land("orig-exp", t0);
+		switchTo("g2", t0 + 2 * HOUR);
+		transferPass(s, t0 + 2 * HOUR);
+		const env = replay(2, t0 + 2 * HOUR + 1);
+		s.steward.expireDelivery(orig, t0 + 3 * HOUR);
+		expect(transferPass(s, t0 + 3 * HOUR)).toMatchObject({ closed: 1 });
+		expect(isDischarged(s, env.id)).toBe(true);
+
+		s.wakes.prune(t0 + DELIVERED_KEEP_MS + DAY);
+		expect(s.wakes.byId(orig)).toBeUndefined();
+		expect(s.wakes.byId(env.id)).toBeUndefined();
+	});
+
+	test("E4c (#213): a delivered replay still prunes when its original was already pruned in an earlier pass", () => {
+		const t0 = 1_700_000_000_000;
+		const { s, switchTo, land, replay } = switchWorld(t0);
+		const orig = land("orig-early", t0);
+		switchTo("g2", t0 + 5 * DAY);
+		transferPass(s, t0 + 5 * DAY, Number.POSITIVE_INFINITY);
+		const env = replay(2, t0 + 5 * DAY);
+		s.steward.insertReceipt({ outboxId: orig, kind: "t3-run", runId: "run-g1", thread: "g1", recordedAt: t0 + HOUR });
+		expect(transferPass(s, t0 + 5 * DAY + 1)).toMatchObject({ closed: 1 });
+
+		// Original ages out first; replay is not yet past retention age.
+		s.wakes.prune(t0 + DAY);
+		expect(s.wakes.byId(orig)).toBeUndefined();
+		expect(s.wakes.byId(env.id)).toBeDefined();
+
+		// Replay ages out later after its original is already gone.
+		s.wakes.prune(t0 + 6 * DAY);
+		expect(s.wakes.byId(env.id)).toBeUndefined();
+	});
+
+	test("E4d (#213): a multi-member replay survives while any member root is unsettled or has only a non-counting receipt, then prunes once all settle", () => {
+		const t0 = 1_700_000_000_000;
+		const { s, switchTo, land, replay } = switchWorld(t0);
+		const a = land("orig-a", t0);
+		const b = land("orig-b", t0);
+		switchTo("g2", t0 + 2 * HOUR);
+		transferPass(s, t0 + 2 * HOUR);
+		const env = replay(2, t0 + 2 * HOUR + 1);
+		expect(env.members).toHaveLength(2);
+		// A has a counting receipt; B has a post-switch receipt that does NOT count.
+		s.steward.insertReceipt({ outboxId: a, kind: "t3-run", runId: "run-a", thread: "g1", recordedAt: t0 + HOUR });
+		s.steward.insertReceipt({
+			outboxId: b,
+			kind: "t3-run",
+			runId: "run-b-late",
+			thread: "g1",
+			recordedAt: s.steward.transfer(1)!.openedAt + 1,
+		});
+		expect(isDischarged(s, env.id)).toBe(false);
+
+		s.wakes.prune(t0 + DELIVERED_KEEP_MS + DAY);
+		expect(s.wakes.byId(env.id)).toBeDefined();
+		expect(s.wakes.byId(b)).toBeDefined();
+
+		// Once B expires and the transfer closes, the replay prunes too.
+		s.steward.expireDelivery(b, t0 + 3 * HOUR);
+		expect(transferPass(s, t0 + 3 * HOUR)).toMatchObject({ closed: 1 });
+		s.wakes.prune(t0 + DELIVERED_KEEP_MS + DAY);
+		expect(s.wakes.byId(a)).toBeUndefined();
+		expect(s.wakes.byId(b)).toBeUndefined();
+		expect(s.wakes.byId(env.id)).toBeUndefined();
+	});
+
+	test("E4e (#213): multi-hop composed replays whose originals settle all prune in one pass", () => {
+		const clock = fakeClock();
+		const { s, roots, last } = twoHandoffs(clock.t);
+		const t1Opened = s.steward.transfer(1)!.openedAt;
+		for (const id of roots) {
+			s.steward.insertReceipt({
+				outboxId: id,
+				kind: "t3-run",
+				runId: `run-${id}`,
+				thread: "g1",
+				recordedAt: t1Opened - 120_000,
+			});
+		}
+		transferPass(s, clock.t);
+		expect(s.steward.transfer(1)?.closedAt).toBeDefined();
+		expect(s.steward.transfer(2)?.closedAt).toBeDefined();
+		expect(isDischarged(s, last.id)).toBe(true);
+
+		s.wakes.prune(clock.t + DELIVERED_KEEP_MS + DAY);
+		expect(s.wakes.rows("delivered", null)).toEqual([]);
 	});
 });

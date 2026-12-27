@@ -286,52 +286,81 @@ const SETTLED_SQL = `(
 	)
 )`;
 
+/** One outbox id settled by itself or any descendant transfer envelope (same walk as descendantItems in steward-discharge). */
+const hopSettledSql = (oid: string): string => `EXISTS (
+	WITH RECURSIVE hop(oid) AS (
+		SELECT ${oid}
+		UNION
+		SELECT m.outbox_id FROM hop
+		JOIN transfer_items ti ON ti.root_outbox_id = hop.oid OR ti.orig_outbox_id = hop.oid
+		JOIN outbox_members m ON m.delivery_id = ti.item_id
+	)
+	SELECT 1 FROM hop WHERE ${SETTLED_SQL.replaceAll("$oid", "hop.oid")}
+)`;
+
+/**
+ * Every member of `outbox.id` is a transfer item whose root is gone or settled (the SQL counterpart to `envelopeOfDischarged`
+ * in steward-discharge.ts). Multi-hop composed replays collapse across passes in `pruneWakes` as each earlier replay is pruned.
+ */
+const ENVELOPE_DISCHARGED_SQL = `(
+	EXISTS (SELECT 1 FROM outbox_members m WHERE m.outbox_id = outbox.id)
+	AND NOT EXISTS (
+		SELECT 1 FROM outbox_members m
+		LEFT JOIN transfer_items ti ON ti.item_id = m.delivery_id
+		WHERE m.outbox_id = outbox.id
+			AND NOT (
+				ti.root_outbox_id IS NOT NULL
+				AND (
+					NOT EXISTS (SELECT 1 FROM outbox ro WHERE ro.id = ti.root_outbox_id)
+					OR EXISTS (SELECT 1 FROM steward_deliveries rd WHERE rd.outbox_id = ti.root_outbox_id AND rd.origin = 'unrecoverable')
+					OR ${hopSettledSql("ti.root_outbox_id")}
+				)
+			)
+	)
+)`;
+
+const PRUNE_OUTBOX_SQL = `DELETE FROM outbox WHERE status IN ('delivered', 'cancelled') AND finished_at < ?
+	AND id NOT IN (
+		WITH RECURSIVE keep_hop(oid) AS (
+			SELECT m.outbox_id FROM outbox_members m
+			JOIN claims c ON c.delivery_id = m.delivery_id
+			JOIN items i ON i.id = c.item_id
+			WHERE i.state != 'resolved'
+			UNION
+			SELECT m.outbox_id FROM keep_hop
+			JOIN transfer_items ti ON ti.root_outbox_id = keep_hop.oid OR ti.orig_outbox_id = keep_hop.oid
+			JOIN outbox_members m ON m.delivery_id = ti.item_id
+		)
+		SELECT oid FROM keep_hop
+	)
+	AND id NOT IN (
+		SELECT ti.root_outbox_id FROM transfer_items ti
+		JOIN steward_transfers t ON t.from_gen = ti.from_gen WHERE t.closed_at IS NULL
+	)
+	AND (
+		receiver IS NOT NULL
+		OR status = 'cancelled'
+		OR EXISTS (
+			SELECT 1 FROM steward_deliveries d WHERE d.outbox_id = outbox.id AND (
+				d.origin = 'unrecoverable'
+				OR ${hopSettledSql("outbox.id")}
+				OR ${ENVELOPE_DISCHARGED_SQL}
+			)
+		)
+	)`;
+
 function pruneWakes(c: Db, before: number): number {
 	// Steward-lane delivered prune only when discharged (or unrecoverable); unledgered never. Desk/cancelled as before.
 	// Receipts go with their row (SQLite reuses ids). A claim-kept row keeps descendant proof envelopes too.
 	// An open transfer keeps its roots: a new row that reused a root's id would hold the transfer open.
 	return c.tx(() => {
-		const n = c.run(
-			`DELETE FROM outbox WHERE status IN ('delivered', 'cancelled') AND finished_at < ?
-			 AND id NOT IN (
-			   WITH RECURSIVE keep_hop(oid) AS (
-			     SELECT m.outbox_id FROM outbox_members m
-			     JOIN claims c ON c.delivery_id = m.delivery_id
-			     JOIN items i ON i.id = c.item_id
-			     WHERE i.state != 'resolved'
-			     UNION
-			     SELECT m.outbox_id FROM keep_hop
-			     JOIN transfer_items ti ON ti.root_outbox_id = keep_hop.oid OR ti.orig_outbox_id = keep_hop.oid
-			     JOIN outbox_members m ON m.delivery_id = ti.item_id
-			   )
-			   SELECT oid FROM keep_hop
-			 )
-			 AND id NOT IN (
-			   SELECT ti.root_outbox_id FROM transfer_items ti
-			   JOIN steward_transfers t ON t.from_gen = ti.from_gen WHERE t.closed_at IS NULL
-			 )
-			 AND (
-			   receiver IS NOT NULL
-			   OR status = 'cancelled'
-			   OR EXISTS (
-			     SELECT 1 FROM steward_deliveries d WHERE d.outbox_id = outbox.id AND (
-			       d.origin = 'unrecoverable'
-			       OR EXISTS (
-			         WITH RECURSIVE hop(oid) AS (
-			           SELECT outbox.id
-			           UNION
-			           SELECT m.outbox_id FROM hop
-			           JOIN transfer_items ti ON ti.root_outbox_id = hop.oid OR ti.orig_outbox_id = hop.oid
-			           JOIN outbox_members m ON m.delivery_id = ti.item_id
-			         )
-			         SELECT 1 FROM hop WHERE ${SETTLED_SQL.replaceAll("$oid", "hop.oid")}
-			       )
-			     )
-			   )
-			 )`,
-			before,
-		).changes;
+		let total = 0;
+		for (;;) {
+			const n = c.run(PRUNE_OUTBOX_SQL, before).changes;
+			total += n;
+			if (n === 0) break;
+		}
 		c.run("DELETE FROM steward_receipts WHERE outbox_id NOT IN (SELECT id FROM outbox)");
-		return n;
+		return total;
 	});
 }
