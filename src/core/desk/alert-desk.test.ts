@@ -62,21 +62,21 @@ describe("the dedupe windows, decided by the item system", () => {
 	});
 	test("a change inside the window is kept and wakes when the window closes, and not again", () => {
 		const r = rig();
-		feed(r, [{}, { at: min(5), severity: "critical" }]);
+		feed(r, [{}, { at: min(5), title: "a.service is flapping" }]);
 		expect(r.wakes()).toHaveLength(1);
 		expect(r.store.items.get(ALERT_DESK, `${ev().family}#pending`)?.status).toBe("triggered");
 		r.pass(min(10));
 		expect(r.wakes()).toHaveLength(1);
 		r.pass(min(15));
 		expect(r.reasons()).toEqual(["new", "changed"]);
-		expect(r.messages()[1]).toContain("CRITICAL");
+		expect(r.messages()[1]).toContain("a.service is flapping");
 		expect(r.store.items.get(ALERT_DESK, `${ev().family}#pending`)?.status).toBe("resolved");
 		r.pass(min(30));
 		expect(r.wakes()).toHaveLength(2);
 	});
 	test("a change that is undone inside the window cancels itself", () => {
 		const r = rig();
-		feed(r, [{}, { at: min(4), severity: "critical" }, { at: min(8) }]);
+		feed(r, [{}, { at: min(4), title: "a.service is flapping" }, { at: min(8) }]);
 		r.pass(min(20));
 		expect(r.wakes()).toHaveLength(1);
 	});
@@ -140,6 +140,46 @@ describe("the daily cap", () => {
 			Array.from({ length: 40 }, (_, i) => fam(i)),
 		);
 		expect(r.wakes().filter((id) => id.startsWith("desk:"))).toHaveLength(40);
+	});
+});
+
+describe("a critical event is outside the daily cap", () => {
+	const crit = (at: number, family: string, title = family) => ({ at, family, title, severity: "critical" as const });
+	const warn = (at: number, family: string, title = family) => ({ at, family, title });
+	const alerts = (r: ReturnType<typeof rig>) => r.wakes().filter((id) => /^desk(-crit)?:/.test(id));
+
+	test("it wakes while the cap is full of warnings, and nothing is deferred for it", () => {
+		const r = rig({ morningHour: 23, dailyCap: 1 });
+		feed(r, [warn(min(0), "W"), crit(min(1), "C")]);
+		expect(alerts(r).map((id) => id.split(":")[0])).toEqual(["desk", "desk-crit"]);
+		expect(r.store.items.get(ALERT_DESK, "C#critical#pending")).toBeUndefined();
+		expect(r.messages().some((m) => m.includes("daily cap reached"))).toBe(false);
+	});
+	test("its wakes do not use up the cap of the others", () => {
+		const r = rig({ morningHour: 23, dailyCap: 1 });
+		feed(r, [crit(min(0), "C"), crit(min(1), "D"), warn(min(2), "W")]);
+		expect(alerts(r).map((id) => id.split(":")[0])).toEqual(["desk-crit", "desk-crit", "desk"]);
+	});
+	test("a warning's open window in the same family does not delay it", () => {
+		const r = rig();
+		feed(r, [warn(min(0), "F", "disk at 80%"), crit(min(1), "F", "server lost")]);
+		expect(r.messages()[1]).toContain("server lost");
+	});
+	test("one waiting for its own window is not replaced or cancelled by a warning of the same family", () => {
+		const r = rig();
+		feed(r, [
+			crit(min(0), "F", "lost alpha"),
+			crit(min(1), "F", "lost beta"),
+			warn(min(2), "F", "disk at 80%"),
+			warn(min(3), "F", "disk at 90% and more"),
+		]);
+		r.pass(min(15));
+		expect(r.messages().filter((m) => m.includes("lost beta"))).toHaveLength(1);
+	});
+	test("an unchanged one is still folded for 24 hours", () => {
+		const r = rig({ morningHour: 23, dailyCap: 1 });
+		feed(r, [crit(min(0), "C"), crit(min(20), "C"), crit(min(600), "C")]);
+		expect(alerts(r)).toHaveLength(1);
 	});
 });
 

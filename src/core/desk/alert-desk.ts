@@ -20,6 +20,8 @@
  *     a later pass, so nothing is dropped. A change that is undone before then cancels itself;
  *   - the daily cap (`dailyCap` alert wakes per rolling 24 h, 0 = no cap) is counted from the desk's own outbox rows and held wakes; the
  *     desk is told once a day (an item of kind `cap-note`, repeating every 24 h).
+ *   - a `critical` event is outside the cap (never held by it, never counted), and its `window` and `pending` items are separate from
+ *     those of the family's other events, so a warning can neither delay nor replace it.
  * The first pass of each local day from `morningHour` also sends the morning wake: an item of kind `morning`, keyed by the date and
  * notified once. The desk then runs the Morning sweep of its standing prompt (docs/alert-desk-prompt.md), over the operator's own
  * morning sources (`morningCommands` in alert-desk.json; `renderDeskPrompt` fills them in, and src/desk-allowlist.ts allows exactly them).
@@ -111,9 +113,9 @@ export function sendMorning(c: Pass): void {
 				severity: String(i.payload.severity),
 				title: String(i.payload.title),
 			}));
-		const waiting = store.items
-			.list({ source: ALERT_DESK, kind: "pending", status: "triggered" })
-			.map((i) => (i.payload as PendingPayload).event.family);
+		// A family can wait twice over, once for a critical event and once for another.
+		const pending = store.items.list({ source: ALERT_DESK, kind: "pending", status: "triggered" });
+		const waiting = [...new Set(pending.map((i) => (i.payload as PendingPayload).event.family))];
 		c.woke.push("morning");
 		return {
 			deliveryId: `desk-morning:${day}`,

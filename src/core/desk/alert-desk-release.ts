@@ -6,15 +6,18 @@ import type { Pass } from "./alert-desk.ts";
 import { ALERT_DESK, DAY_MS, DESK_KIND, DESK_RECEIVER, type DeskEvent } from "./alert-desk-config.ts";
 import { alertMessage, clip, type Reason, signature, wakeId } from "./alert-desk-events.ts";
 
-const windowKey = (family: string) => `${family}#window`;
-const pendingKey = (family: string) => `${family}#pending`;
+/** A critical event has a window and a pending slot of its own: a warning of the same family can neither delay nor replace it. */
+const slot = (e: DeskEvent) => (e.severity === "critical" ? `${e.family}#critical` : e.family);
+const windowKey = (e: DeskEvent) => `${slot(e)}#window`;
+const pendingKey = (e: DeskEvent) => `${slot(e)}#pending`;
 export type PendingPayload = {
 	event: DeskEvent;
 	sig: string /** `repeat`: the 24 h repeat already notified, so it goes without resolving the item. */;
 	reason?: Reason;
 };
 
-/** Alert wakes of the rolling 24 h: the desk's own outbox rows and held wakes. Morning and cap notes are not alerts and do not count. */
+/** Alert wakes of the rolling 24 h: the desk's own outbox rows and held wakes. Morning and cap notes are not alerts and do not count,
+ * and nor do critical wakes (`desk-crit:`), which the cap neither holds back nor makes room for. */
 function capFull(c: Pass): boolean {
 	if (c.cfg.dailyCap <= 0) return false;
 	const members = [
@@ -33,18 +36,18 @@ const parkPending = (c: Pass, { e, sig, at }: Occurrence, reason: Reason) =>
 	c.store.items.observe({
 		source: ALERT_DESK,
 		kind: "pending",
-		dedupKey: pendingKey(e.family),
+		dedupKey: pendingKey(e),
 		mode: "silenced",
 		payload: { event: e, sig, reason } satisfies PendingPayload,
 		now: at,
 	});
 
-function dropPending(c: Pass, family: string, at: number, opts: { keepRepeat?: boolean } = {}) {
-	const p = c.store.items.get(ALERT_DESK, pendingKey(family));
+function dropPending(c: Pass, e: DeskEvent, at: number, opts: { keepRepeat?: boolean } = {}) {
+	const p = c.store.items.get(ALERT_DESK, pendingKey(e));
 	if (p?.status !== "triggered") return;
 	// A change that was undone is cancelled; a 24 h repeat the cap held back is not a change and stays until it is delivered.
 	if (opts.keepRepeat && (p.payload as PendingPayload).reason === "repeat") return;
-	c.store.items.resolve(ALERT_DESK, pendingKey(family), at);
+	c.store.items.resolve(ALERT_DESK, pendingKey(e), at);
 }
 
 function absorb(c: Pass, family: string, at: number) {
@@ -82,8 +85,8 @@ function emit(c: Pass, { e, sig, at }: Occurrence, reason: Reason, consumed: boo
 			});
 			if (!o.notify) return undefined;
 		}
-		dropPending(c, e.family, at);
-		const id = wakeId(e.family, sig, e.ts);
+		dropPending(c, e, at);
+		const id = wakeId(e, sig);
 		return {
 			deliveryId: id,
 			message: alertMessage(e, reason, absorbed, Math.round(cfg.windowMs / 60_000)),
@@ -93,11 +96,11 @@ function emit(c: Pass, { e, sig, at }: Occurrence, reason: Reason, consumed: boo
 	if (out === "queued") c.woke.push(`${e.family}:${reason}`);
 }
 
-/** The gates a wake-worthy event passes: the daily cap, then the family's window. Returns whether it was emitted. */
+/** The gates a wake-worthy event passes: the daily cap (not for a critical one), then its window. Returns whether it was emitted. */
 function release(c: Pass, occ: Occurrence, reason: Reason, consumed: boolean): boolean {
 	const { e, at } = occ;
 	const { store, cfg } = c;
-	if (capFull(c)) {
+	if (e.severity !== "critical" && capFull(c)) {
 		c.deferred.add(e.family);
 		store.tx(() => parkPending(c, occ, reason));
 		return false;
@@ -105,7 +108,7 @@ function release(c: Pass, occ: Occurrence, reason: Reason, consumed: boolean): b
 	const gate = store.items.observe({
 		source: ALERT_DESK,
 		kind: "window",
-		dedupKey: windowKey(e.family),
+		dedupKey: windowKey(e),
 		repeat: repeatEvery(cfg.windowMs),
 		now: at,
 	});
@@ -136,7 +139,7 @@ function repeatOrFold(c: Pass, e: DeskEvent, sig: string, at: number): void {
 		}
 	} else {
 		absorb(c, e.family, at);
-		dropPending(c, e.family, at, { keepRepeat: true });
+		dropPending(c, e, at, { keepRepeat: true });
 	}
 }
 

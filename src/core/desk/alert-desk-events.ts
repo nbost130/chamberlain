@@ -55,8 +55,8 @@ export function signature(e: Pick<DeskEvent, "severity" | "title" | "body">): st
 
 export type Reason = "new" | "changed" | "repeat";
 export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
-export const wakeId = (family: string, sig: string, ts: string) =>
-	`desk:${createHash("sha1").update(`${family}\n${sig}\n${ts}`).digest("hex").slice(0, 16)}`;
+export const wakeId = (e: Pick<DeskEvent, "severity" | "family" | "ts">, sig: string) =>
+	`${e.severity === "critical" ? "desk-crit" : "desk"}:${createHash("sha1").update(`${e.family}\n${sig}\n${e.ts}`).digest("hex").slice(0, 16)}`;
 
 /** Pure: the text the desk is woken with. The alert text is data; the standing prompt says what to do with it. */
 export function alertMessage(e: DeskEvent, reason: Reason, absorbed: number, windowMin: number): string {

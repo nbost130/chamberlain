@@ -66,7 +66,7 @@ describe("the engine drains the inbox into the desk", () => {
 		while (r.fake.deskWakes.length === 0 && Date.now() < end) await Bun.sleep(10);
 		expect(r.fake.deskWakes).toHaveLength(1);
 		expect(r.fake.deskWakes[0]!.message).toContain("CRITICAL alert family monitor:disk");
-		expect(r.fake.deskWakes[0]!.message).toContain("delivery id: desk:");
+		expect(r.fake.deskWakes[0]!.message).toContain("delivery id: desk-crit:");
 		expect(r.fake.wakes).toEqual([]);
 	});
 	test('a first start with the default startAt "end" skips what the inbox already holds, logs it, and wakes on what comes after', async () => {

@@ -59,12 +59,8 @@ function watchUnknown({ store, policy, alarm }: GuardDeps, id: string, probe: St
 		return undefined;
 	}
 	if (next.count >= policy.unknownTurns && !next.announced) {
-		const alarmKey = `${key}:${next.session}:${next.first}`;
-		alarm(
-			alarmKey,
-			"Thread context is unknown",
-			`Thread ${id}: ${next.count} completed turns without a context reading.`,
-		);
+		// Keyed by the thread alone, so a provider session that rotates does not raise a new alarm (`alarmRepeatMs`).
+		alarm(key, "Thread context is unknown", `Thread ${id}: ${next.count} completed turns without a context reading.`);
 		next = { ...next, announced: true };
 	}
 	if (next !== prior) store.state.set(key, next);
