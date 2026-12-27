@@ -41,6 +41,10 @@ ruling-offer.outcome: enum(recorded|filed|skipped|one-off)
 ruling-offer.from: enum(answer-note|direction|relayed)
 ruling-offer.pct: int
 ruling-offer-error.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
+token-renewed.server: known(server) <- server
+token-renewed.reason: enum(age|401)
+token-renew-failed.server: known(server) <- server
+token-renew-failed.reason: enum(age|401)
 deliver-freshness-wait.retry_ms: ms <- retryMs
 steward-transfer-expired.expired: int
 fleet-replenish.action: enum(wake|skip)

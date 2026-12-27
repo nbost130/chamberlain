@@ -62,6 +62,7 @@ export const COMMANDS = {
 	"desk-allowlist": "src/desk-allowlist.ts",
 	peek: "src/adapters/t3/peek.ts",
 	t3x: "src/adapters/t3/t3x.ts",
+	tokens: "src/tokens.ts",
 	compat: "src/adapters/t3/compat.ts",
 	"queue-waits": "src/adapters/t3/queue-waits.ts",
 	"switch-steward": "src/adapters/t3/switch-steward.ts",

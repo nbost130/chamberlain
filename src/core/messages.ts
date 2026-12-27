@@ -60,8 +60,8 @@ export const alarms = {
 			"The daemon's routine sweep threw an error and did not finish, so nothing is checking the threads between wakes.",
 	}),
 	tokenExpiring: (server: string, ageDays: number, tokenFile: string): AlarmText => ({
-		title: `chamberlain token for ${server} expires soon`,
-		summary: `The ${server} read token is ${ageDays} days old and tokens last 30 days. Mint a new one into ${tokenFile} before it lapses, or the watcher goes blind there.`,
+		title: `chamberlain token for ${server} reached its renewal age`,
+		summary: `The ${server} read token is ${ageDays} days old. Mint a new one into ${tokenFile} to keep the watcher connected.`,
 	}),
 	// The wake relay's alarms. `desk` is the Alert Desk's lane; the Steward's is the other.
 	wakeUnreachable: (desk: boolean, failures: number, attempts: number): AlarmText => ({

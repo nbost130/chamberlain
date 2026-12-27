@@ -165,12 +165,16 @@ directory ([`examples/brief.d/`](../examples/brief.d/)), and `chamberlain brief 
 | `adapter` | Which adapter serves it (see [`ADAPTERS.md`](ADAPTERS.md)). Default `"t3"`. |
 | `origin` | T3 adapter: the server's origin, for example `http://127.0.0.1:3773`. |
 | `tokenFile` | T3 adapter: file in `secrets/` with an `orchestration:read` token. |
+| `tokenMaxAgeDays` | Days since the read-token file was last written before the T3 watcher treats it as old. Defaults to `25` for existing short-lived tokens, or `3645` with `autoRenewTokens` enabled. Set `3645` for a token issued for `3650d`, or `0` to disable age checks. |
+| `autoRenewTokens` | Defaults to `false`. Set `true` to renew the T3 read token when it reaches the configured age or the WebSocket ticket endpoint returns HTTP 401. Renewal attempts back off from one minute to at most one hour while the watcher keeps trying to reconnect. |
 | `operateTokenFile` | Ignored by the page (answer rights come only from the `web` section); read by `chamberlain debug t3x`. File in `secrets/`. |
 | `environmentId` | Set for a server other than the Steward's own: the Steward passes it to the `t3_*` tools. The one without it is "this server". |
 | `linkEnvironmentId` | T3 adapter, optional: the environment id this server's thread links name. Default: `environmentId`, else the id the server reports at `/.well-known/t3/environment` (read in the background, never on the listing's path, and again every 6 hours; until the first read answers, its cards have no thread link). Set it on the Steward's own server only to skip that read: it does not make the server "linked". |
 | `appScheme` | T3 adapter, optional: the URL scheme of the T3 Code app a thread's app link opens (`<appScheme>://threads/<environmentId>/<threadId>`). Default `t3code` (the App Store build); `t3code-preview` or `t3code-dev` for those builds. |
 | `mayBeOffline` | A laptop that sleeps: no alarm when its socket stays down. |
-| `sshHost` | `user@host` reachable by key-based ssh, so `git` can be asked about a worktree path on that machine. |
+| `sshHost` | `user@host` reachable by key-based SSH for worktree checks and T3 read-token renewal. A remote T3 server needs this field to renew, including a linked server reached through a loopback tunnel. |
+
+`chamberlain tokens renew [server]` renews a named T3 server's read token, or the Steward's server if you omit the name. It runs `t3 auth session issue` with `--scope orchestration:read --ttl 3650d --token-only` on the server host. Chamberlain uses the active managed T3 binary when available, otherwise `t3` on `PATH`. For SSH, T3 uses `~/.t3` on the remote host and SSH runs without prompts. If the token still lives in the legacy config directory, run `chamberlain config migrate` first. A successful issuance replaces `secrets/<tokenFile>` atomically with mode `0600`. The watcher reads the replacement on its next connection.
 
 **`web`** (the page refuses to start without it):
 

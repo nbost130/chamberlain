@@ -17,5 +17,4 @@ install -d -m 700 ~/.config/chamberlain/secrets
 | `operating-rules.json` | the `operatingRules` key of `config.json` | Which lines of your own rules files the Steward's hand-off copies in: sections, chosen lines and a host table, from two sources. Paste its contents as the value (leave `schemaVersion` out). |
 | `brief.d/10-landing.md` | `brief.d/10-landing.md` | A brief fragment: a section of your own, appended to the Steward's hand-off. |
 
-Secrets (`read-token`, `operate-token`, ...) go in `~/.config/chamberlain/secrets/`, one file per token, and are created with the `t3 auth session issue`
-command shown in the README's first-wake steps; they are never kept in this repository.
+Keep secrets such as `read-token` and `operate-token` in `~/.config/chamberlain/secrets/`, one file per token. Use `chamberlain tokens renew` for the read token and T3's `auth session issue` for a separate operate token. See the [README](../README.md) for setup.
