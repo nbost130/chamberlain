@@ -24,9 +24,22 @@
  *
  * This module imports nothing from config.ts (which imports it), so it takes the config directory as an argument and defaults it the same way.
  */
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, statSync, writeSync } from "node:fs";
-import { dirname } from "node:path";
-import { isPrivateFile, readPrivate } from "../private.ts";
+import {
+	closeSync,
+	existsSync,
+	fchmodSync,
+	fsyncSync,
+	mkdirSync,
+	openSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, resolve } from "node:path";
+import { holdFlock } from "../flock.ts";
+import { assertPrivateDir, FILE_MODE, isPrivateFile, readPrivate } from "../private.ts";
 import { parseContextGuard, parseGuardedThreads } from "./context-guard.ts";
 import { ENV_KIND_TEXT, readEnv } from "./env-value.ts";
 import { deprecated, type Legacy, legacyThread, legacyValue, readable, readLegacyText } from "./layout-legacy.ts";
@@ -62,15 +75,20 @@ export function syncDir(dir: string): void {
 /** Writes a file through a temporary file that is flushed to disk before the rename, then flushes the directory. Mode 0600. */
 export function writeFileDurable(path: string, text: string): void {
 	const tmp = `${path}.tmp-${process.pid}`;
-	const fd = openSync(tmp, "w", 0o600);
+	const fd = openSync(tmp, "wx", FILE_MODE);
 	try {
-		writeSync(fd, text);
-		fsyncSync(fd);
+		try {
+			fchmodSync(fd, FILE_MODE);
+			writeFileSync(fd, text);
+			fsyncSync(fd);
+		} finally {
+			closeSync(fd);
+		}
+		renameSync(tmp, path);
+		syncDir(dirname(path));
 	} finally {
-		closeSync(fd);
+		rmSync(tmp, { force: true });
 	}
-	renameSync(tmp, path);
-	syncDir(dirname(path));
 }
 
 /** Writes config.json whole: through a flushed temporary file and a rename, mode 0600. The caller holds the config directory's lock. */
@@ -211,4 +229,23 @@ export function ensureSecretsDir(conf: string): string {
 	const dir = `${conf}/${SECRETS_DIR}`;
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	return dir;
+}
+
+/** Replace a secret in the current layout, under the same lock used by migration. */
+export function writeSecret(conf: string, name: string, value: string): void {
+	if (!insideSecrets(name)) throw Error("tokenFile must name a file inside secrets/");
+	const dir = ensureSecretsDir(conf);
+	const lock = holdFlock(conf, { waitMs: 0 });
+	try {
+		assertPrivateDir(dir, "Secret directory");
+		const path = `${dir}/${name}`;
+		const parent = dirname(path);
+		if (realpathSync(parent) !== resolve(realpathSync(conf), SECRETS_DIR, dirname(name)))
+			throw Error("tokenFile directory must be inside secrets/ without symlinks");
+		if (secretPath(conf, name) === `${conf}/${name}`)
+			throw Error("move the legacy token with chamberlain config migrate first");
+		writeFileDurable(path, `${value}\n`);
+	} finally {
+		lock.release();
+	}
 }

@@ -295,3 +295,12 @@ Evidence (#151 rebuilt on immutable commands, replacing the #153/#154/#156 trans
 | --- | --- | --- |
 | COMPAT-1 | bun-test (offline) and live opt-in | `bun test src/test-isolation.test.ts src/adapters/t3/contract-env.test.ts src/adapters/t3/internals-probe.test.ts src/adapters/t3/compat.test.ts`; the live files as in the criterion |
 | FRESH-1..15, USAGE-1 | bun-test | `bun test src/core/delivery src/core/steward src/core/engine/engine-usage-table.test.ts src/adapters/t3 src/crash.fresh.test.ts` |
+
+## T3 read-token renewal (#224)
+
+| Criterion | Evidence |
+| --- | --- |
+| Configured token ages replace the legacy 25-day alarm, and age and ticket HTTP 401 share one opt-in renewal attempt with capped backoff. | `bun test src/adapters/t3/token-age.test.ts` |
+| Manual renewal uses the configured T3 host and managed binary, requests only `orchestration:read` for `3650d`, and replaces the token atomically at mode `0600`. Child output stays private on failure. The watcher loads the replacement on reconnect. | `bun test src/adapters/t3/renew-token.test.ts` |
+
+The CLI also issued a token through the active T3 binary against a disposable data directory. The T3 session list reported one read-only session expiring in 3650 days, and the saved file had mode `0600`. The SSH test uses a stand-in for the remote host.

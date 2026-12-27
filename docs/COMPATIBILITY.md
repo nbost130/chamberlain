@@ -85,8 +85,7 @@ not read), and any wait-kind name for which no card was pending.
 - **The page has no authentication** beyond its network binding (see [SECURITY.md](SECURITY.md)), and a tailnet is only as private
   as its members.
 - **Transcript quality signals are available only with a Claude Code transcript.** The context guard runs independently of those signals.
-- **A token expires.** the read token (`secrets/read-token`) lasts as long as you minted it for; the daemon alarms at 25 days. A webhook stops
-  working if its bound thread is deleted; repeated failed deliveries raise an alarm.
+- **Credentials can expire or stop working.** The watcher uses the server's configured read-token age threshold and can renew the token when it reaches that age or T3 returns HTTP 401. See [configuration](CONFIGURATION.md). A webhook stops working if its bound thread is deleted. Repeated failed deliveries raise an alarm.
 - **Wake timing is heuristic.** A finished turn with outstanding work is held for a quiet window (three minutes) in case
   more work follows; a clean completion skips that window. A run that hands straight into a queued next run (no idle gap)
   still yields one report wake for the completed run. That wake is a small handoff record (completed run, causing

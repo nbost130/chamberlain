@@ -55,10 +55,11 @@ Steward may decide and what it must ask you, in your own words; start from [`exa
 
 ```sh
 install -d -m 700 ~/.config/chamberlain ~/.config/chamberlain/secrets
-t3 auth session issue --base-dir ~/.t3 --scope orchestration:read --ttl 30d --token-only > ~/.config/chamberlain/secrets/read-token
-chmod 600 ~/.config/chamberlain/secrets/read-token
+chamberlain tokens renew
 $EDITOR ~/.config/chamberlain/decision-rights.md
 ```
+
+The command issues a read-only token with a `3650d` lifetime and writes it with mode `0600`. Set `tokenMaxAgeDays` to `3645` on the server entry for this lifetime, or set `autoRenewTokens` to `true` to use that threshold and renew on HTTP 401. See [server configuration](docs/CONFIGURATION.md).
 
 **3. Configure each pinned thread's model.** In the same `config.json`, select its provider instance, model and supported options under `models.steward`, `models.decisions` and, if used, `models.desk`. Selection needs an existing operate-token grant for the configured server, separate from the watcher's read-only token. Follow [model configuration](docs/MODELS.md) for the schema and capability limits. On an upgraded installation, `chamberlain models import <server>` preserves the threads' existing selections; upgrade every process sharing the configuration before importing.
 

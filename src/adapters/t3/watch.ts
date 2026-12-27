@@ -3,13 +3,9 @@
  * subscribed to the shell stream, reconnecting with backoff and resuming from the last sequence it saw. Every thread
  * record becomes a normalized state for the core; the same socket serves the on-demand reads (`inspect`).
  */
-import { statSync } from "node:fs";
 import type { AdapterEnv, WatchSink } from "../../core/adapter/adapter.ts";
 import type { Inspector, RunFailure, ThreadSnapshot } from "../../core/adapter/adapter-inspect.ts";
 import type { WaitingRead } from "../../core/adapter/adapter-waiting.ts";
-import { secretPath } from "../../core/config/layout.ts";
-import { SECRETS_DIR } from "../../core/config/layout-schema.ts";
-import { alarms } from "../../core/messages.ts";
 import { failedRead } from "../../core/ops/history.ts";
 import { compatWarning, readEnvironment, T3_TESTED } from "./compat.ts";
 import { failureOf, lookOf } from "./failure.ts";
@@ -17,11 +13,12 @@ import { historyGet, lastCompletedText, readWhenConnected } from "./history.ts";
 import { openWithin } from "./ping.ts";
 import { readPrincipalLastWrite } from "./principal.ts";
 import { checkProjection, isObject, type Projection, waitingOf } from "./projection.ts";
+import type { renewReadToken } from "./renew-token.ts";
 import { connect, fetchShellSnapshot, type Rpc } from "./rpc.ts";
 import type { T3Server } from "./server.ts";
 import { subscribeShellStream, toState } from "./state.ts";
+import { WatchToken } from "./watch-token.ts";
 
-const TOKEN_MAX_AGE_DAYS = 25;
 /** How long the watcher waits to connect, and for one projection, before it gives up on that call. */
 const DEADLINES = { connectMs: 15_000, projectionMs: 30_000 };
 
@@ -29,12 +26,16 @@ export class T3Link {
 	rpc: Rpc | undefined;
 	private compatChecked = false;
 	private readonly projectNames = new Map<string, string>();
+	private readonly watchedToken: WatchToken;
 	constructor(
 		private env: AdapterEnv,
 		private srv: T3Server,
 		/** Tests shorten these. */
 		private deadlines = DEADLINES,
-	) {}
+		renew?: typeof renewReadToken,
+	) {
+		this.watchedToken = new WatchToken(env, srv, renew);
+	}
 
 	private token() {
 		return this.env.readPrivate(this.srv.tokenFile);
@@ -59,42 +60,25 @@ export class T3Link {
 		if (this.rpc) sink.connected(true, { version });
 	}
 
-	/** A read token older than TOKEN_MAX_AGE_DAYS is about to lapse (they last 30): alarm so a new one is minted first. */
-	private checkTokenAge() {
-		try {
-			// The token's own file: `secrets/<name>` (a migration renames it there and keeps its date), else the old place of one never migrated.
-			const path = secretPath(this.env.conf, this.srv.tokenFile);
-			if (!path) return;
-			const ageDays = (Date.now() - statSync(path).mtimeMs) / 86_400_000;
-			if (ageDays > TOKEN_MAX_AGE_DAYS) {
-				const shown = path.startsWith(`${this.env.conf}/${SECRETS_DIR}/`)
-					? `${SECRETS_DIR}/${this.srv.tokenFile}`
-					: this.srv.tokenFile;
-				const a = alarms.tokenExpiring(this.srv.name, Math.round(ageDays), shown);
-				this.env.alarm(`token:${this.srv.name}`, a.title, a.summary);
-			}
-		} catch {
-			/* a missing file already fails the session loudly */
-		}
-	}
-
 	private async session(
 		sink: WatchSink,
 		signal: AbortSignal,
 		afterSequence: number | undefined,
 	): Promise<number | undefined> {
+		const tokenRevision = this.watchedToken.revision;
 		const token = this.token();
 		if (!token) throw Error(`no ${this.srv.tokenFile}`);
 		const open = (origin: string, t: string, deadline: AbortSignal) =>
 			connect(origin, t, AbortSignal.any([signal, deadline]));
 		const conn = await openWithin(open, this.srv.origin, token, this.deadlines.connectMs);
 		const onAbort = () => conn.drop();
-		if (signal.aborted) {
+		if (signal.aborted || tokenRevision !== this.watchedToken.revision) {
 			onAbort();
 			return afterSequence;
 		}
 		signal.addEventListener("abort", onAbort, { once: true });
 		this.rpc = conn;
+		this.watchedToken.sessionOpened();
 		sink.connected(true);
 		void this.checkCompat(sink);
 		sink.log("connected", { server: this.srv.name, resumeFrom: afterSequence ?? null });
@@ -119,7 +103,11 @@ export class T3Link {
 	}
 
 	async watch(sink: WatchSink, signal: AbortSignal) {
-		const timer = setInterval(() => this.checkTokenAge(), 60_000);
+		const checkAge = async () => {
+			if (await this.watchedToken.checkAge(sink, signal)) this.rpc?.drop();
+		};
+		const timer = setInterval(checkAge, 60_000);
+		checkAge();
 		let seq: number | undefined;
 		let delay = 500;
 		try {
@@ -131,6 +119,7 @@ export class T3Link {
 				} catch (e) {
 					if (signal.aborted) break;
 					sink.log("session-error", { server: this.srv.name, error: e instanceof Error ? e.message : String(e) });
+					await this.watchedToken.sessionFailed(e, sink, signal);
 				}
 				if (signal.aborted) break;
 				await Bun.sleep(delay + Math.random() * delay * 0.2);
