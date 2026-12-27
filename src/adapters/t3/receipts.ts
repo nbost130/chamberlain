@@ -45,7 +45,8 @@ function templateTail(line: string, token: string): boolean {
  * The authoritative fenced Delivery-id line: the last well-formed one, and only when every line after it is template text (templateTail).
  * Undefined when there is none, or when a malformed Delivery-id line or a foreign fence follows it (fail closed).
  */
-export function lastFencedDeliveryId(text: string): string | undefined {
+export function lastFencedDeliveryId(text: unknown): string | undefined {
+	if (typeof text !== "string") return undefined;
 	const lines = text.split("\n");
 	for (let i = lines.length - 1; i >= 0; i--) {
 		const m = FINAL_FENCE_RE.exec(lines[i] ?? "");
@@ -91,12 +92,12 @@ type MsgRow = {
 	message_id: string;
 	thread_id: string;
 	role: string;
-	text: string;
+	text: unknown;
 	scheduled: string | null;
-	run_id: string;
+	run_id: unknown;
 	status: string;
 	user_msg: string | null;
-	completed_at: string | null;
+	completed_at: unknown;
 };
 
 type WebhookRow = MsgRow & { requested_at: string | null };
@@ -133,12 +134,13 @@ const WEBHOOK_MESSAGE = /^scheduled-task-message:.+:webhook:delivery:/;
 
 function webhookDeliveryId(row: MsgRow): string | undefined {
 	if (row.user_msg !== row.message_id || !row.scheduled || !WEBHOOK_MESSAGE.test(row.message_id)) return undefined;
-	return lastFencedDeliveryId(row.text ?? "");
+	return lastFencedDeliveryId(row.text);
 }
 
 /** The receipt, stamped with T3's completion time. A run with no readable completion time gives none: a guessed time could count wrongly. */
 function hitFromRow(c: EvidenceCandidate, row: MsgRow): ReceiptHit | undefined {
-	const at = row.completed_at ? Date.parse(row.completed_at) : Number.NaN;
+	if (typeof row.completed_at !== "string" || typeof row.run_id !== "string" || !row.run_id) return undefined;
+	const at = Date.parse(row.completed_at);
 	if (!Number.isFinite(at)) return undefined;
 	return { outboxId: c.outboxId, runId: row.run_id, thread: row.thread_id, recordedAt: at };
 }
@@ -222,7 +224,7 @@ function rpcMatch(db: Database, thread: string | null, c: EvidenceCandidate): Re
 	let first: ReceiptHit | undefined;
 	try {
 		for (const row of db.query(RPC_EVIDENCE_SQL).iterate(ids, thread) as Iterable<MsgRow>) {
-			if (lastFencedDeliveryId(row.text ?? "") === c.deliveryId) first = firstCompletion(first, hitFromRow(c, row));
+			if (lastFencedDeliveryId(row.text) === c.deliveryId) first = firstCompletion(first, hitFromRow(c, row));
 		}
 	} catch {
 		// An unreadable RPC candidate is unseen. Other candidates and threads can still match.

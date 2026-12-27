@@ -40,10 +40,11 @@ test("a busy thread keeps the earliest eligible receipt and skips unreadable pro
 			${syntheticRows}
 			INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, status, payload_json, requested_at)
 			SELECT 'noise-' || i, 'busy', 'completed',
-				json_object('userMessageId', 'scheduled-task-message:noise:' || i), '2026-09-01T00:00:00.000Z' FROM n;
+				json_object('userMessageId', 'scheduled-task-message:noise:' || i), '2026-10-01T12:00:00.000Z' FROM n;
 		`);
 		for (const [suffix, completedAt] of [
 			["a", at + 1],
+			["bad-time", at + 2],
 			["z", at],
 		] as const) {
 			t3.seedCompletedWake({
@@ -55,10 +56,19 @@ test("a busy thread keeps the earliest eligible receipt and skips unreadable pro
 				completedAt: new Date(completedAt).toISOString(),
 			});
 		}
+		t3.db.run(
+			"UPDATE orchestration_v2_projection_runs SET payload_json = json_set(payload_json, '$.completedAt', 1970) WHERE run_id = ?",
+			["run-bad-time"],
+		);
 		const unreadable = t3.seedCompletedWake({ threadId: "broken", deliveryId: "unreadable" });
 		t3.db.run("UPDATE orchestration_v2_projection_messages SET payload_json = ? WHERE message_id = ?", [
 			"malformed JSON",
 			unreadable.messageId,
+		]);
+		const mistyped = t3.seedCompletedWake({ threadId: "broken", deliveryId: "mistyped" });
+		t3.db.run("UPDATE orchestration_v2_projection_messages SET payload_json = ? WHERE message_id = ?", [
+			JSON.stringify({ text: 42, scheduledTaskId: "task-mistyped" }),
+			mistyped.messageId,
 		]);
 		const wanted = { outboxId: 1, deliveryId: "wanted", landedAt: at };
 		const broken = { outboxId: 2, deliveryId: "unreadable", landedAt: Date.now(), threads: ["broken"] };
@@ -83,7 +93,7 @@ test("one worker batch preserves thread scope, each candidate window, and RPC re
 			requestedAt: new Date(at - hour).toISOString(),
 			completedAt: new Date(at).toISOString(),
 		});
-		const messageId = rpcWakeMessageIds("rpc-wake")[2];
+		const [badMessageId, , messageId] = rpcWakeMessageIds("rpc-wake");
 		t3.addMessage({ messageId, threadId: "rpc", text: renderFencedWake("wake body", "rpc-wake") });
 		t3.addRun({
 			runId: "run-rpc",
@@ -91,6 +101,17 @@ test("one worker batch preserves thread scope, each candidate window, and RPC re
 			status: "completed",
 			userMessageId: messageId,
 			requestedAt: new Date(at - 2 * hour).toISOString(),
+			completedAt: new Date(at).toISOString(),
+		});
+		t3.db.run(
+			"INSERT INTO orchestration_v2_projection_messages (message_id, thread_id, role, payload_json) VALUES (?, ?, ?, ?)",
+			[badMessageId, "rpc", "user", JSON.stringify({ text: 42 })],
+		);
+		t3.addRun({
+			runId: "run-rpc-mistyped",
+			threadId: "rpc",
+			status: "completed",
+			userMessageId: badMessageId,
 			completedAt: new Date(at).toISOString(),
 		});
 		const webhook = { outboxId: 1, deliveryId: "webhook-wake", landedAt: at };
