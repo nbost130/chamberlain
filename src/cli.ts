@@ -66,7 +66,7 @@ const ABOUT: Record<CommandName, string> = {
 	reported:
 		"cross-tick already-reported ledger: check|record|ack|list (--source <src> --policy escalating|on-change|daily|once --mode shadow|live)",
 	decided: "log a self-answer, or list the last ones",
-	ruling: "propose a ruling, record one stated in chat, change its scope, or list them",
+	ruling: "propose a ruling, record one stated in chat, reword a proposal, change its scope, or list them",
 	rulings:
 		'rulings --for <owner/name|everywhere> --render|--json: the rulings a builder brief carries; rulings heard "<words>": relayed words for the auto-offer',
 	butler: "start, stop or list butler threads",

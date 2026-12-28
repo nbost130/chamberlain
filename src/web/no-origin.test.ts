@@ -90,6 +90,7 @@ for (const [who, headers, how] of [
 				expect(s.cardAnswers).toEqual([]);
 				await s.app.idle();
 				expect(s.store.wakes.rows("all")).toEqual([]);
+				expect(s.store.wakes.held()).toEqual([]);
 			});
 		}
 		test("its preflight: with no Origin it is refused and grants no CORS; from a null-origin frame it is the unchanged, grant-nothing 204", async () => {

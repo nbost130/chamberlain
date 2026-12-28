@@ -128,12 +128,13 @@ describe("each full-page write is recorded with key: page", () => {
 		expect((await s.post("/api/items/Q-eeee/not-now")).status).toBe(200);
 		expect(s.events("not-now")).toEqual([{ event: "not-now", id: "Q-eeee", key: "page" }]);
 	});
-	for (const action of ["edit", "confirm", "once", "retire"] as const) {
+	for (const action of ["edit", "feedback", "confirm", "once", "retire"] as const) {
 		test(`the ruling action ${action}`, async () => {
 			const s = await setup();
 			const p = propose(s.store, { words: "Approve (Recommended)", decides: "gates" });
 			if (action === "once" || action === "retire") await s.post(`/api/rulings/${p.id}/confirm`, {});
-			const r = await s.post(`/api/rulings/${p.id}/${action}`, action === "edit" ? { decides: "gates, edited" } : {});
+			const body = action === "edit" ? { decides: "gates, edited" } : action === "feedback" ? { note: "reword" } : {};
+			const r = await s.post(`/api/rulings/${p.id}/${action}`, body);
 			expect([action, r.status]).toEqual([action, 200]);
 			expect(readRulings(s.store)).toHaveLength(1);
 			expect(s.events("ruling-changed").filter((l) => l.action === action)).toMatchObject([

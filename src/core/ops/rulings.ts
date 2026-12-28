@@ -73,7 +73,14 @@ export type Recorded = Ruling & {
 	alreadyInForce?: true;
 	supersedesNotAdded?: string[];
 };
-export type RulingChange = { t: string; what: string; from?: string };
+export type RulingChange = {
+	t: string;
+	what: string;
+	from?: string;
+	feedback?: string;
+	seq?: number;
+	forFeedback?: number;
+};
 /** The time every function here reads, in epoch milliseconds. Tests pass their own; nothing else changes how time is read. */
 export type Clock = () => number;
 export type Ruling = {

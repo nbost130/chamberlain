@@ -124,6 +124,7 @@ export function useWebNoOriginFixtures() {
 		["POST", "/api/items/Q-abcd/answer", { choice: 0, by: "batch" }],
 		["POST", "/api/items/Q-abcd/not-now", {}],
 		["POST", "/api/rulings/R1", { status: "retired" }],
+		["POST", "/api/rulings/R1/feedback", { note: "x" }],
 		["POST", "/api/rulings", { wording: "x" }],
 	];
 

@@ -29,6 +29,7 @@ const HOLDABLE_KINDS: ReadonlySet<string> = new Set([
 	"fleet_replenish",
 	"alert_desk",
 	"answer",
+	"ruling_feedback",
 	"note",
 ]);
 export const holdable = (meta: WakeMeta | undefined): boolean => Boolean(meta && HOLDABLE_KINDS.has(meta.kind));
@@ -36,7 +37,7 @@ export const holdable = (meta: WakeMeta | undefined): boolean => Boolean(meta &&
  * Kinds that are never folded: each answer settles its own item and each note is its own report, so a later one about the same thread
  * never replaces an earlier one. (Folding six answers about one thread into the latest would drop five of the principal's choices.)
  */
-const NEVER_FOLDED: ReadonlySet<string> = new Set(["answer", "note", PASSIVE_DISMISSAL]);
+const NEVER_FOLDED: ReadonlySet<string> = new Set(["answer", "ruling_feedback", "note", PASSIVE_DISMISSAL]);
 
 /**
  * The held kinds that are news, not a request: a thread's turn end, its note, a routine sweep. None has a person waiting on it, so when the Steward is idle
@@ -61,7 +62,7 @@ export const HOLD_CEILING_MS = 20 * 60_000;
  * Kinds with a shorter ceiling of their own, counted from when the item was held: the principal is waiting on an answer, so a busy Steward
  * gets the held answers (and whatever is held beside them) this long after the oldest one, not after the full ceiling.
  */
-const ITEM_CEILING_MS: Readonly<Record<string, number>> = { answer: 3 * 60_000 };
+const ITEM_CEILING_MS: Readonly<Record<string, number>> = { answer: 3 * 60_000, ruling_feedback: 3 * 60_000 };
 /** A held item stamped further than this in the future was stamped by a clock that has since gone back: it is treated as overdue. */
 const CLOCK_SKEW_MS = 60_000;
 /**

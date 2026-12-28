@@ -79,7 +79,7 @@ function apiRead(ctx: Ctx, url: URL, parts: string[], authority: Authority): Res
 		const i = ctx.state().get(parts[2]);
 		return i ? json(view(ctx.d, i)) : fail(404, "no such item");
 	}
-	if (url.pathname === "/api/rulings") return json({ rulings: rulingsView(ctx) });
+	if (url.pathname === "/api/rulings") return json({ rulings: rulingsView(ctx, authority) });
 	if (url.pathname === "/api/recent") return recentResponse(ctx);
 	if (url.pathname === "/api/reported") return reportedGetRoute(ctx, url, authority);
 	return undefined;
@@ -148,8 +148,15 @@ function unconfirmedRefusal(
 	return json({ error, code: `confirmation-${verdict}` }, status);
 }
 
-/** One API POST: the request and its URL, the URL's decoded path parts, the parsed JSON body, and who the request is (`Authority`, ./view-key.ts). */
-type Call = { req: Request; url: URL; parts: string[]; body: Record<string, unknown>; authority: Authority };
+/** One API POST: the request and its URL, the URL's decoded path parts, the parsed JSON body, who the request is (`Authority`, ./view-key.ts), and whether its Origin matched the page's own. */
+type Call = {
+	req: Request;
+	url: URL;
+	parts: string[];
+	body: Record<string, unknown>;
+	authority: Authority;
+	sameOrigin: boolean;
+};
 
 /** Hide a mirrored card from the views only (same auth path as an item dismiss: mayDo + keyUsed). Never answers the thread request. */
 function dismissCardRoute(ctx: Ctx, id: string, { body, authority }: Pick<Call, "body" | "authority">): Response {
@@ -238,7 +245,8 @@ async function apiFullAuthorityPost(ctx: Ctx, call: Call): Promise<Response> {
 		const r = await acceptAll(ctx, body.ids, body.rulings);
 		return json(r.body, r.status);
 	}
-	if (parts[1] === "rulings" && parts[2] && parts[3]) return rulingRoute(ctx, parts[2], parts[3], body);
+	if (parts[1] === "rulings" && parts[2] && parts[3])
+		return rulingRoute(ctx, parts[2], parts[3], { body, sameOrigin: call.sameOrigin });
 	if (parts[1] === "reported" && parts[2] && parts.length === 3) return reportedPostRoute(ctx, parts[2], body);
 	return fail(404, "not found");
 }
@@ -269,14 +277,19 @@ async function apiPost(ctx: Ctx, call: Call): Promise<Response> {
 	return apiFullAuthorityPost(ctx, call);
 }
 
-export async function api(ctx: Ctx, req: Request, url: URL, authority: Authority): Promise<Response> {
+export async function api(
+	ctx: Ctx,
+	req: Request,
+	url: URL,
+	{ authority, sameOrigin }: { authority: Authority; sameOrigin: boolean },
+): Promise<Response> {
 	const parts = pathParts(url.pathname);
 	const read = req.method === "GET" ? apiRead(ctx, url, parts, authority) : undefined;
 	if (read) return read;
 	if (req.method !== "POST") return fail(404, "not found");
 	const body = (await req.json().catch(() => undefined)) as Record<string, unknown> | undefined;
 	if (!body || typeof body !== "object" || Array.isArray(body)) return fail(400, "expected a JSON body");
-	return apiPost(ctx, { req, url, parts, body, authority });
+	return apiPost(ctx, { req, url, parts, body, authority, sameOrigin });
 }
 
 // ---- the pages ----------------------------------------------------------------------------------------

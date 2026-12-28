@@ -118,6 +118,7 @@ export function useWebViewKeyFixtures() {
 		["POST", "/api/accept-all", { ids: ["Q-abcd"] }],
 		["POST", "/api/rulings/R1/confirm", {}],
 		["POST", "/api/rulings/R1/edit", { decides: "x" }],
+		["POST", "/api/rulings/R1/feedback", { note: "x" }],
 		["POST", "/api/rulings/R1/once", {}],
 		["POST", "/api/rulings/R1/retire", {}],
 		["POST", "/api/cards/C-0123456789ab/confirm", { choice: 0, sig: "s1" }],
