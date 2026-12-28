@@ -6,8 +6,10 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { useCoreSqliteStoreFixtures } from "../../testing/core-sqlite-store-fixtures.ts";
 import { testRelay } from "../../testing/relay.ts";
 import { runWakesCli } from "../delivery/wakes-cli.ts";
+import { MIGRATIONS } from "./migrations.ts";
 import { openStore } from "./sqlite-store.ts";
 
 const command = (news: string[]) => ({
@@ -19,6 +21,30 @@ const command = (news: string[]) => ({
 	text: "x",
 	newsIds: news,
 	createdAt: 1,
+});
+
+const fixtures = useCoreSqliteStoreFixtures();
+
+test("migration 27 preserves unresolved item claims from an existing database", () => {
+	const dir = mkdtempSync(`${tmpdir()}/chamberlain-claims-upgrade-`);
+	fixtures.dirs.push(dir);
+	const path = `${dir}/ledger.db`;
+	const db = fixtures.raw(path);
+	db.exec("CREATE TABLE migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
+	for (const m of MIGRATIONS.filter((x) => x.version <= 26)) {
+		db.exec(m.sql);
+		db.query("INSERT INTO migrations VALUES (?, ?, 'before')").run(m.version, m.name);
+	}
+	db.exec(`INSERT INTO held_wakes (delivery_id, message, queued_at) VALUES ('held', 'fixture', 1);
+		INSERT INTO wake_command (command_id, delivery_id, seq, thread_id, gen, text, news_ids, created_at)
+		VALUES ('w#1', 'w', 1, 'fixture-thread', 1, 'fixture', '["held"]', 2)`);
+	db.close();
+	const store = openStore(path);
+	fixtures.open.push(store);
+	store.fresh.claimNews();
+	expect(store.wakes.held()).toEqual([]);
+	expect(store.fresh.record("w#1", "rejected", 3)).toBe(true);
+	expect(store.wakes.held().map((h) => h.deliveryId)).toEqual(["held"]);
 });
 
 test("a lane connection opened BEFORE the first command was minted, by another connection, still sees the news as claimed", () => {

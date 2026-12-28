@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createFakeAdapter } from "../../testing/fake-adapter.ts";
 import { fleetThread as th, UTC_NIGHT, useFleetReplenishFixtures } from "../../testing/fleet-replenish-fixtures.ts";
+import { memStore } from "../../testing/store.ts";
 import type { FleetReplenishConfig } from "../config/fleet-replenish-config.ts";
+import { createOutbox } from "../delivery/deliver.ts";
 import { createEngine } from "./engine.ts";
-import { FLEET_REPLENISH_KIND, FLEET_REPLENISH_STATE } from "./engine-fleet-replenish.ts";
+import { createFleetReplenish, FLEET_REPLENISH_KIND, FLEET_REPLENISH_STATE } from "./engine-fleet-replenish.ts";
 
 const { harness } = useFleetReplenishFixtures(createEngine);
 
@@ -165,5 +167,31 @@ describe("engine fleet replenishment gating and safety", () => {
 		h.clock.t += 40 * 60_000;
 		await h.engine.tick();
 		expect(h.store.wakes.held(null).filter((x) => x.kind === FLEET_REPLENISH_KIND)).toHaveLength(0);
+	});
+
+	test("a fleet-replenish wake reserved by a webhook attempt is in flight until its carrier ends, and never after", async () => {
+		const store = memStore();
+		store.fresh.claimNews();
+		const clock = { t: UTC_NIGHT };
+		const claimedId = "fleet-low:30m:1";
+		store.wakes.hold({ deliveryId: claimedId, message: "claimed", queuedAt: clock.t, kind: FLEET_REPLENISH_KIND });
+		store.wakes.enqueue({ deliveryId: "imm:1", message: "urgent", queuedAt: clock.t, kind: "needs_input" });
+		store.fresh.claimWebhook("imm:1", [claimedId], clock.t);
+		const replenish = createFleetReplenish({
+			store,
+			log: () => {},
+			outbox: createOutbox({ store, log: () => {}, now: () => clock.t }),
+			conf: "",
+			readServers: () => [{ server: "main", ok: true, threads: [] }],
+			skip: () => new Set(),
+			config: () => nightCfg({ minActive: 2 }),
+			now: () => clock.t,
+		});
+		await replenish.tick();
+		expect(store.wakes.held(null)).toEqual([]);
+		// The carrier ended without confirming it: a reservation that never clears must not stop every later wake.
+		store.wakes.finish(store.wakes.find("imm:1")!.id, "dead_letter", clock.t);
+		await replenish.tick();
+		expect(store.wakes.held(null).map((h) => h.kind)).toEqual([FLEET_REPLENISH_KIND]);
 	});
 });

@@ -1,6 +1,6 @@
 /** The fresh wake commands (store-fresh.ts): insert-only rows, and the news claim every held-wakes read honours. */
 import { type Db, json, parse, type Row, required } from "./sqlite-db.ts";
-import { CLAIMED_SQL, type Claims, insertRow, toHeld, toOutboxRow } from "./sqlite-wakes.ts";
+import { type Claims, insertRow, toHeld, toOutboxRow } from "./sqlite-wakes.ts";
 import type { FreshStore, WakeCommand } from "./store-fresh.ts";
 import type { Composed, OutboxRow, RightsStamp } from "./store-wakes.ts";
 
@@ -38,16 +38,27 @@ const PRUNABLE = `SELECT c.command_id AS id, c.delivery_id AS delivery_id FROM w
 		WHERE u.delivery_id = c.delivery_id AND ur.command_id IS NULL
 	)`;
 
+function claimItems(
+	c: Db,
+	items: string[],
+	claimFor: { deliveryId: string; at: number; commandId: string | null },
+): void {
+	for (const id of items) {
+		const claim = c.run(
+			`INSERT INTO wake_item_claims (item_delivery_id, wake_delivery_id, rpc_command_id, claimed_at)
+			 SELECT delivery_id, ?, ?, ? FROM held_wakes WHERE delivery_id = ? AND parked IS NULL`,
+			claimFor.deliveryId,
+			claimFor.commandId,
+			claimFor.at,
+			id,
+		);
+		if (!claim.changes) throw Error(`wake item ${id} is not held`);
+	}
+}
+
 function mint(c: Db, claims: Claims, cmd: Omit<WakeCommand, "result">): void {
 	c.tx(() => {
 		claims.active = true;
-		for (const id of cmd.newsIds) {
-			const free = c.one(
-				`SELECT 1 AS x FROM held_wakes WHERE delivery_id = ? AND parked IS NULL AND delivery_id NOT IN (${CLAIMED_SQL})`,
-				id,
-			);
-			if (!free) throw Error(`news ${id} is not held, or another command claims it`);
-		}
 		c.run(
 			"INSERT INTO wake_command (command_id, delivery_id, seq, thread_id, gen, text, news_ids, news_row, stamp, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			cmd.commandId,
@@ -61,6 +72,7 @@ function mint(c: Db, claims: Claims, cmd: Omit<WakeCommand, "result">): void {
 			json(cmd.stamp),
 			cmd.createdAt,
 		);
+		claimItems(c, cmd.newsIds, { deliveryId: cmd.deliveryId, at: cmd.createdAt, commandId: cmd.commandId });
 	});
 }
 
@@ -99,16 +111,40 @@ export const makeFresh = (c: Db, claims: Claims): FreshStore => ({
 	unresolved: () => c.all(`${SELECT} WHERE r.command_id IS NULL ORDER BY c.created_at, c.seq`).map(toCommand),
 	mint: (cmd) => mint(c, claims, cmd),
 	record: (commandId, outcome, at, lastAttemptAt) =>
-		c.run(
-			"INSERT OR IGNORE INTO wake_command_result (command_id, outcome, at, last_attempt_at) VALUES (?, ?, ?, ?)",
-			commandId,
-			outcome,
-			at,
-			lastAttemptAt ?? null,
-		).changes === 1,
+		c.tx(() => {
+			const recorded =
+				c.run(
+					"INSERT OR IGNORE INTO wake_command_result (command_id, outcome, at, last_attempt_at) VALUES (?, ?, ?, ?)",
+					commandId,
+					outcome,
+					at,
+					lastAttemptAt ?? null,
+				).changes === 1;
+			if (recorded) c.run("DELETE FROM wake_item_claims WHERE rpc_command_id = ?", commandId);
+			return recorded;
+		}),
 	claimNews: () => {
 		claims.active = true;
 	},
+	claimWebhook: (deliveryId, items, at) => c.tx(() => claimItems(c, items, { deliveryId, at, commandId: null })),
+	releaseWebhook: (deliveryId, items) => {
+		for (const id of items)
+			c.run(
+				"DELETE FROM wake_item_claims WHERE item_delivery_id = ? AND wake_delivery_id = ? AND rpc_command_id IS NULL",
+				id,
+				deliveryId,
+			);
+	},
+	webhookClaims: () =>
+		c
+			.all(
+				"SELECT item_delivery_id, wake_delivery_id, claimed_at FROM wake_item_claims WHERE rpc_command_id IS NULL ORDER BY claimed_at, item_delivery_id",
+			)
+			.map((r) => ({
+				item: r.item_delivery_id as string,
+				wake: r.wake_delivery_id as string,
+				at: r.claimed_at as number,
+			})),
 	leave: (deliveryId, at) => {
 		c.run("INSERT OR IGNORE INTO wake_command_left (delivery_id, at) VALUES (?, ?)", deliveryId, at);
 	},

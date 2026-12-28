@@ -118,15 +118,12 @@ export function insertRow(c: Db, w: WakeRow & { folded?: number }, members: Held
  */
 export type Claims = { active: boolean };
 
-/** The held items a command with no result claims (read by `heldWakes`, so no selector can compose, carry or hand over a claimed item). */
-export const CLAIMED_SQL = `SELECT j.value FROM wake_command c
-	JOIN json_each(c.news_ids) j
-	LEFT JOIN wake_command_result r ON r.command_id = c.command_id
-	WHERE r.command_id IS NULL`;
+/** The held items already reserved by either transport. */
+const CLAIMED_SQL = "SELECT item_delivery_id FROM wake_item_claims";
 
 /** The held wakes the relay composes (`parked` is NULL), or, with `parked`, the question cards held for the principal. */
 const heldWakes = (c: Db, claims: Claims, lane?: Lane, parked = false): HeldItem[] => {
-	// An item a command with no result carries is claimed by it (migration 22): no read of the held news sees it until that command is proven rejected.
+	// Neither transport may select items that a prior attempt reserved.
 	const only = parked
 		? "parked IS NOT NULL"
 		: claims.active

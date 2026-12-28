@@ -33,8 +33,10 @@ export type NoteResult =
 	/**
 	 * `carrier`: the delivery id of the wake that carries it (its own, a digest's, or a fresh wake's that claimed it): the id `wakes` takes while
 	 * that row lasts. Absent once retention pruned the note's own row; a pruned carrier of a claim is named for the record only.
+	 * `unconfirmed`: the carrier ended (`state` is ITS outcome) and the webhook attempt this note rode in was never confirmed, so even a delivered
+	 * carrier does not show the note arrived. Nothing sends it again, a retry of the carrier included.
 	 */
-	| { ok: true; deliveryId: string; status: "known"; state: NoteState; carrier?: string }
+	| { ok: true; deliveryId: string; status: "known"; state: NoteState; carrier?: string; unconfirmed?: true }
 	| { ok: false; code: 2 | 3; error: string };
 
 /** Pure: a note's delivery id, from what it says and who sent it, so the same note sent twice is one wake. */
@@ -73,17 +75,22 @@ function daemonLive(store: Store, now: number): boolean {
 
 /**
  * How far an already-known note got: the row that carries it (its own, or a digest's); else the wake of an unanswered fresh command that
- * claimed it, which keeps it out of every later digest; else its tombstone once retention pruned the row. None of them: it is still held.
+ * claimed it, or of the webhook attempt that reserved it, either of which keeps it out of every later digest; else its tombstone once retention
+ * pruned the row. None of them: it is still held.
  * One transaction (it takes the write lock), so a rejection that releases the claim and dead-letters its wake in one commit is read either
  * wholly before or wholly after, never as the old claim with the new status.
  */
-function earlierCopy(store: Store, id: string): { state: NoteState; carrier?: string } {
+function earlierCopy(store: Store, id: string): { state: NoteState; carrier?: string; unconfirmed?: true } {
 	return store.tx(() => {
 		const row = store.wakes.find(id);
 		if (row) return { state: row.status, carrier: row.deliveryId };
 		const claim = store.fresh.unresolved().find((c) => c.newsIds.includes(id));
 		const claimed = claim && store.wakes.status(claim.deliveryId);
 		if (claim && claimed) return { state: claimed, carrier: claim.deliveryId };
+		const reserved = store.fresh.webhookClaims().find((c) => c.item === id);
+		const state = reserved && store.wakes.status(reserved.wake);
+		if (reserved && state)
+			return { state, carrier: reserved.wake, ...(state === "pending" ? {} : { unconfirmed: true as const }) };
 		return { state: store.wakes.status(id) ?? "held" };
 	});
 }

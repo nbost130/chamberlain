@@ -153,6 +153,27 @@ describe("chamberlain note", () => {
 		expect(claimedBy("rejected")).toMatchObject({ status: "known", state: "held" });
 	});
 
+	test("a note reserved by a webhook attempt reports that wake's state and names it, and a wake that ended without confirming it says so", () => {
+		const now = 1_800_000_000_000;
+		const id = noteDeliveryId(NOTE);
+		const reservedBy = (end?: "cancelled" | "dead_letter" | "delivered" | "released") => {
+			const store = memStore();
+			beat(store, now);
+			queueNote(store, NOTE, now);
+			store.wakes.enqueue({ deliveryId: "w", message: "wake", queuedAt: now });
+			store.fresh.claimWebhook("w", [id], now);
+			if (end === "cancelled") store.wakes.cancel("w", now);
+			else if (end === "released") store.fresh.releaseWebhook("w", [id]);
+			else if (end) store.wakes.finish(store.wakes.find("w")!.id, end, now);
+			return queueNote(store, NOTE, now + MIN);
+		};
+		const known = { ok: true, deliveryId: id, status: "known" } as const;
+		expect(reservedBy()).toEqual({ ...known, state: "pending", carrier: "w" });
+		for (const state of ["cancelled", "dead_letter", "delivered"] as const)
+			expect(reservedBy(state)).toEqual({ ...known, state, carrier: "w", unconfirmed: true });
+		expect(reservedBy("released")).toEqual({ ...known, state: "held" });
+	});
+
 	test("the claim and its wake's status are read in one transaction, so a rejection between them cannot read as a dead letter", () => {
 		const now = 1_800_000_000_000;
 		const id = noteDeliveryId(NOTE);
@@ -191,7 +212,11 @@ describe("chamberlain note", () => {
 				}
 			},
 			wakes: { ...store.wakes, find: spy("find", store.wakes.find), status: spy("status", store.wakes.status) },
-			fresh: { ...store.fresh, unresolved: spy("unresolved", store.fresh.unresolved) },
+			fresh: {
+				...store.fresh,
+				unresolved: spy("unresolved", store.fresh.unresolved),
+				webhookClaims: spy("webhookClaims", store.fresh.webhookClaims),
+			},
 		} as Store;
 		expect(queueNote(s, NOTE, now + MIN)).toMatchObject({ status: "known", state: "pending", carrier: "w" });
 		expect(outside).toEqual([]);

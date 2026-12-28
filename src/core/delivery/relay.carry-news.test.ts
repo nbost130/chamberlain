@@ -94,21 +94,30 @@ describe("an immediate wake carries or flushes the held news in the same wake", 
 		expect(r.store.wakes.held(null).map((h) => h.deliveryId)).toEqual(["note:big"]);
 	});
 
-	test("a refused POST consumes nothing: the news is still held and rides again on the retry", async () => {
-		const r = rig({ debounceMs: MS });
-		const relay = r.relay();
-		r.outbox.deliver("note from t1", "note:a", { kind: "note", thread: "t1" });
-		await relay.pass();
-		r.outbox.deliver("a thread needs your answer", "t2:input:q1", { kind: "needs_input", thread: "t2" });
-		r.w.answer = async () => ({ ok: false, status: 503 });
-		await relay.pass();
-		expect(r.store.wakes.held(null).map((h) => h.deliveryId)).toEqual(["note:a"]);
-		r.w.answer = async () => ({ ok: true, status: 202 });
-		r.clock.t += 2000;
-		await relay.pass();
-		expect(r.posts.at(-1)!.message).toContain("note from t1");
-		expect(r.store.wakes.held(null)).toEqual([]);
-	});
+	// Exactly what `postWebhook` answers for each (wake.test.ts pins them; relay-webhook-claims.test.ts runs the real one under the relay).
+	test.each([
+		["HTTP 503", { ok: false, status: 503, unsent: true, counted: true }],
+		["ECONNREFUSED", { ok: false, error: "network:ECONNREFUSED", unsent: true, counted: true }],
+	] as const)(
+		"a refused POST (%s) consumes nothing: the news is still held and rides again on the retry",
+		async (_name, res) => {
+			const r = rig({ debounceMs: MS });
+			const relay = r.relay();
+			r.outbox.deliver("note from t1", "note:a", { kind: "note", thread: "t1" });
+			await relay.pass();
+			r.outbox.deliver("a thread needs your answer", "t2:input:q1", { kind: "needs_input", thread: "t2" });
+			r.w.answer = async () => res;
+			await relay.pass();
+			expect(r.store.wakes.held(null).map((h) => h.deliveryId)).toEqual(["note:a"]);
+			// Refused is not given back: the attempt stays counted, so the wake still dead-letters at its limit.
+			expect(r.store.wakes.find("t2:input:q1")).toMatchObject({ status: "pending", attempts: 1 });
+			r.w.answer = async () => ({ ok: true, status: 202 });
+			r.clock.t += 2000;
+			await relay.pass();
+			expect(r.posts.at(-1)!.message).toContain("note from t1");
+			expect(r.store.wakes.held(null)).toEqual([]);
+		},
+	);
 
 	test("the wake and its news are ONE commit (audit round 3): if the news cannot be bound, the wake is not recorded delivered either, and nothing goes twice", async () => {
 		const base = memStore();
@@ -133,7 +142,8 @@ describe("an immediate wake carries or flushes the held news in the same wake", 
 		// POSTed once, with the news; neither the wake nor the news is recorded: one commit, both or neither.
 		expect(r.posts).toHaveLength(1);
 		expect(base.wakes.find("t2:input:q1")).toMatchObject({ status: "pending" });
-		expect(base.wakes.held(null).map((h) => h.deliveryId)).toEqual(["note:a"]);
+		expect(base.wakes.held(null)).toEqual([]);
+		expect(base.fresh.webhookClaims()).toMatchObject([{ item: "note:a", wake: "t2:input:q1" }]);
 		expect(r.events.some((e) => e.event === "delivered-record-failed")).toBe(true);
 		fail.on = false;
 		await relay.pass();
@@ -142,6 +152,7 @@ describe("an immediate wake carries or flushes the held news in the same wake", 
 		expect(base.wakes.find("t2:input:q1")).toMatchObject({ status: "delivered" });
 		expect(base.wakes.held(null)).toEqual([]);
 		expect(base.wakes.find("note:a")).toMatchObject({ status: "delivered" });
+		expect(base.fresh.webhookClaims()).toEqual([]);
 		r.clock.t += MS * 2;
 		await relay.pass();
 		expect(r.posts).toHaveLength(1);

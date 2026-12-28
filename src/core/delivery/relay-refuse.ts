@@ -71,7 +71,7 @@ export function refusedAtGate(r: Ctx, l: Lane, row: OutboxRow): boolean {
 export function refused(r: Ctx, p: Posted): OutboxRow[] {
 	const { l, row, n, res, before } = p;
 	r.store.tx(() => r.store.steward.clearAttemptGen(row.id));
-	if (res.unsent) return held(r, p);
+	if (res.unsent && !res.counted) return held(r, p);
 	r.d.log("deliver-error", {
 		deliveryId: row.deliveryId,
 		attempt: n,

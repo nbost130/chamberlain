@@ -117,7 +117,7 @@ describe("PR 0: URL-safe transport errors", () => {
 		const res = await postWebhook("http://h/x", "id", "m", (async () => {
 			throw Object.assign(new TypeError("fetch failed"), { cause });
 		}) as unknown as typeof fetch);
-		expect(res).toEqual({ ok: false, error: "network:ECONNREFUSED" });
+		expect(res).toEqual({ ok: false, error: "network:ECONNREFUSED", unsent: true, counted: true });
 		assertNoToken("WakeResult", JSON.stringify(res));
 	});
 

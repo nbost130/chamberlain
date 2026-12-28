@@ -47,7 +47,7 @@ export function openStore(path: string, o: OpenOptions = {}): Store {
 	try {
 		ensureUsageIndex(c);
 	} catch {}
-	// Off until the relay that runs the fresh lane asks (`store.fresh.claimNews`): until then no read of the held news touches a fresh table.
+	// Relay and operator connections opt into filtering held items through the claims table.
 	const claims: Claims = { active: false };
 	const closers: (() => void)[] = [];
 	return {
