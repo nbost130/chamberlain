@@ -15,17 +15,18 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 	const code = runStewardCli(argv);
 	if (code !== 0 || !liveSwitch(argv)) return code;
 	const store = defaultStore();
+	let thread: string | undefined;
 	try {
-		const thread = store.steward.current()?.thread;
-		if (thread)
-			await retirePriorStewardWebhooks(
-				thread,
-				(line) => console.log(line),
-				(line) => console.error(line),
-			);
+		thread = store.steward.current()?.thread;
 	} finally {
 		store.close();
 	}
+	if (thread)
+		await retirePriorStewardWebhooks(
+			thread,
+			(line) => console.log(line),
+			(line) => console.error(line),
+		);
 	return 0;
 }
 

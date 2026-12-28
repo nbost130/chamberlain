@@ -5,7 +5,6 @@
 import { CONF } from "../../core/config/config.ts";
 import { cfg } from "../../core/config/layout.ts";
 import { parseModels } from "../../core/llm/selection.ts";
-import { within } from "../../core/within.ts";
 import { modelConnection } from "./model.ts";
 import { openWithin } from "./ping.ts";
 import { connect, type Rpc } from "./rpc.ts";
@@ -15,6 +14,10 @@ export const STEWARD_WAKE_TITLE = "Chamberlain: Steward wake";
 export const STEWARD_COMPACT_TITLE = "Chamberlain: Steward compact";
 
 export type StewardWebhookTask = { id: string; title: string; threadId: string | null };
+type StewardWebhookRetireResult = {
+	removed: StewardWebhookTask[];
+	failed: { id: string; reason: string }[];
+};
 
 const STEWARD_WEBHOOK_TITLES = new Set([STEWARD_WAKE_TITLE, STEWARD_COMPACT_TITLE]);
 
@@ -23,21 +26,31 @@ function staleStewardWebhooks(tasks: StewardWebhookTask[], liveThreadId: string)
 	return tasks.filter((t) => STEWARD_WEBHOOK_TITLES.has(t.title) && t.threadId !== liveThreadId);
 }
 
-/** List, then delete every stale Steward wake/compact webhook. Returns the tasks it removed. */
+/** List, then delete every stale Steward wake/compact webhook. Continues after a per-task failure. */
 export async function retireStaleStewardWebhooks(
 	liveThreadId: string,
 	io: { list: () => Promise<StewardWebhookTask[]>; remove: (id: string) => Promise<void> },
-): Promise<StewardWebhookTask[]> {
+): Promise<StewardWebhookRetireResult> {
 	const stale = staleStewardWebhooks(await io.list(), liveThreadId);
-	for (const task of stale) await io.remove(task.id);
-	return stale;
+	const removed: StewardWebhookTask[] = [];
+	const failed: { id: string; reason: string }[] = [];
+	for (const task of stale) {
+		try {
+			await io.remove(task.id);
+			removed.push(task);
+		} catch (e) {
+			failed.push({ id: task.id, reason: e instanceof Error ? e.message : String(e) });
+		}
+	}
+	return { removed, failed };
 }
 
 function asTask(raw: unknown): StewardWebhookTask | undefined {
 	if (!raw || typeof raw !== "object") return undefined;
-	const t = raw as { id?: unknown; title?: unknown; threadId?: unknown };
+	const t = raw as { id?: unknown; title?: unknown; threadId?: unknown; schedule?: { type?: unknown } };
 	if (typeof t.id !== "string" || typeof t.title !== "string") return undefined;
 	if (t.threadId !== null && typeof t.threadId !== "string") return undefined;
+	if (t.schedule?.type !== "webhook") return undefined;
 	return { id: t.id, title: t.title, threadId: t.threadId };
 }
 
@@ -49,7 +62,7 @@ async function listTasks(rpc: Rpc): Promise<StewardWebhookTask[]> {
 }
 
 async function deleteTask(rpc: Rpc, id: string): Promise<void> {
-	await within(rpc.request("scheduledTasks.delete", { id }), 15_000, "delete scheduled task");
+	await rpc.request("scheduledTasks.delete", { id }, { ms: 15_000, what: "delete scheduled task" });
 }
 
 /**
@@ -68,12 +81,13 @@ export async function retirePriorStewardWebhooks(
 		const { origin, token } = modelConnection(conf, server);
 		const rpc = await openWithin(connect, origin, token, 15_000);
 		try {
-			const removed = await retireStaleStewardWebhooks(liveThreadId, {
+			const { removed, failed } = await retireStaleStewardWebhooks(liveThreadId, {
 				list: () => listTasks(rpc),
 				remove: (id) => deleteTask(rpc, id),
 			});
 			out(`retired ${removed.length} stale steward webhook${removed.length === 1 ? "" : "s"}`);
 			for (const task of removed) out(`  ${task.id} ${task.title}`);
+			for (const fail of failed) err(`  ${fail.id} ${fail.reason}`);
 		} finally {
 			rpc.ws.close();
 		}
