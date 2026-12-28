@@ -9,7 +9,8 @@
 	--on-accent: #16161e; --kbd-on-blue: #c0d4fb; --kbd-on-green: #d4ebb8;
 	--red-bg: #3a2230; --purple-bg: #2d2a45; --amber-bg: #2e2a22; --teal-bg: #1d3532; --cyan-bg: #1d2f45;
 	--red-edge: #5c2f3a; --red-panel: #241a20; --amber-edge: #5c4a2a; --amber-panel: #241f1a;
-	--accent-fill: rgba(122, 162, 247, .12); --glow: none; --btn-glow: none;
+	--accent-fill: rgba(122, 162, 247, .12); --glow: none; --btn-glow: none; --bg-glow: transparent;
+	--shadow: #0008; --shade: rgb(0 0 0 / .35); --scrim: rgb(0 0 0 / .55);
 	--sans: Inter, system-ui, -apple-system, sans-serif;
 	--mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 	color-scheme: dark;
@@ -24,11 +25,13 @@
 	--red-bg: #200e12; --purple-bg: #130f2b; --amber-bg: #1d1409; --teal-bg: #06201c; --cyan-bg: #0a1a30;
 	--red-edge: #5a2228; --red-panel: #12080b; --amber-edge: #5a3d14; --amber-panel: #120d06;
 	--accent-fill: rgba(77, 159, 255, .14);
-	--glow: 0 0 0 1px var(--blue), 0 0 20px rgba(29, 111, 255, .35); --btn-glow: 0 0 22px rgba(29, 111, 255, .4);
+	--glow: 0 0 0 1px var(--blue), 0 0 20px rgba(29, 111, 255, .35); --btn-glow: 0 0 22px rgba(29, 111, 255, .4); --bg-glow: rgba(29, 111, 255, .16);
 	--mono: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
-:root[data-theme="deepfield"] body { background-image: radial-gradient(ellipse 100% 360px at 50% -80px, rgba(29, 111, 255, .16), transparent 70%); background-repeat: no-repeat; }
+:root[data-theme="deepfield"] body { background-image: radial-gradient(ellipse 100% 360px at 50% -80px, var(--bg-glow), transparent 70%); background-repeat: no-repeat; }
 :root[data-theme="deepfield"] *, :root[data-theme="deepfield"] *::before, :root[data-theme="deepfield"] *::after { border-radius: 2px !important; }
+/* Square corners are for boxes: a status dot and the switch's track and thumb stay round. */
+:root[data-theme="deepfield"] :is(.dot, .sw), :root[data-theme="deepfield"] .sw::after { border-radius: 999px !important; }
 :root[data-theme="deepfield"] :is(.group, .legend, .lbl, .chip, .pos) { letter-spacing: .16em; text-transform: uppercase; }
 /* An option's label is the answer itself, read as written; it only shares the .lbl class with the small headings. */
 :root[data-theme="deepfield"] .opt .lbl { letter-spacing: normal; text-transform: none; }
@@ -180,7 +183,7 @@ textarea { resize: vertical; border-radius: 8px; border: 1px solid var(--line); 
 .btn-sm { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--edge); border-radius: 8px; padding: 9px 14px; background: transparent; color: var(--text); font-size: 13px; }
 .btn-red { border-color: var(--red-edge); color: var(--red); }
 
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--raise); border: 1px solid var(--edge); color: var(--text); padding: 10px 16px; border-radius: 10px; font-size: 13px; max-width: calc(100vw - 32px); z-index: 10; box-shadow: 0 8px 24px #0008; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--raise); border: 1px solid var(--edge); color: var(--text); padding: 10px 16px; border-radius: 10px; font-size: 13px; max-width: calc(100vw - 32px); z-index: 10; box-shadow: 0 8px 24px var(--shadow); }
 .toast.err { border-color: var(--red-edge); color: var(--red); }
 
 /* ---- phone ---- */
@@ -297,7 +300,7 @@ a.mini { color: var(--text); }
 /* Ruling scope picker (#178), and the batch review that opens before Accept all. */
 .scope { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text2); }
 .scope select { border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; padding: 6px 8px; min-height: 36px; max-width: 100%; }
-.batch-back { position: fixed; inset: 0; background: rgb(0 0 0 / .55); display: flex; align-items: flex-start; justify-content: center; padding: 24px 12px; overflow-y: auto; z-index: 50; }
+.batch-back { position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: flex-start; justify-content: center; padding: 24px 12px; overflow-y: auto; z-index: 50; }
 .batch { width: min(640px, 100%); border-radius: 12px; border: 1px solid var(--edge); background: var(--raise); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .batch h3 { margin: 0; font-size: 16px; }
 .batch .safe { margin: 0; font-size: 12px; color: var(--muted); }
@@ -411,7 +414,7 @@ a.mini { color: var(--text); }
 	.rgrid li.lv-medium .pips i:nth-child(-n+2) { background: var(--yellow); }
 	.rgrid li.lv-low .pips i:first-child { background: var(--green); }
 	.app.on-item .detail { padding-bottom: 0; }
-	.dock { display: flex; flex-direction: column; gap: 8px; position: sticky; bottom: 0; margin: auto -16px 0; padding: 8px 12px calc(14px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--edge); border-radius: 16px 16px 0 0; box-shadow: 0 -12px 30px rgb(0 0 0 / .35), var(--btn-glow); z-index: 5; }
+	.dock { display: flex; flex-direction: column; gap: 8px; position: sticky; bottom: 0; margin: auto -16px 0; padding: 8px 12px calc(14px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--edge); border-radius: 16px 16px 0 0; box-shadow: 0 -12px 30px var(--shade), var(--btn-glow); z-index: 5; }
 	.dock-h { display: flex; align-items: center; gap: 8px; min-height: 36px; }
 	.dock-h .lbl { flex: 1; font-family: var(--mono); font-size: 11px; letter-spacing: .08em; color: var(--blue); }
 	.rswitch { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; border: 0; background: none; padding: 0; color: var(--muted); font-size: 13px; }
@@ -434,7 +437,7 @@ a.mini { color: var(--text); }
 	.undo span { flex: 1; min-width: 0; }
 	.undo-btn { min-height: 40px; border: 1px solid var(--edge); border-radius: 999px; background: var(--raise); padding: 0 16px; color: var(--cyan); font-family: var(--mono); font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 	.undo-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--blue); transform-origin: left; animation: undo-drain 5s linear forwards; }
-	.sheet-back { display: flex; align-items: flex-end; position: fixed; inset: 0; background: rgb(0 0 0 / .55); z-index: 40; }
+	.sheet-back { display: flex; align-items: flex-end; position: fixed; inset: 0; background: var(--scrim); z-index: 40; }
 	.sheet { width: 100%; display: flex; flex-direction: column; padding: 14px 12px calc(18px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--edge); border-radius: 16px 16px 0 0; box-shadow: var(--btn-glow); }
 	.sheet .lbl { padding: 0 8px 8px; font-family: var(--mono); font-size: 11px; letter-spacing: .08em; color: var(--muted); }
 	.srow-btn { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; border: 0; border-bottom: 1px solid var(--line2); background: none; padding: 0 10px; color: var(--text); font-size: 15px; text-align: left; text-decoration: none; }

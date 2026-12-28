@@ -49,7 +49,8 @@ describe("the dock answers with one tap, held five seconds", () => {
 		expect(p.answers()).toHaveLength(1);
 		const [a] = p.answers();
 		expect(a!.path).toBe("/api/items/Q-dock1/answer");
-		expect(a!.keepalive).toBe(false);
+		expect(a!.keepalive).toBe(true);
+		expect(a!.headers).toMatchObject({ "content-type": "application/json", "x-decision-queue": "1" });
 		expect(a!.body).toMatchObject({ choice: 0, saveRuling: true, rulingWording: "Squash-merge every PR in acme/shop" });
 	});
 
@@ -83,6 +84,60 @@ describe("the dock answers with one tap, held five seconds", () => {
 });
 
 describe("the dock for what is never answered here, and the More sheet", () => {
+	test("More is a modal: focus moves into it, Enter behind it answers nothing, and Escape puts focus back on the More that opened it", async () => {
+		for (const [from, trigger] of [
+			["dock", '.dock [data-act="more"]'],
+			["mtop", ".mtop .more"],
+		] as const) {
+			const p = await phonePage([phoneItem()]);
+			await p.tap({ act: "more", in: from });
+			expect(p.focused.at(-1), from).toBe(".sheet button, .sheet a");
+			expect(await p.key("Tab"), from).toBe(true);
+			await p.key("Enter");
+			await p.key("h");
+			expect(
+				p.sent.filter((s) => s.method === "POST"),
+				from,
+			).toHaveLength(0);
+			expect(p.sheet(), from).not.toBe("");
+			await p.key("Escape");
+			expect(p.sheet(), from).toBe("");
+			expect(p.focused.at(-1), from).toBe(trigger);
+		}
+	});
+
+	test("the sheet belongs to its item: moving to another item does not carry it along", async () => {
+		const p = await phonePage([phoneItem(), phoneItem({ id: "Q-dock2", title: "Next one" })]);
+		await p.tap({ act: "more" });
+		expect(p.sheet()).not.toBe("");
+		await p.tap({ act: "dismiss" });
+		expect(p.location.pathname).toBe("/item/Q-dock2");
+		expect(p.sheet()).toBe("");
+	});
+
+	test("R opens the phone's note before it takes the cursor", async () => {
+		const p = await phonePage([phoneItem()]);
+		expect(p.app.innerHTML).toContain('<section class="detail" aria-label');
+		await p.key("r");
+		expect(p.app.innerHTML).toContain('class="detail note-open"');
+	});
+
+	test("the ruling switch keeps one name; on and off is its checked state", async () => {
+		const p = await phonePage([phoneItem()]);
+		await p.tap({ act: "rule-toggle" });
+		expect(p.app.innerHTML).toContain('role="switch" aria-checked="true" data-act="rule-toggle"');
+		expect(p.app.innerHTML).toMatch(
+			/data-act="rule-toggle" ><span class="sw" aria-hidden="true"><\/span>Save as a ruling<\/button>/,
+		);
+	});
+
+	test("the phone's item header carries the theme switch", async () => {
+		const p = await phonePage([phoneItem()]);
+		const h = p.app.innerHTML;
+		const mtop = h.slice(h.indexOf('<div class="mtop">'), h.indexOf("</div>", h.indexOf('class="bar"') + 200));
+		expect(mtop).toContain('data-act="theme"');
+	});
+
 	test("a secret and a card pointer dock no tap targets: Not now and More, never Note or the ruling", async () => {
 		for (const over of [{ secret: true }, { cardRequest: { requestId: "r" } }]) {
 			const p = await phonePage([phoneItem(over)]);
@@ -98,19 +153,19 @@ describe("the dock for what is never answered here, and the More sheet", () => {
 	test("More opens the sheet with Snooze, Direction and Dismiss; a tap inside keeps it open, the backdrop closes it", async () => {
 		const p = await phonePage([phoneItem()]);
 		await p.tap({ act: "more" });
-		expect(p.app.innerHTML).toContain('class="sheet-back" data-act="sheet-close"');
-		for (const act of ["snooze-panel", "direction", "dismiss"]) expect(p.app.innerHTML).toContain(`data-act="${act}"`);
+		expect(p.sheet()).toContain('class="sheet-back" data-act="sheet-close"');
+		for (const act of ["snooze-panel", "direction", "dismiss"]) expect(p.sheet()).toContain(`data-act="${act}"`);
 		await p.tap({ act: "sheet-close" }, { closest: () => null });
-		expect(p.app.innerHTML).toContain("sheet-back");
+		expect(p.sheet()).not.toBe("");
 		await p.tap({ act: "sheet-close" });
-		expect(p.app.innerHTML).not.toContain("sheet-back");
+		expect(p.sheet()).toBe("");
 	});
 
 	test("Snooze opens its choices inside the sheet, drawn once", async () => {
 		const p = await phonePage([phoneItem()]);
 		await p.tap({ act: "more" });
 		await p.tap({ act: "snooze-panel" });
-		expect(p.app.innerHTML).toContain("sheet-back");
+		expect(p.sheet()).toContain('id="snooze-custom"');
 		expect(p.app.innerHTML.match(/id="snooze-custom"/g)).toHaveLength(1);
 	});
 });
