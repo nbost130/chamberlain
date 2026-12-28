@@ -113,7 +113,7 @@ describe("parked one-way-door runs already asked about", () => {
 		await h.ticks();
 		h.store.preparePrLinks.link("thread-1", RUN, "my-repo");
 		askQuestion(h.store, question({ threadId: "thread-1" }));
-		expect(await h.ticks(5)).toBe(0);
+		expect(await h.ticks(120)).toBe(0);
 	});
 
 	test("a covered run whose thread settles, resumes and settles again stays quiet", async () => {
@@ -138,7 +138,7 @@ describe("parked one-way-door runs already asked about", () => {
 		await h.ticks();
 		const hold = appendHeld(h.store, { thread: "builder", what: "waits for approval" });
 		noteHeld(h.store, hold, `this is run ${RUN}`);
-		expect(await h.ticks(5)).toBe(0);
+		expect(await h.ticks(120)).toBe(0);
 	});
 
 	test.each([
@@ -159,7 +159,7 @@ describe("parked one-way-door runs already asked about", () => {
 	test("a run covered before the check first sees it is told once", async () => {
 		const h = harness();
 		askQuestion(h.store, question({ context: `Run ${RUN}.` }));
-		expect(await h.ticks(5)).toBe(1);
+		expect(await h.ticks(121)).toBe(1);
 	});
 
 	test.each([
@@ -171,7 +171,7 @@ describe("parked one-way-door runs already asked about", () => {
 		askQuestion(h.store, question({ details: RUN }));
 		await h.ticks(3);
 		h.gate[key] = value;
-		expect(await h.ticks(5)).toBe(1);
+		expect(await h.ticks(121)).toBe(1);
 	});
 
 	test.each([
