@@ -69,19 +69,17 @@ describe("the Reviews tab, grouped by repository", () => {
 		expect(rows(p.html())).toContain("2 Review Q-r1");
 	});
 
-	test("a group's Accept reviews and sends only that group's batchable reviews", async () => {
+	test("a group's Accept sends that group's batchable reviews at once, with no review step", async () => {
 		const p = await onReviews();
 		await p.tap({ act: "rgroup-accept", repo: "Chamber-Hero/memberhero" });
-		expect(p.html()).toContain("<h3>Accept 1 recommendation in Chamber-Hero/memberhero</h3>");
-		await p.tap({ act: "batch-go" });
+		expect(p.html()).not.toContain('role="dialog"');
+		expect(p.toast.textContent).toBe("Accepted 1 in Chamber-Hero/memberhero.");
 		expect(p.calls.filter((c) => c.path === "/api/accept-all").map((c) => c.body.ids)).toEqual([["Q-r2"]]);
 	});
 
 	test("the Other group's Accept takes the reviews with no repository", async () => {
 		const p = await onReviews();
 		await p.tap({ act: "rgroup-accept", repo: "" });
-		expect(p.html()).toContain("<h3>Accept 1 recommendation in Other</h3>");
-		await p.tap({ act: "batch-go" });
 		expect(p.calls.filter((c) => c.path === "/api/accept-all").map((c) => c.body.ids)).toEqual([["Q-r3"]]);
 	});
 
@@ -92,7 +90,6 @@ describe("the Reviews tab, grouped by repository", () => {
 			/<footer class="mbar q-mbar"><button type="button" class="btn-primary" data-act="accept-all" >Accept 4 recommendations<\/button><\/footer>/,
 		);
 		await p.tap({ act: "accept-all" });
-		await p.tap({ act: "batch-go" });
 		expect(p.calls.filter((c) => c.path === "/api/accept-all").map((c) => c.body.ids)).toEqual([
 			["Q-r2", "Q-r1", "Q-r4", "Q-r3"],
 		]);

@@ -13,8 +13,6 @@ const DEFAULT_TAG = { "only-you": "Only you", product: "Review", ruling: "Ruling
 const S = {
 	route: "queue", items: [], ideas: [], reviews: [], inForce: 0, unconfirmed: 0, testMode: false, filter: "all", sideTab: false, sel: 0,
 	pick: {}, note: {}, save: {}, wording: {}, scope: {}, editing: {}, busy: false, total: 0, done: 0,
-	// The batch review open before Accept all: per item, whether to save its ruling, the wording and the scope.
-	batch: undefined,
 	// Items put off until later (the Snoozed section, collapsed until opened), and which item has its snooze choices open.
 	snoozed: [], snoozedOpen: false, panel: {},
 	// Cards waiting in other threads, and the answer in progress on each: its pick, and the server's confirmation once one is asked for.
@@ -157,12 +155,11 @@ function reselect(id) {
 	if (k >= 0) S.sel = k;
 }
 // The text field being typed in, if any: which one, for which item, its text and where the cursor is. The text itself is also in S (note,
-// wording, rwording, the batch's wording), so a redraw writes it back; only the custom snooze time lives in the field alone.
+// wording, rwording), so a redraw writes it back; only the custom snooze time lives in the field alone.
 function typingNow() {
 	const el = document.activeElement;
 	if (!el || !(el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type !== "radio" && el.type !== "checkbox"))) return undefined;
-	const bw = el.dataset?.bwording;
-	const sel = el.id ? `#${el.id}` : bw ? `[data-bwording="${bw.replace(/["\\]/g, "\\$&")}"]` : undefined;
+	const sel = el.id ? `#${el.id}` : undefined;
 	return sel && { sel, owner: selectedId(), value: el.value, start: el.selectionStart, end: el.selectionEnd, scroll: el.scrollTop };
 }
 function retype(t) {
@@ -621,7 +618,7 @@ function detailHtml() {
 function renderQueue() {
 	const batch = visible().filter((i) => i.batchable).length;
 	app.className = `app ${S.route === "item" ? "on-item" : ""}${S.healthOpen ? " health-open" : ""}`;
-	app.innerHTML = `${header()}<details><summary>${esc(S.health ? `Steward: ${S.health.verdict} · ${S.health.at}${Date.now() - Date.parse(S.health.at) > 2 * 3600_000 ? " · stale" : ""}` : "Steward health: awaiting first measurement")}</summary><pre>${esc(S.health?.report ?? "")}${S.overhead ? esc(`\n\nOverhead (24 h): ${S.overhead.line}${S.overhead.crossed.map((c) => `\nOver threshold: ${c}`).join("")}${S.overhead.open ? `\nInvestigation ${S.overhead.open} is open.` : ""}${S.overhead.unavailable.map((u) => `\nUnavailable: ${u}`).join("")}`) : ""}</pre></details><main class="main">${listHtml()}${detailHtml()}</main>${cardsHtml()}${batchHtml()}
+	app.innerHTML = `${header()}<details><summary>${esc(S.health ? `Steward: ${S.health.verdict} · ${S.health.at}${Date.now() - Date.parse(S.health.at) > 2 * 3600_000 ? " · stale" : ""}` : "Steward health: awaiting first measurement")}</summary><pre>${esc(S.health?.report ?? "")}${S.overhead ? esc(`\n\nOverhead (24 h): ${S.overhead.line}${S.overhead.crossed.map((c) => `\nOver threshold: ${c}`).join("")}${S.overhead.open ? `\nInvestigation ${S.overhead.open} is open.` : ""}${S.overhead.unavailable.map((u) => `\nUnavailable: ${u}`).join("")}`) : ""}</pre></details><main class="main">${listHtml()}${detailHtml()}</main>${cardsHtml()}
 		<footer class="hints"><span><span class="kbd">J</span> <span class="kbd">K</span> move</span><span><span class="kbd">1</span>–<span class="kbd">9</span> choose</span><span><span class="kbd">Enter</span> answer</span><span><span class="kbd">H</span> not now</span><span><span class="kbd">R</span> note</span><span><span class="kbd">S</span> save as ruling</span><span><span class="kbd">Shift</span> <span class="kbd">Enter</span> accept every recommendation</span><span class="right">Only-you items and secrets never batch</span></footer>
 		<footer class="mbar q-mbar"><button type="button" class="btn-primary" data-act="accept-all" ${batch ? "" : "disabled"}>Accept ${batch} recommendation${batch === 1 ? "" : "s"}</button></footer>${heldToastHtml()}`;
 }
@@ -714,54 +711,19 @@ async function notNow() {
 		await afterSettle(S.route === "item", after ?? null);
 	} catch (e) { S.busy = false; failed(e); }
 }
-// Accept all opens a review first: each item's recommended answer, and for each one that proposes a ruling, the offer to save it with its
-// wording and scope. Nothing is saved unless its box is ticked. Only-you items and secrets never batch.
-// `repo` (a review group's Accept, #261) narrows it to that repository's reviews; "" is the Other group.
-function acceptAll(repo) {
+// Accept all answers every listed item that may batch with its recommended answer, at once, with no review step (Nathan, 2026-12-27: "it
+// should just accept them and close them"). Only-you items, secrets and flagged risks never batch (the server's batchable). No ruling is
+// saved: a ruling is offered on an item's own answer. `repo` (a review group's Accept, #261) narrows it to that repository; "" is Other.
+async function acceptAll(repo) {
+	if (S.busy) return;
 	const items = visible().filter((i) => i.batchable && (repo === undefined || repoOf(i) === repo));
 	if (!items.length) return;
-	S.batch = { ids: items.map((i) => i.id), repo, save: {}, wording: {}, scope: {} };
-	render();
-	document.getElementById("batch")?.querySelector("button")?.focus();
-}
-// The rows the review shows, which are the ids Accept sends: an item answered in the dock meanwhile (held or in flight) drops out of both.
-const batchItems = () => (S.batch ? S.batch.ids.map((id) => [...S.items, ...S.ideas, ...S.reviews].find((i) => i.id === id)).filter((i) => i && listed(i)) : []);
-function batchRowHtml(i) {
-	const b = S.batch;
-	const pick = i.options[Number.isInteger(i.recommended) ? i.recommended : 0];
-	const wording = b.wording[i.id] ?? i.proposedRuling ?? "";
-	const offer = `<div class="rule"><label><input type="checkbox" data-bsave="${esc(i.id)}" ${b.save[i.id] ? "checked" : ""}> Save as a ruling</label>
-		<textarea rows="2" data-bwording="${esc(i.id)}" aria-label="Ruling wording for ${esc(i.title)}" placeholder="What the ruling decides">${esc(wording)}</textarea>
-		${scopeSelect(`bscope-${i.id}`, b.scope[i.id] ?? i.proposedScope ?? "steward", scopeChoices(i), `data-bscope="${esc(i.id)}"`)}</div>`;
-	return `<li class="brow"><div class="btitle">${inlineHtml(i.title)}</div><div class="bpick">Answer: “${inlineHtml(pick?.label ?? "")}”</div>${offer}</li>`;
-}
-function batchHtml() {
-	const items = batchItems();
-	if (!items.length) return "";
-	return `<div class="batch-back"><section id="batch" class="batch" role="dialog" aria-modal="true" aria-label="Accept recommendations">
-		<h3>Accept ${items.length} recommendation${items.length === 1 ? "" : "s"}${S.batch.repo === undefined ? "" : ` in ${esc(S.batch.repo || "Other")}`}</h3>
-		<p class="safe">Each item gets its recommended answer. A ruling is saved only where you tick it, with the scope you pick.</p>
-		<ul class="blist">${items.map(batchRowHtml).join("")}</ul>
-		<div class="btns"><button type="button" class="btn-primary" data-act="batch-go">Accept ${items.length}</button><button type="button" class="btn-sm" data-act="batch-cancel">Cancel</button></div>
-	</section></div>`;
-}
-async function batchGo() {
-	const b = S.batch;
-	if (!b || S.busy) return;
-	const items = batchItems();
-	if (!items.length) { S.batch = undefined; render(); return; }
-	const rulings = {};
-	for (const i of items) {
-		if (!b.save[i.id]) continue;
-		rulings[i.id] = { wording: b.wording[i.id] ?? i.proposedRuling ?? "", scope: b.scope[i.id] ?? i.proposedScope ?? "steward" };
-	}
-	S.busy = true;
+	const waiting = items.filter(isWaiting).map((i) => i.id);
+	S.busy = true; render();
 	try {
-		const r = await api("/api/accept-all", { ids: items.map((i) => i.id), ...(Object.keys(rulings).length ? { rulings } : {}) });
-		S.done += r.answered.filter((id) => S.items.some((i) => i.id === id)).length;
-		S.batch = undefined;
-		const saved = Object.keys(rulings).filter((id) => r.answered.includes(id)).length;
-		toast(`Accepted ${r.answered.length}.${saved ? ` Saved ${saved} ruling${saved === 1 ? "" : "s"}.` : ""}${r.skipped.length ? ` Left ${r.skipped.length} for you.` : ""}`);
+		const r = await api("/api/accept-all", { ids: items.map((i) => i.id) });
+		S.done += r.answered.filter((id) => waiting.includes(id)).length;
+		toast(`Accepted ${r.answered.length}${repo === undefined ? "" : ` in ${repo || "Other"}`}.${r.skipped.length ? ` Left ${r.skipped.length} for you.` : ""}`);
 		S.busy = false;
 		await load();
 	} catch (e) { S.busy = false; failed(e); }
@@ -1041,8 +1003,6 @@ app.addEventListener("click", (ev) => {
 	else if (a === "unsnooze") unsnooze(t.dataset.id);
 	else if (a === "not-now") notNow();
 	else if (a === "accept-all") acceptAll();
-	else if (a === "batch-go") batchGo();
-	else if (a === "batch-cancel") { S.batch = undefined; render(); }
 	else if (a === "edit-wording") { const i = current(); S.editing[i.id] = true; render(); document.getElementById("wording")?.focus(); }
 	else if (a === "review-unconfirmed") { S.rfilter = "unconfirmed"; S.rsel = 0; render(); document.getElementById("rw")?.focus(); }
 });
@@ -1057,16 +1017,12 @@ app.addEventListener("change", (ev) => {
 	// Picking a scope never ticks Save: saving a ruling is its own tap.
 	if (ev.target.id === "scope" && i) { S.scope[i.id] = ev.target.value; render(); }
 	if (ev.target.id === "rscope") { const r = rvisible()[S.rsel]; if (r) { S.rscope[r.id] = ev.target.value; render(); } }
-	const b = S.batch, d = ev.target.dataset ?? {};
-	if (b && d.bsave) b.save[d.bsave] = ev.target.checked;
-	if (b && d.bscope) { b.scope[d.bscope] = ev.target.value; render(); }
 });
 app.addEventListener("input", (ev) => {
 	const i = current();
 	if (ev.target.id === "note" && i) S.note[i.id] = ev.target.value;
 	if (ev.target.id === "wording" && i) S.wording[i.id] = ev.target.value;
 	if (ev.target.id === "rw") { const r = rvisible()[S.rsel]; if (r) { S.rwording[r.id] = ev.target.value; paintDraftCopies(r); } }
-	if (S.batch && ev.target.dataset?.bwording) S.batch.wording[ev.target.dataset.bwording] = ev.target.value;
 });
 
 // A control that Enter or Space activates on its own: with one focused those keys are the control's, never the page's shortcut. (An <input>
@@ -1082,7 +1038,6 @@ document.addEventListener("keydown", (ev) => {
 		if (typing && ev.key === "Enter" && S.route !== "rulings") { ev.preventDefault(); answerCurrent(); }
 		return;
 	}
-	if (S.batch) { if (ev.key === "Escape") { S.batch = undefined; render(); } return; }
 	// The sheet is modal: Escape closes it, Tab stays inside it, and the page behind takes no shortcut. Enter and Space work its own buttons.
 	if (sheetOpen()) {
 		if (ev.key === "Escape") closeSheet();

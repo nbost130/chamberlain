@@ -119,13 +119,19 @@ test("an answer, a direction or a dismissal that lost a race with a quiet close 
 	}
 });
 
-test("Accept all on the Reviews tab opens its review for the reviews listed there", async () => {
-	const p = await page(() => ({
-		items: [],
-		reviews: [item("Q-rev", { kind: "review", urgent: false, title: "Daily review of merged work", batchable: true })],
-	}));
+test("Accept all on the Reviews tab accepts the reviews listed there at once, with no review step", async () => {
+	const p = await page(
+		() => ({
+			items: [],
+			reviews: [
+				item("Q-rev", { kind: "review", urgent: false, title: "Daily review of merged work", batchable: true }),
+			],
+		}),
+		{ reply: (_path, body) => ({ json: { answered: body.ids, skipped: [] } }) },
+	);
 	await p.tap({ list: "reviews" });
 	await p.tap({ act: "accept-all" });
-	expect(p.html()).toContain('aria-label="Accept recommendations"');
-	expect(p.html()).toContain("Daily review of merged work");
+	expect(p.calls).toEqual([{ path: "/api/accept-all", body: { ids: ["Q-rev"] } }]);
+	expect(p.html()).not.toContain('role="dialog"');
+	expect(p.toast.textContent).toBe("Accepted 1.");
 });
