@@ -1,0 +1,12 @@
+# Runs chamberlain-deploy.service two minutes after boot, then two minutes after each run ends (docs/auto-deploy.md).
+# A run with nothing new does a git fetch and nothing else; GitHub is asked about CI only when the branch has moved.
+[Unit]
+Description=Chamberlain: look for a new commit to deploy every two minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
