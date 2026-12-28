@@ -45,12 +45,13 @@ export async function recoverStewardWithReceipts(
 	dbPath: string,
 	prefetch = prefetchReceipts,
 ): Promise<void> {
+	const candidates = [...recoveryReceiptCandidates(deps.store)];
 	let find: EvidenceFinder = () => undefined;
 	try {
-		find = await prefetch(dbPath, [...recoveryReceiptCandidates(deps.store)]);
+		find = await prefetch(dbPath, candidates);
 	} catch {
 		// The failure may include a database path or child output. Record the event without that detail.
-		deps.log("steward-startup-receipt-error", {});
+		deps.log("steward-pass-error", { error: "startup receipt lookup failed" });
 	}
 	recoverSteward({ ...deps, findReceipt: (candidate) => find({ ...candidate, threads: undefined }) });
 }

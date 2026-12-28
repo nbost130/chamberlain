@@ -78,7 +78,7 @@ test("startup logs a failed lookup and finishes recovery with receipts unseen", 
 				throw Error("details from the subprocess");
 			},
 		);
-		expect(events["steward-startup-receipt-error"]).toEqual({});
+		expect(events["steward-pass-error"]).toEqual({ error: "startup receipt lookup failed" });
 		expect(events["steward-recovered"]).toMatchObject({ adopted: 1, receipts: 0 });
 		expect(store.steward.ledger(outboxId)?.origin).toBe("adopted");
 		expect(store.steward.receiptFor(outboxId)).toBeUndefined();
