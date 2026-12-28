@@ -76,6 +76,25 @@ function retireNamedNarrower(list: Ruling[], r: Ruling, copies: PreviewCopy[], n
 	}
 }
 
+/** Throws when the live proposal no longer has the scope or time bounds the page displayed. */
+function checkExpectedPreview(
+	r: Ruling,
+	opts: {
+		expectedScope?: string;
+		expectedExpires?: string;
+		expectedUntil?: string;
+		expectedUntilClosed?: string;
+	},
+) {
+	if (opts.expectedScope === undefined) return;
+	const same =
+		(r.scope ?? "steward").toLowerCase() === opts.expectedScope.toLowerCase() &&
+		(r.expires ?? "") === (opts.expectedExpires ?? "") &&
+		(r.until ?? "") === (opts.expectedUntil ?? "") &&
+		(r.untilClosed ?? "") === (opts.expectedUntilClosed ?? "");
+	if (!same) throw Error(`${r.id} changed since the page was shown`);
+}
+
 /** Throws when the page's preview of what `supersedes` will retire is not the current live set, including scope and bounds. */
 function checkPreviewedSupersedes(list: Ruling[], r: Ruling, previewed: PreviewCopy[] | undefined) {
 	if (previewed === undefined) return;
@@ -99,13 +118,33 @@ function checkPreviewedSupersedes(list: Ruling[], r: Ruling, previewed: PreviewC
 export const confirmRuling = (
 	store: Store,
 	id: string,
-	edit?: string | { decides?: string; scope?: string; retireNarrower?: PreviewCopy[]; willRetire?: PreviewCopy[] },
+	edit?:
+		| string
+		| {
+				decides?: string;
+				scope?: string;
+				retireNarrower?: PreviewCopy[];
+				willRetire?: PreviewCopy[];
+				expectedScope?: string;
+				expectedExpires?: string;
+				expectedUntil?: string;
+				expectedUntilClosed?: string;
+		  },
 	clock: Clock = Date.now,
 ) => {
 	const opts =
 		typeof edit === "object"
 			? edit
-			: { decides: edit, scope: undefined, retireNarrower: undefined, willRetire: undefined };
+			: {
+					decides: edit,
+					scope: undefined,
+					retireNarrower: undefined,
+					willRetire: undefined,
+					expectedScope: undefined,
+					expectedExpires: undefined,
+					expectedUntil: undefined,
+					expectedUntilClosed: undefined,
+				};
 	return change(
 		store,
 		id,
@@ -114,6 +153,7 @@ export const confirmRuling = (
 			const nowMs = clock();
 			if (r.status === "retired") throw Error(`${id} is retired`);
 			if (isExpired(r, nowMs)) throw Error(`${id} expired on ${r.expires}`);
+			checkExpectedPreview(r, opts);
 			if (scope !== undefined) rescope(r, parseScope(scope), { by: "owner" }, nowMs);
 			const t = iso(nowMs);
 			if (decides?.trim() && decides.trim() !== r.decides) {

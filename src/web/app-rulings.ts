@@ -36,7 +36,16 @@ export function rulingsView(ctx: Ctx) {
 }
 
 type PreviewCopy = { id: string; scope?: string; expires?: string; until?: string; untilClosed?: string };
-type ConfirmBody = { decides?: string; scope?: string; retireNarrower?: PreviewCopy[]; willRetire?: PreviewCopy[] };
+type ConfirmBody = {
+	decides?: string;
+	scope?: string;
+	retireNarrower?: PreviewCopy[];
+	willRetire?: PreviewCopy[];
+	expectedScope?: string;
+	expectedExpires?: string;
+	expectedUntil?: string;
+	expectedUntilClosed?: string;
+};
 
 const previewList = (raw: unknown, name: string): PreviewCopy[] | undefined => {
 	if (raw === undefined) return undefined;
@@ -63,7 +72,16 @@ function changeRuling(
 	ctx: Ctx,
 	id: string,
 	action: string,
-	{ decides, scope, retireNarrower, willRetire }: ConfirmBody,
+	{
+		decides,
+		scope,
+		retireNarrower,
+		willRetire,
+		expectedScope,
+		expectedExpires,
+		expectedUntil,
+		expectedUntilClosed,
+	}: ConfirmBody,
 ) {
 	const { store } = ctx.d;
 	if (action === "confirm")
@@ -75,6 +93,7 @@ function changeRuling(
 				...(scope ? { scope } : {}),
 				...(retireNarrower ? { retireNarrower } : {}),
 				...(willRetire ? { willRetire } : {}),
+				...(expectedScope !== undefined ? { expectedScope, expectedExpires, expectedUntil, expectedUntilClosed } : {}),
 			},
 			ctx.clock,
 		);
@@ -94,12 +113,26 @@ export function rulingRoute(ctx: Ctx, id: string, action: string, body: Record<s
 	try {
 		const retireNarrower = previewList(body.retireNarrower, "retireNarrower");
 		const willRetire = previewList(body.willRetire, "willRetire") ?? [];
-		const r = changeRuling(ctx, id, action, { decides, scope, retireNarrower, willRetire });
+		const expectedScope = typeof body.expectedScope === "string" ? body.expectedScope : undefined;
+		const expectedExpires = typeof body.expectedExpires === "string" ? body.expectedExpires : undefined;
+		const expectedUntil = typeof body.expectedUntil === "string" ? body.expectedUntil : undefined;
+		const expectedUntilClosed = typeof body.expectedUntilClosed === "string" ? body.expectedUntilClosed : undefined;
+		const r = changeRuling(ctx, id, action, {
+			decides,
+			scope,
+			retireNarrower,
+			willRetire,
+			expectedScope,
+			expectedExpires,
+			expectedUntil,
+			expectedUntilClosed,
+		});
 		if (!r) return fail(404, "unknown action");
 		// Only the full page gets here (apiPost), so the key is the page's own.
 		ctx.d.log("ruling-changed", { id, action, key: "page" });
 		return json({ ok: true, ruling: r });
 	} catch (e) {
-		return fail(400, String((e as Error).message));
+		const message = String((e as Error).message);
+		return fail(message.includes("changed since the page was shown") ? 409 : 400, message);
 	}
 }

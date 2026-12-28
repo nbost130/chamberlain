@@ -71,6 +71,7 @@ async function fullPage(
 		},
 	};
 	let retire = { id: "rretire", hidden: true, textContent: "" };
+	const toast = { textContent: "", className: "", hidden: true };
 	let narrow = {
 		id: "rnarrow",
 		hidden: true,
@@ -120,7 +121,9 @@ async function fullPage(
 						? retire
 						: id === "rnarrow"
 							? narrow
-							: { textContent: "", className: "", hidden: false },
+							: id === "toast"
+								? toast
+								: { textContent: "", className: "", hidden: false },
 		addEventListener() {},
 		querySelector: () => null,
 		activeElement: null as unknown,
@@ -154,6 +157,7 @@ async function fullPage(
 		active: () => document.activeElement,
 		retireBtn: () => retire,
 		narrow: () => narrow,
+		toast: () => toast,
 	};
 }
 
@@ -237,4 +241,21 @@ test("editing wording keeps focus and caret across consecutive keystrokes (#185)
 	expect(first.selectionStart).toBe(4);
 	expect(page.retireBtn().hidden).toBe(true);
 	expect(page.narrow().hidden).toBe(true);
+});
+
+test("confirm and retire toast names the retired ids, never [object Object] (#185)", async () => {
+	const page = await fullPage("#R2", [
+		ruling("R1", "in-force", { words: "Approve", decides: "Lead with a photo" }),
+		ruling("R2", "proposed", {
+			words: "Approve",
+			decides: "Lead with a photo",
+			scope: "everywhere",
+			narrower: [{ id: "R1", scope: "steward" }],
+		}),
+	]);
+	await page.fire("click", {
+		closest: (sel: string) => (sel.includes("data-ract") ? { dataset: { ract: "confirm-retire" } } : null),
+	});
+	expect(page.toast().textContent).toBe("R2 confirmed and in force; R1 retired.");
+	expect(page.toast().textContent).not.toContain("[object Object]");
 });

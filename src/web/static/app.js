@@ -729,10 +729,10 @@ async function rulingAct(action) {
 		const retireNarrower = action === "confirm-retire" ? copies.map(previewCopy) : undefined;
 		if (action === "confirm-retire" && !retireNarrower.length) return;
 		const confirming = action === "confirm" || action === "confirm-retire";
-		await api(`/api/rulings/${encodeURIComponent(r.id)}/${action === "confirm-retire" ? "confirm" : action}`, { decides: S.rwording[r.id] ?? r.decides, ...(scope && scope !== r.scope ? { scope } : {}), ...(retireNarrower?.length ? { retireNarrower } : {}), ...(confirming ? { willRetire: (r.willRetire ?? []).map(previewCopy) } : {}) });
+		await api(`/api/rulings/${encodeURIComponent(r.id)}/${action === "confirm-retire" ? "confirm" : action}`, { decides: S.rwording[r.id] ?? r.decides, ...(scope && scope !== r.scope ? { scope } : {}), ...(retireNarrower?.length ? { retireNarrower } : {}), ...(confirming ? { willRetire: (r.willRetire ?? []).map(previewCopy), expectedScope: r.scope ?? "steward", expectedExpires: r.expires ?? "", expectedUntil: r.until ?? "", expectedUntilClosed: r.untilClosed ?? "" } : {}) });
 		delete S.rwording[r.id];
 		delete S.rscope[r.id];
-		toast({ confirm: `${r.id} confirmed and in force.`, "confirm-retire": `${r.id} confirmed and in force; ${(retireNarrower ?? []).join(", ")} retired.`, edit: `${r.id} wording saved.`, scope: `${r.id} now applies to ${scopeLabel(scope ?? r.scope)}.`, once: `${r.id} settled its one case and is no longer a ruling.`, retire: `${r.id} retired.` }[action]);
+		toast({ confirm: `${r.id} confirmed and in force.`, "confirm-retire": `${r.id} confirmed and in force; ${(retireNarrower ?? []).map((x) => x.id).join(", ")} retired.`, edit: `${r.id} wording saved.`, scope: `${r.id} now applies to ${scopeLabel(scope ?? r.scope)}.`, once: `${r.id} settled its one case and is no longer a ruling.`, retire: `${r.id} retired.` }[action]);
 		await load();
 	} catch (e) { failed(e); }
 }

@@ -27,4 +27,9 @@ describe("the Answer button is only a little bigger than the buttons beside it",
 		const app = readFileSync(new URL("./static/app.js", import.meta.url), "utf8");
 		expect(app).not.toContain("i-mbar");
 	});
+	test("[hidden] still hides a flex button and a flex stack, so Confirm and retire can disappear (#185)", () => {
+		expect(css).toMatch(/\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/);
+		expect(css).toMatch(/\.btn-sm \{[^}]*display:\s*inline-flex/);
+		expect(css).toMatch(/\.stack \{[^}]*display:\s*flex/);
+	});
 });
