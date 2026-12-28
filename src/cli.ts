@@ -41,7 +41,7 @@ const LOAD: Record<CommandName, () => Promise<Tool>> = {
 	compat: () => import("./adapters/t3/compat.ts"),
 	"queue-waits": () => import("./adapters/t3/queue-waits.ts"),
 	"switch-steward": () => import("./adapters/t3/switch-steward.ts"),
-	steward: () => import("./core/steward/steward-switch.ts"),
+	steward: () => import("./adapters/t3/steward-cli.ts"),
 	"synthetic-wake": () => import("./adapters/t3/synthetic-wake.ts"),
 	"prepare-pr": () => import("./prepare-pr.ts"),
 	// An optional module, reached through the registry, which names it and no other file does (src/architecture.test.ts).

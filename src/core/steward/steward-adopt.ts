@@ -7,14 +7,9 @@
 import { crashPoint } from "../crash.ts";
 import type { Store } from "../store/store.ts";
 import { countingReceipt } from "./steward-discharge.ts";
+import type { EvidenceCandidate, EvidenceFinder } from "./steward-evidence.ts";
 import { holdTransferItem, transferItemId } from "./steward-transfer.ts";
-import { exceedsEncodedCap, HISTORICAL_ADOPT_IDS_KEY, type ReceiptHit } from "./steward-types.ts";
-
-export type AdoptFindReceipt = (o: {
-	outboxId: number;
-	deliveryId: string;
-	landedAt: number;
-}) => ReceiptHit | undefined;
+import { exceedsEncodedCap, HISTORICAL_ADOPT_IDS_KEY } from "./steward-types.ts";
 
 export type AdoptResult = {
 	adopted: number;
@@ -98,8 +93,27 @@ function remediateHistorical(store: Store, ids: ReadonlySet<number>, result: Ado
 	}
 }
 
+function* adoptionRows(store: Store) {
+	for (const raw of store.steward.deliveredStewardWithoutLedger()) {
+		yield {
+			outboxId: raw.id as number,
+			deliveryId: raw.delivery_id as string,
+			message: (raw.message as string) ?? "",
+			landedAt: raw.created_at as number,
+		};
+	}
+}
+
+/** Candidates that need T3 evidence before startup adoption can classify them. */
+export function* adoptionCandidates(store: Store): Iterable<EvidenceCandidate> {
+	const ids = historicalAdoptIds(store);
+	for (const { outboxId, deliveryId, message, landedAt } of adoptionRows(store)) {
+		if (!ids.has(outboxId) && message.trim()) yield { outboxId, deliveryId, landedAt };
+	}
+}
+
 /** Adopt every delivered Steward row that has no ledger entry. Idempotent. */
-export function adoptPass(store: Store, find: AdoptFindReceipt, now = Date.now()): AdoptResult {
+export function adoptPass(store: Store, find: EvidenceFinder, now = Date.now()): AdoptResult {
 	const result: AdoptResult = {
 		adopted: 0,
 		historical: 0,
@@ -111,11 +125,7 @@ export function adoptPass(store: Store, find: AdoptFindReceipt, now = Date.now()
 	const ids = historicalAdoptIds(store);
 	remediateHistorical(store, ids, result);
 
-	for (const raw of store.steward.deliveredStewardWithoutLedger()) {
-		const outboxId = raw.id as number;
-		const deliveryId = raw.delivery_id as string;
-		const message = (raw.message as string) ?? "";
-		const createdAt = raw.created_at as number;
+	for (const { outboxId, deliveryId, message, landedAt } of adoptionRows(store)) {
 		if (ids.has(outboxId)) {
 			store.tx(() => {
 				store.steward.insertLedger({ outboxId, gen: 0, origin: "adopted-historical" });
@@ -125,7 +135,7 @@ export function adoptPass(store: Store, find: AdoptFindReceipt, now = Date.now()
 			result.adopted++;
 			continue;
 		}
-		adoptOne(store, find, { outboxId, deliveryId, message, createdAt, now, result });
+		adoptOne(store, find, { outboxId, deliveryId, message, createdAt: landedAt, now, result });
 	}
 
 	result.notice = maybeHistoricalNotice(store, result.historical, now);
@@ -134,7 +144,7 @@ export function adoptPass(store: Store, find: AdoptFindReceipt, now = Date.now()
 
 function adoptOne(
 	store: Store,
-	find: AdoptFindReceipt,
+	find: EvidenceFinder,
 	o: {
 		outboxId: number;
 		deliveryId: string;

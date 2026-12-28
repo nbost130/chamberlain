@@ -312,3 +312,10 @@ The CLI also issued a token through the active T3 binary against a disposable da
 | --- | --- |
 | Thread state, goal scans and prepare-pr use the same settlement timestamp comparison. A newer unset wins, equal timestamps count as settled, and malformed timestamps are ignored. | `bun test src/adapters/t3/state.test.ts src/adapters/t3/waiting.secret-or-link-request.test.ts` |
 | A hook-drop notice after the latest user message suppresses the resend wake. Silent drops and unrelated notices still count, and a later user message is evaluated on its own. | `bun test src/core/decide/undelivered.test.ts src/adapters/t3/watch.test.ts` |
+
+## Steward receipt scans (#204)
+
+| Criterion | Evidence |
+| --- | --- |
+| Webhook receipt discovery reads the scheduled-run index once per scope and looks up each input message by ID. Candidates keep their own time window and thread scope. The earliest eligible completion counts, malformed rows do not hide valid receipts, and RPC receipts still count. | `bun test src/adapters/t3/receipts-batch.test.ts` verifies both query plans and batch results, including a thread with 18,000 unrelated scheduled runs. |
+| Startup and polling look up receipts in a read-only subprocess. Startup uses both adoption timestamps when they differ and records available receipts before wake delivery begins. Worker failure leaves receipts unseen and startup continues. | `bun test src/adapters/t3/receipts-batch.test.ts src/crash.steward-switch.test.ts` verifies adoption, worker exits and deadlines, and crash recovery. `bun scripts/smoke.ts <release-tarball>` verifies the standalone daemon persists a receipt. |
