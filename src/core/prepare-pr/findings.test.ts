@@ -73,7 +73,7 @@ describe("preparePrFindings", () => {
 		expect(findings.map((f) => f.dedupKey)).toEqual(["prepare-pr:01TEST:ci:fix_review:abc12345"]);
 	});
 	test("emits urgent finding with a run-state dedup key and parseCheckOutput shape", () => {
-		const f = preparePrFindings({ repo: "MemberHero", runs: [run()], nowMs: Date.now() });
+		const f = preparePrFindings({ repo: "example-repo", runs: [run()], nowMs: Date.now() });
 		expect(f).toHaveLength(1);
 		expect(f[0]!.dedupKey).toBe("prepare-pr:01TEST:gate.review.one-way-door:awaiting_approval:abc12345");
 		expect(f[0]!.text).toContain("[URGENT]");
@@ -85,7 +85,7 @@ describe("preparePrFindings", () => {
 	});
 	test("other gate is non-urgent text", () => {
 		const f = preparePrFindings({
-			repo: "MemberHero",
+			repo: "example-repo",
 			runs: [run({ gateStep: "lint", parkedMs: OTHER_GATE_WAKE_MS + 1000 })],
 			nowMs: Date.now(),
 		});
@@ -94,14 +94,14 @@ describe("preparePrFindings", () => {
 	});
 	test("settled mismatch when linked thread settled and run still open", () => {
 		const f = preparePrFindings({
-			repo: "MemberHero",
+			repo: "example-repo",
 			runs: [run({ gateStep: "lint", parkedMs: OTHER_GATE_WAKE_MS + 1 })],
 			nowMs: Date.now(),
 			links: [
 				{
 					threadId: "thr-1",
 					runId: "01TEST",
-					repo: "MemberHero",
+					repo: "example-repo",
 					startedAt: 1,
 					clearedAt: null,
 				},
@@ -120,13 +120,13 @@ describe("preparePrFindings", () => {
 			run({ runId: "OW", parkedMs: ONE_WAY_DOOR_URGENT_MS + 1 }),
 			run({ runId: "OT", gateStep: "lint", parkedMs: OTHER_GATE_WAKE_MS + 1 }),
 		];
-		const links = [{ threadId: "thr-1", runId: "OT", repo: "MemberHero", startedAt: 1, clearedAt: null }];
+		const links = [{ threadId: "thr-1", runId: "OT", repo: "example-repo", startedAt: 1, clearedAt: null }];
 		const settled = new Set(["thr-1"]);
-		expect(preparePrFindings({ repo: "MemberHero", runs, nowMs, kinds: "one-way" }).map((f) => f.dedupKey)).toEqual([
+		expect(preparePrFindings({ repo: "example-repo", runs, nowMs, kinds: "one-way" }).map((f) => f.dedupKey)).toEqual([
 			"prepare-pr:OW:gate.review.one-way-door:awaiting_approval:abc12345",
 		]);
 		expect(
-			preparePrFindings({ repo: "MemberHero", runs, nowMs, kinds: "other", links, settledThreadIds: settled }).map(
+			preparePrFindings({ repo: "example-repo", runs, nowMs, kinds: "other", links, settledThreadIds: settled }).map(
 				(f) => f.dedupKey,
 			),
 		).toEqual([
@@ -137,7 +137,7 @@ describe("preparePrFindings", () => {
 	test("awaiting_approval without parked age fails closed", () => {
 		expect(() =>
 			preparePrFindings({
-				repo: "MemberHero",
+				repo: "example-repo",
 				runs: [run({ parkedMs: null })],
 				nowMs: Date.now(),
 			}),
@@ -146,7 +146,7 @@ describe("preparePrFindings", () => {
 	test("top-level status awaiting_approval without gate fails closed (no silent clear)", () => {
 		expect(() =>
 			preparePrFindings({
-				repo: "MemberHero",
+				repo: "example-repo",
 				runs: [run({ status: "awaiting_approval", gateStep: null, gateStatus: null, parkedMs: null })],
 				nowMs: Date.now(),
 			}),

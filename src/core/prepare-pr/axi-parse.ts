@@ -1,6 +1,6 @@
 /**
  * Pure parsers for no-mistakes AXI TOON stdout. Fail closed: missing required fields throw.
- * Contract verified against MemberHero `bun run no-mistakes axi` / `axi status --run <id>` (2026-11-16).
+ * Contract verified against example-repo `bun run no-mistakes axi` / `axi status --run <id>` (2026-11-16).
  */
 
 export type AxiParkedRun = {

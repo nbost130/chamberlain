@@ -36,7 +36,7 @@ describe("issue #74: queued handoff still yields the completed run's report", ()
 				],
 			});
 			r.fake.emit({ kind: "state", thread: thread(id, "running", { latestRunId: "run-20" }) });
-			// Queued run 21 starts with no idle gap (Omar / Pilot C #701). Reverting the decide handoff makes this time out.
+			// Queued run 21 starts with no idle gap (relay-host / Pilot C #701). Reverting the decide handoff makes this time out.
 			r.fake.emit({ kind: "state", thread: thread(id, "running", { latestRunId: "run-21" }) });
 			await r.until(
 				"run N report",

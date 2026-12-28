@@ -18,7 +18,7 @@ const lifeosCfg = (triggers: Record<string, unknown> = {}, extra: Record<string,
 function supervised(n: number) {
 	const s = managedStore();
 	const sessions: Sessions = {};
-	const hosts = ["mithrandir", "mac", "omar"];
+	const hosts = ["build-host", "mac", "relay-host"];
 	for (let i = 0; i < 10; i++) {
 		fire(s, `t${i}`, hosts[i % 3] as string);
 		if (i < n) sessions[`t${i}`] = { host: hosts[i % 3] as string, micros: 30_000_000 };
@@ -45,8 +45,8 @@ describe("the headline: Chamberlain-caused spend over the spend of the threads i
 		const all: Sessions = {
 			...sessions,
 			b1: { host: "mac", micros: 4_000_000 },
-			b2: { host: "omar", micros: 2_000_000 },
-			inv: { host: "mithrandir", micros: 4_000_000 },
+			b2: { host: "relay-host", micros: 2_000_000 },
+			inv: { host: "build-host", micros: 4_000_000 },
 		};
 		const r = await managedReport(s, lifeosCfg(), lifeos(all), { butlers: ["b1", "b2"], investigators: ["inv"] });
 		expect(r.launched).toEqual({ butlers: 2, investigators: 1, butlersUsd: 6, investigatorsUsd: 4, unmapped: 0 });
@@ -135,7 +135,7 @@ describe("partial: a managed thread whose sessions cannot be found", () => {
 		const { s, sessions } = supervised(6);
 		const r = await managedReport(s, lifeosCfg(), lifeos(sessions));
 		const by = Object.fromEntries((r.managed.report?.byHost ?? []).map((h) => [h.host, `${h.mapped}/${h.managed}`]));
-		expect(by).toEqual({ mithrandir: "2/4", mac: "2/3", omar: "2/3" });
+		expect(by).toEqual({ "build-host": "2/4", mac: "2/3", "relay-host": "2/3" });
 		expect(formatOverhead(r)).toContain("mapped/managed by host:");
 	});
 

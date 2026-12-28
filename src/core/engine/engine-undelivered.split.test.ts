@@ -12,7 +12,7 @@ const COUNT = 250;
 const NOW = 1_800_000_000_000;
 /** Long multibyte titles: the worst the 80-character title clip can leave. */
 const hits = Array.from({ length: COUNT }, (_, i) => ({
-	server: "omar",
+	server: "relay-host",
 	threadId: `mcp:launch:t${i}`,
 	title: `${"完了しました。".repeat(20)} ${i}`,
 	runId: `run:${i}`,
@@ -59,7 +59,7 @@ describe("the undelivered-message wake stays under the relay byte bound", () => 
 		expect(wakes).toHaveLength(1);
 		expect(wakes[0]!.deliveryId).toBe(`undelivered:${NOW}`);
 		expect(wakes[0]!.message).toStartWith("[chamberlain] undelivered: 3 threads got a message");
-		expect(wakes[0]!.message).toContain(undeliveredText("omar", "mcp:launch:t0", hits[0]!.title, "run:0"));
+		expect(wakes[0]!.message).toContain(undeliveredText("relay-host", "mcp:launch:t0", hits[0]!.title, "run:0"));
 	});
 
 	test("every part enters the outbox in the decision's commit, and a repeat writes nothing", async () => {

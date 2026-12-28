@@ -41,12 +41,12 @@ describe("reading the answer", () => {
 			"host: box",
 			"k,name,micros",
 			"mthread,mac thread:subagent:abc,2500000",
-			"mthread,omar mcp:launch:def,0",
+			"mthread,relay-host mcp:launch:def,0",
 			"help[1]:",
 		].join("\n");
 		expect(parseManaged(out)).toEqual([
 			{ host: "mac", id: "thread:subagent:abc", usd: 2.5 },
-			{ host: "omar", id: "mcp:launch:def", usd: 0 },
+			{ host: "relay-host", id: "mcp:launch:def", usd: 0 },
 		]);
 	});
 });

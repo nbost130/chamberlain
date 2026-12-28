@@ -22,7 +22,7 @@ describe("the old call, read through the registry", () => {
 			server: "mac",
 			kind: "needs_input",
 			threadId: THREAD,
-			title: "Fix the login bug at /home/nbost/x",
+			title: "Fix the login bug at /home/user/x",
 			idle: true,
 		});
 		log("delivered", {
@@ -46,7 +46,7 @@ describe("the old call, read through the registry", () => {
 		// The old table keeps its line exactly as before.
 		const old = store.events.query();
 		expect(old.map((e) => e.event)).toEqual(["fire", "delivered"]);
-		expect(old[0]).toMatchObject({ title: "Fix the login bug at /home/nbost/x", threadId: THREAD });
+		expect(old[0]).toMatchObject({ title: "Fix the login bug at /home/user/x", threadId: THREAD });
 		store.close();
 	});
 
@@ -151,12 +151,12 @@ describe("log.change: one row per outage", () => {
 	test("two servers have separate outages", () => {
 		const store = memStore();
 		const obs = obsFor(store);
-		obs.allow("server", ["mac", "omar"]);
+		obs.allow("server", ["mac", "relay-host"]);
 		const log = logFor(store);
 		log("session-error", { server: "mac", error: "x" });
-		log("session-error", { server: "omar", error: "x" });
+		log("session-error", { server: "relay-host", error: "x" });
 		log("session-error", { server: "mac", error: "x" });
-		expect(dataOf(obs, "server.state").map((d) => d.name)).toEqual(["mac", "omar"]);
+		expect(dataOf(obs, "server.state").map((d) => d.name)).toEqual(["mac", "relay-host"]);
 		store.close();
 	});
 });

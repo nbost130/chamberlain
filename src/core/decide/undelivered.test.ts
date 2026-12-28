@@ -1,6 +1,6 @@
 /**
  * D: undelivered message — short completed run, executedModel null, trailing user/agent message with no assistant reply.
- * Fixture shaped like Pilot B on Omar at 23:55 / 04:41 / 12:34 (2026-11-15).
+ * Fixture shaped like Pilot B on relay-host at 23:55 / 04:41 / 12:34 (2026-11-15).
  */
 import { describe, expect, test } from "bun:test";
 import { memStore } from "../../testing/store.ts";
@@ -92,7 +92,7 @@ describe("D: through the item system", () => {
 		const store = memStore();
 		const hits = [
 			{
-				server: "omar",
+				server: "relay-host",
 				threadId: "mcp:launch:bcdef802",
 				title: "Pilot B",
 				runId: B_RUN.id!,
@@ -109,7 +109,7 @@ describe("D: through the item system", () => {
 		);
 		expect(first.notified).toHaveLength(1);
 		expect(String(first.notified[0]!.payload.text)).toBe(
-			undeliveredText("omar", "mcp:launch:bcdef802", "Pilot B", B_RUN.id!),
+			undeliveredText("relay-host", "mcp:launch:bcdef802", "Pilot B", B_RUN.id!),
 		);
 		expect(String(first.notified[0]!.payload.text)).toContain("message delivered but the model never ran; resend");
 		const again = await runSource(

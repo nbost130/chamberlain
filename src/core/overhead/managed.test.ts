@@ -16,7 +16,7 @@ const find = (events: object[], members: { thread?: string; queuedAt: number }[]
 
 describe("which threads are managed", () => {
 	test("a thread Chamberlain fired a wake for in the window, with the server the event named", () => {
-		expect(find([ev("t1", { server: "omar" })])).toEqual([{ id: "t1", server: "omar" }]);
+		expect(find([ev("t1", { server: "relay-host" })])).toEqual([{ id: "t1", server: "relay-host" }]);
 	});
 
 	test("a thread named by a wake or report queued in the window, with no server", () => {
@@ -52,16 +52,16 @@ describe("which threads are managed", () => {
 describe("joining the managed threads to the spend of their sessions", () => {
 	const threads = [
 		{ id: "a", server: "mac" },
-		{ id: "b", server: "mithrandir" },
+		{ id: "b", server: "build-host" },
 		{ id: "c" },
-		{ id: "d", server: "omar" },
+		{ id: "d", server: "relay-host" },
 	];
 
 	test("a thread with a session row is mapped, whatever it spent; one with none is unmapped; coverage is mapped over managed", () => {
 		const r = joinManaged(threads, [
 			{ id: "a", host: "mac", usd: 10 },
-			{ id: "b", host: "mithrandir", usd: 0 },
-			{ id: "c", host: "omar", usd: 5 },
+			{ id: "b", host: "build-host", usd: 0 },
+			{ id: "c", host: "relay-host", usd: 5 },
 		]);
 		expect([r.threads, r.mapped, r.unmapped]).toEqual([4, 3, 1]);
 		expect(r.coverage).toBeCloseTo(0.75, 9);
@@ -77,10 +77,10 @@ describe("joining the managed threads to the spend of their sessions", () => {
 	test("hosts: the server a fire named, else the host of the thread's sessions, else unknown; each with mapped over managed", () => {
 		const r = joinManaged(threads, [
 			{ id: "a", host: "mac", usd: 1 },
-			{ id: "c", host: "omar", usd: 1 },
+			{ id: "c", host: "relay-host", usd: 1 },
 		]);
 		const by = Object.fromEntries(r.byHost.map((h) => [h.host, `${h.mapped}/${h.managed}`]));
-		expect(by).toEqual({ mac: "1/1", mithrandir: "0/1", omar: "1/2" });
+		expect(by).toEqual({ mac: "1/1", "build-host": "0/1", "relay-host": "1/2" });
 		expect(joinManaged([{ id: "z" }], []).byHost).toEqual([{ host: "unknown", managed: 1, mapped: 0 }]);
 	});
 

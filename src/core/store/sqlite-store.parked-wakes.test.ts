@@ -11,7 +11,7 @@ const parked = (id: string, releaseAt: number): HeldItem => ({
 	kind: "needs_input",
 	thread: "t1",
 	rights: [{ hash: "h1", at: "2026-11-18T12:00:00.000Z" }],
-	parked: { releaseAt, lastWriteAt: 900, server: "mithrandir", requestIds: ["r1", "r2"] },
+	parked: { releaseAt, lastWriteAt: 900, server: "build-host", requestIds: ["r1", "r2"] },
 });
 const news = (id: string): HeldItem => ({
 	deliveryId: id,
@@ -30,7 +30,7 @@ describe("parked wakes", () => {
 		expect(s.wakes.held(null).map((h) => h.deliveryId)).toEqual(["n1"]);
 		const p = s.wakes.parked();
 		expect(p.map((h) => h.deliveryId)).toEqual(["p1"]);
-		expect(p[0]!.parked).toEqual({ releaseAt: 5000, lastWriteAt: 900, server: "mithrandir", requestIds: ["r1", "r2"] });
+		expect(p[0]!.parked).toEqual({ releaseAt: 5000, lastWriteAt: 900, server: "build-host", requestIds: ["r1", "r2"] });
 		expect(p[0]!.rights).toEqual([{ hash: "h1", at: "2026-11-18T12:00:00.000Z" }]);
 	});
 
@@ -80,7 +80,7 @@ describe("parked wakes", () => {
 		expect(s.wakes.held()).toEqual([]);
 		const p = s.wakes.parked();
 		expect(p.map((h) => h.deliveryId)).toEqual(["p1"]);
-		expect(p[0]!.parked).toMatchObject({ releaseAt: 0, requestIds: ["r1", "r2"], server: "mithrandir" });
+		expect(p[0]!.parked).toMatchObject({ releaseAt: 0, requestIds: ["r1", "r2"], server: "build-host" });
 	});
 
 	test("dropParked removes a parked card and nothing else", () => {

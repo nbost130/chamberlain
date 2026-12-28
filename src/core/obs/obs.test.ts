@@ -231,7 +231,7 @@ describe("the file", () => {
 	});
 
 	test("host is a lowercase label: the machine's name, cleaned", () => {
-		expect(hostName({ CHAMBERLAIN_HOST: "Nathans-MacBook Air.local" })).toBe("nathans-macbook-air-local");
+		expect(hostName({ CHAMBERLAIN_HOST: "Alices-MacBook Air.local" })).toBe("alices-macbook-air-local");
 		expect(hostName({ CHAMBERLAIN_HOST: "" })).toMatch(/^[a-z0-9-]{1,32}$/);
 	});
 });
