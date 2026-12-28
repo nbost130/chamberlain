@@ -32,6 +32,9 @@ export function countingReceipt(store: Store, outboxId: number): boolean {
 /** How far before a switch a retired Steward's run must have completed for a late-found receipt to count. */
 export const RECEIPT_CLOCK_MARGIN_MS = 60_000;
 
+/** Maximum nesting of replay envelopes checked for discharge, including during retention. */
+export const MAX_DISCHARGE_DEPTH = 3;
+
 /** True when this outbox id needs nothing more by its own ledger row: a receipt that counts, or it expired (steward-transfer-set.ts). */
 const settles = (store: Store, outboxId: number): boolean =>
 	store.steward.ledger(outboxId)?.expiredAt !== undefined || countingReceipt(store, outboxId);
@@ -62,7 +65,7 @@ export function isDischarged(store: Store, rootOutboxId: number, depth = 0): boo
 	for (const { envelopeId } of descendantItems(store, rootOutboxId)) {
 		if (envelopeId !== undefined && settles(store, envelopeId)) return true;
 	}
-	return depth < 3 && envelopeOfDischarged(store, row.members, depth);
+	return depth < MAX_DISCHARGE_DEPTH && envelopeOfDischarged(store, row.members, depth);
 }
 
 /** Whether every member is a transfer item whose root is discharged (so the envelope that carried them needs no replay). */
