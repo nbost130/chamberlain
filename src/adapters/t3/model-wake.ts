@@ -39,17 +39,17 @@ async function prepareOrThrow(
 }
 
 export function modelWake(wake: WakeTransport, conf: string, role: ThreadKey, checks: Checks = {}) {
-	// The relay serializes preparation, rendering and sending. Associate the selection with the row it prepared.
-	let prepared: { id: string; driver?: string } | undefined;
+	// The relay serializes these sends. A standalone rights wake can prepare the same recipient again
+	// before the original wake goes out, so keep the latest confirmed driver for this transport.
+	let driver: string | undefined;
 	return Object.assign(wake, {
-		preparedDriver: (id: string) => (prepared?.id === id ? prepared.driver : undefined),
-		prepare: async (threadId?: string, target?: string, deliveryId?: string): Promise<PrepareResult> => {
-			prepared = undefined;
+		preparedDriver: () => driver,
+		prepare: async (threadId?: string, target?: string): Promise<PrepareResult> => {
 			if (!target) return preparationFailed("config");
 			try {
 				const result = await prepareOrThrow({ conf, role, checks }, threadId, target);
 				if (!result.ok) return result;
-				if (deliveryId) prepared = { id: deliveryId, driver: result.driver };
+				driver = result.driver;
 				return { ok: true };
 			} catch (error) {
 				const failure = preflightFailure(error);

@@ -153,6 +153,7 @@ test("hand-off wording follows the prepared provider for webhooks and new fresh 
 	const claude = handoffWake(t3HandoffInstruction("claudeAgent"), "report");
 	expect(Buffer.byteLength(neutral)).toBe(Buffer.byteLength(claude));
 	expect(await wake.prepare?.(undefined, url, id)).toEqual({ ok: true });
+	expect(await wake.prepare?.(undefined, url, "rights:prerequisite")).toEqual({ ok: true });
 	await wake.send(id, neutral);
 	expect(delivered).toBe(claude);
 	expect(wake.render?.(neutral, id)).toBe(claude);

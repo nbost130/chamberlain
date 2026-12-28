@@ -20,12 +20,12 @@ const neutralHandoff = handoffWake(t3HandoffInstruction(undefined), "");
 const claudeHandoff = handoffWake(t3HandoffInstruction("claudeAgent"), "");
 
 /** Render after model preflight, and preserve the exact text of a fresh command once the relay freezes it. */
-export function withHandoffWording(wake: WakeTransport, driver: (id: string) => string | undefined): WakeTransport {
+export function withHandoffWording(wake: WakeTransport, driver: () => string | undefined): WakeTransport {
 	const send = wake.send.bind(wake);
 	const render = wake.render?.bind(wake);
 	const worded = (message: string, id: string) => {
 		if (!id.startsWith(handoffDeliveryId(""))) return message;
-		return driver(id) === "claudeAgent"
+		return driver() === "claudeAgent"
 			? message.replaceAll(neutralHandoff, claudeHandoff)
 			: message.replaceAll(claudeHandoff, neutralHandoff);
 	};
