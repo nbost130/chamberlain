@@ -51,6 +51,7 @@ export function modelServer() {
 		primaryModel: "chosen-model",
 		backupAvailable: false,
 		backupModel: "backup-model",
+		failDeletes: [] as string[],
 		legacyCatalogHangs: false,
 		malformedCatalog: false,
 		emptyCatalog: false,
@@ -99,6 +100,20 @@ export function modelServer() {
 				if (r.tag === "scheduledTasks.subscribe") {
 					ws.send(JSON.stringify({ _tag: "Chunk", requestId: r.id, values: [{ tasks }] }));
 					return;
+				}
+				if (r.tag === "scheduledTasks.delete") {
+					if (state.failDeletes.includes(r.payload.id)) {
+						ws.send(
+							JSON.stringify({
+								_tag: "Exit",
+								requestId: r.id,
+								exit: { _tag: "Failure", cause: `could not delete ${r.payload.id}` },
+							}),
+						);
+						return;
+					}
+					const i = tasks.findIndex((t) => t.id === r.payload.id);
+					if (i >= 0) tasks.splice(i, 1);
 				}
 				if (r.tag === "server.getConfig" && state.legacyCatalogHangs) return;
 				if (r.tag === "server.getConfig" || r.tag === "subscribeServerConfig")
