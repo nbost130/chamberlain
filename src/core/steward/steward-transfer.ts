@@ -10,8 +10,14 @@ import type { Store } from "../store/store.ts";
 import type { HeldItem, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
 import { isDischarged } from "./steward-discharge.ts";
 import { stripTransferHeader, type TransferHeaderInput, transferMessage } from "./steward-header.ts";
+import {
+	findOversizedExisting,
+	remediateOversizedExisting,
+	splitOversizedParts,
+	type TransferRootInfo,
+} from "./steward-transfer-remediate.ts";
 import { DEFAULT_TRANSFER_MAX_AGE_MS, expireTransferSet, transferSet } from "./steward-transfer-set.ts";
-import { splitDigestChunks, transferMemberRoots } from "./steward-transfer-split.ts";
+import { type SplitPart, transferMemberRoots } from "./steward-transfer-split.ts";
 import {
 	exceedsEncodedCap,
 	type StewardTransfer,
@@ -26,10 +32,7 @@ const pointerStamp = (): RightsStamp[] => [{ hash: "" }];
 
 type HoldTransferOpts = { fromGen: number; origOutboxId: number; adoption?: boolean; fromThread?: string };
 
-function rootOf(
-	store: Store,
-	orig: OutboxRow,
-): { rootOutboxId: number; rootDeliveryId: string; payload: OutboxRow; stripHeader: boolean } {
+function rootOf(store: Store, orig: OutboxRow): TransferRootInfo {
 	// Preserve the original root across re-transfers so a descendant receipt closes ancestors (M1 / J2 / J3),
 	// and re-wrap the root payload once rather than stacking headers across repeated switches.
 	// A split part carries only a subset of its original digest: keep its own body (stripped of its prior
@@ -50,7 +53,7 @@ function rootOf(
 function writeTransferParts(
 	store: Store,
 	meta: { fromGen: number; origOutboxId: number; rootOutboxId: number },
-	parts: readonly { itemId: string; message: string }[],
+	parts: readonly SplitPart[],
 	now: number,
 ): string | undefined {
 	const first = parts[0];
@@ -78,42 +81,36 @@ function writeTransferParts(
 	});
 }
 
-function splitOversizedTransfer(
-	store: Store,
-	o: HoldTransferOpts,
-	info: { payload: OutboxRow; rootOutboxId: number; header: TransferHeaderInput },
-	now: number,
-): string | undefined {
-	if (info.payload.members.length < 2) return undefined;
-	const memberRoots = transferMemberRoots(store, info.payload);
-	if (memberRoots) {
-		let first: string | undefined;
-		for (const memberRootId of memberRoots) {
-			if (memberRootId === o.origOutboxId || isDischarged(store, memberRootId)) continue;
-			const heldId = holdTransferItem(store, { ...o, origOutboxId: memberRootId }, now);
-			first ??= heldId;
-		}
-		return first;
+function holdMemberRoots(store: Store, o: HoldTransferOpts, roots: readonly number[], now: number): string | undefined {
+	let first: string | undefined;
+	for (const memberRootId of roots) {
+		if (memberRootId === o.origOutboxId || isDischarged(store, memberRootId)) continue;
+		const heldId = holdTransferItem(store, { ...o, origOutboxId: memberRootId }, now);
+		first ??= heldId;
 	}
-	const parts = splitDigestChunks({
-		orig: info.payload,
-		origId: o.origOutboxId,
-		header: info.header,
-		fromGen: o.fromGen,
-	});
-	if (!parts) return undefined;
-	return writeTransferParts(
-		store,
-		{ fromGen: o.fromGen, origOutboxId: o.origOutboxId, rootOutboxId: info.rootOutboxId },
-		parts,
-		now,
-	);
+	return first;
 }
 
-/** Create transfer item(s) + hold them, in one transaction. Splits oversized multi-item digests under the 24KB bound. Idempotent. */
+/** Create transfer item(s) + hold them, in one transaction. Splits oversized payloads under the 24KB bound. Idempotent. */
 export function holdTransferItem(store: Store, o: HoldTransferOpts, now = Date.now()): string | undefined {
-	const firstExisting = store.steward.transferItemsForOrig(o.fromGen, o.origOutboxId)[0];
-	if (firstExisting) return firstExisting.itemId;
+	const existing = store.steward.transferItemsForOrig(o.fromGen, o.origOutboxId);
+	if (existing.length) {
+		const oversized = findOversizedExisting(store, existing);
+		if (!oversized.length) return existing[0]?.itemId;
+		return remediateOversizedExisting(
+			store,
+			{
+				...o,
+				now,
+				rootOf: (orig) => rootOf(store, orig),
+				writeParts: (rootOutboxId, parts) =>
+					writeTransferParts(store, { fromGen: o.fromGen, origOutboxId: o.origOutboxId, rootOutboxId }, parts, now),
+				holdMemberRoots: (roots) => holdMemberRoots(store, o, roots, now),
+			},
+			existing,
+			oversized,
+		);
+	}
 	const orig = store.wakes.byId(o.origOutboxId);
 	if (!orig) return undefined;
 	const { rootOutboxId, rootDeliveryId, payload, stripHeader } = rootOf(store, orig);
@@ -128,9 +125,11 @@ export function holdTransferItem(store: Store, o: HoldTransferOpts, now = Date.n
 	const body = stripHeader ? stripTransferHeader(payload.message) : payload.message;
 	const message = transferMessage(header, body);
 	if (exceedsEncodedCap(message, itemId)) {
-		const split = splitOversizedTransfer(store, o, { payload, rootOutboxId, header }, now);
-		if (split !== undefined) return split;
-		if (transferMemberRoots(store, payload)?.every((id) => isDischarged(store, id))) return undefined;
+		const memberRoots = transferMemberRoots(store, payload);
+		if (memberRoots) return holdMemberRoots(store, o, memberRoots, now);
+		const parts = splitOversizedParts(payload, body, { origId: o.origOutboxId, header, fromGen: o.fromGen });
+		if (parts?.length)
+			return writeTransferParts(store, { fromGen: o.fromGen, origOutboxId: o.origOutboxId, rootOutboxId }, parts, now);
 	}
 	return writeTransferParts(
 		store,
