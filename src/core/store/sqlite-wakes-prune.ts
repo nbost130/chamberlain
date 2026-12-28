@@ -1,7 +1,7 @@
 /** Retention pruning for the wake outbox: in-transaction graph walk matching `isDischarged` in steward-discharge.ts. */
 
 import { RECEIPT_CLOCK_MARGIN_MS } from "../steward/steward-discharge.ts";
-import type { Db } from "./sqlite-db.ts";
+import type { Db, Row } from "./sqlite-db.ts";
 
 type Candidate = { id: number; receiver: string | null; status: string };
 type TransferCutoff = { receiptHw: number; openedAt: number };
@@ -19,6 +19,19 @@ type PruneGraph = {
 
 const MAX_DISCHARGE_DEPTH = 3;
 const DELETE_CHUNK_SIZE = 500;
+
+const LIVE_MEMBER_ITEMS_SQL = `SELECT ti.item_id, ti.orig_outbox_id, ti.root_outbox_id, m.outbox_id AS env_id
+	FROM outbox_members m
+	CROSS JOIN transfer_items ti ON ti.item_id = m.delivery_id`;
+
+const LIVE_OUTBOX_ITEMS_SQL = `SELECT ti.item_id, ti.orig_outbox_id, ti.root_outbox_id, o.id AS env_id
+	FROM outbox o
+	CROSS JOIN transfer_items ti ON ti.item_id = o.delivery_id`;
+
+const OPEN_TRANSFER_ROOTS_SQL = `SELECT ti.root_outbox_id
+	FROM steward_transfers t
+	CROSS JOIN transfer_items ti ON ti.from_gen = t.from_gen
+	WHERE t.closed_at IS NULL`;
 
 function pushEdge(edges: Map<number, number[]>, from: number, to: number): void {
 	const list = edges.get(from);
@@ -46,51 +59,44 @@ function reachable(seeds: Iterable<number>, edges: Map<number, number[]>): Set<n
 
 function loadOutboxMaps(c: Db) {
 	const liveOutboxIds = new Set<number>();
-	const envelopeByDeliveryId = new Map<string, number>();
-	for (const r of c.all("SELECT id, delivery_id FROM outbox")) {
-		const id = r.id as number;
-		liveOutboxIds.add(id);
-		envelopeByDeliveryId.set(r.delivery_id as string, id);
-	}
+	for (const r of c.all("SELECT id FROM outbox")) liveOutboxIds.add(r.id as number);
 	const membersByOutboxId = new Map<number, string[]>();
 	for (const r of c.all("SELECT delivery_id, outbox_id FROM outbox_members")) {
-		const deliveryId = r.delivery_id as string;
 		const outboxId = r.outbox_id as number;
-		envelopeByDeliveryId.set(deliveryId, outboxId);
 		const list = membersByOutboxId.get(outboxId);
-		if (list) list.push(deliveryId);
-		else membersByOutboxId.set(outboxId, [deliveryId]);
+		if (list) list.push(r.delivery_id as string);
+		else membersByOutboxId.set(outboxId, [r.delivery_id as string]);
 	}
-	return { liveOutboxIds, envelopeByDeliveryId, membersByOutboxId };
+	return { liveOutboxIds, membersByOutboxId };
 }
 
-function loadTransferGraph(c: Db, envelopeByDeliveryId: Map<string, number>) {
+function loadTransferGraph(c: Db) {
 	const transfers = new Map<number, TransferCutoff>();
-	const openTransferGens = new Set<number>();
-	for (const r of c.all("SELECT from_gen, receipt_hw, opened_at, closed_at FROM steward_transfers")) {
-		const fromGen = r.from_gen as number;
-		transfers.set(fromGen, { receiptHw: r.receipt_hw as number, openedAt: r.opened_at as number });
-		if (r.closed_at === null) openTransferGens.add(fromGen);
+	for (const r of c.all("SELECT from_gen, receipt_hw, opened_at FROM steward_transfers")) {
+		transfers.set(r.from_gen as number, { receiptHw: r.receipt_hw as number, openedAt: r.opened_at as number });
 	}
 	const openRoots = new Set<number>();
+	for (const r of c.all(OPEN_TRANSFER_ROOTS_SQL)) openRoots.add(r.root_outbox_id as number);
+
 	const transferRootByItemId = new Map<string, number>();
 	const descendantsOf = new Map<number, number[]>();
 	const ancestorsOf = new Map<number, number[]>();
-	for (const r of c.all("SELECT item_id, from_gen, orig_outbox_id, root_outbox_id FROM transfer_items")) {
+	const addLiveItem = (r: Row) => {
 		const itemId = r.item_id as string;
+		if (transferRootByItemId.has(itemId)) return;
 		const origId = r.orig_outbox_id as number;
 		const rootId = r.root_outbox_id as number;
+		const envId = r.env_id as number;
 		transferRootByItemId.set(itemId, rootId);
-		if (openTransferGens.has(r.from_gen as number)) openRoots.add(rootId);
-		const envId = envelopeByDeliveryId.get(itemId);
-		if (envId === undefined) continue;
 		pushEdge(descendantsOf, rootId, envId);
 		pushEdge(ancestorsOf, envId, rootId);
 		if (origId !== rootId) {
 			pushEdge(descendantsOf, origId, envId);
 			pushEdge(ancestorsOf, envId, origId);
 		}
-	}
+	};
+	for (const r of c.all(LIVE_MEMBER_ITEMS_SQL)) addLiveItem(r);
+	for (const r of c.all(LIVE_OUTBOX_ITEMS_SQL)) addLiveItem(r);
 	return { transfers, openRoots, transferRootByItemId, descendantsOf, ancestorsOf };
 }
 
@@ -119,11 +125,8 @@ function loadSettled(c: Db, liveOutboxIds: Set<number>, transfers: Map<number, T
 }
 
 function loadPruneGraph(c: Db): PruneGraph {
-	const { liveOutboxIds, envelopeByDeliveryId, membersByOutboxId } = loadOutboxMaps(c);
-	const { transfers, openRoots, transferRootByItemId, descendantsOf, ancestorsOf } = loadTransferGraph(
-		c,
-		envelopeByDeliveryId,
-	);
+	const { liveOutboxIds, membersByOutboxId } = loadOutboxMaps(c);
+	const { transfers, openRoots, transferRootByItemId, descendantsOf, ancestorsOf } = loadTransferGraph(c);
 	const { ledger, directSettled } = loadSettled(c, liveOutboxIds, transfers);
 	const claimSeeds = c
 		.all(
@@ -203,17 +206,13 @@ export function pruneWakes(c: Db, before: number): number {
 			"SELECT id, receiver, status FROM outbox WHERE status IN ('delivered', 'cancelled') AND finished_at < ?",
 			before,
 		) as Candidate[];
-		if (!candidates.length) return 0;
-
-		const graph = loadPruneGraph(c);
-		const isDischarged = makeIsDischarged(graph);
-		const eligible: number[] = [];
-		for (const row of candidates) {
-			if (isPrunable(row, graph, isDischarged)) eligible.push(row.id);
+		let deleted = 0;
+		if (candidates.length) {
+			const graph = loadPruneGraph(c);
+			const isDischarged = makeIsDischarged(graph);
+			const eligible = candidates.filter((row) => isPrunable(row, graph, isDischarged)).map((row) => row.id);
+			if (eligible.length) deleted = deleteOutboxIds(c, eligible);
 		}
-		if (!eligible.length) return 0;
-
-		const deleted = deleteOutboxIds(c, eligible);
 		c.run("DELETE FROM steward_receipts WHERE outbox_id NOT IN (SELECT id FROM outbox)");
 		return deleted;
 	});

@@ -3,6 +3,9 @@ import { describe, expect, test } from "bun:test";
 import { useStewardSwitchFixtures } from "../../testing/steward-switch-fixtures.ts";
 import { isDischarged } from "../steward/steward-discharge.ts";
 import { transferPass } from "../steward/steward-transfer.ts";
+import { openDatabase, queries } from "./database.ts";
+import { MIGRATIONS } from "./migrations.ts";
+import { pruneWakes } from "./sqlite-wakes-prune.ts";
 
 const { switchWorld } = useStewardSwitchFixtures();
 const HOUR = 3600_000;
@@ -96,5 +99,85 @@ describe("pruneWakes graph walk invariants", () => {
 		expect(s.wakes.rows("all")).toEqual([]);
 		expect(s.steward.receiptFor(ids[0]!)).toBeUndefined();
 		expect(s.steward.receiptFor(ids[1099]!)).toBeUndefined();
+	});
+
+	test("idle prune (zero candidates or zero eligible) cleans orphan receipts so reused rowids stay unhandled", () => {
+		const { s, land } = switchWorld(T0);
+		const first = land("old-wake", T0);
+		s.steward.expireDelivery(first, T0 + 1);
+		expect(s.wakes.prune(T0 + HOUR)).toBe(1);
+		expect(s.wakes.rows("all")).toEqual([]);
+
+		// Path A: late receipt arrives for pruned rowid, then idle prune runs with zero candidates.
+		s.steward.insertReceipt({ outboxId: first, kind: "t3-run", runId: "late-a", thread: "g1", recordedAt: T0 });
+		expect(s.steward.receiptFor(first)).toBeDefined();
+		expect(s.wakes.prune(T0 + 2 * HOUR)).toBe(0);
+		expect(s.steward.receiptFor(first)).toBeUndefined();
+
+		// New wake reuses rowid `first`; it has no receipt and must survive prune.
+		const reused = land("new-wake", T0 + 2 * HOUR);
+		expect(reused).toBe(first);
+		expect(s.steward.receiptFor(reused)).toBeUndefined();
+		expect(isDischarged(s, reused)).toBe(false);
+		expect(s.wakes.prune(T0 + 10 * HOUR)).toBe(0);
+		expect(s.wakes.byId(reused)).toBeDefined();
+
+		// Path B: candidates exist (reused is aged & unsettled -> eligible is empty), orphan receipt for another missing id.
+		const ghostId = reused + 99;
+		s.steward.insertReceipt({ outboxId: ghostId, kind: "t3-run", runId: "late-b", thread: "g1", recordedAt: T0 });
+		expect(s.wakes.prune(T0 + 10 * HOUR)).toBe(0);
+		expect(s.steward.receiptFor(ghostId)).toBeUndefined();
+		expect(s.wakes.byId(reused)).toBeDefined();
+	});
+
+	test("closed historical transfer_items without live envelopes are not materialized", () => {
+		const db = openDatabase(":memory:", {}, { migrations: MIGRATIONS, tooNew: () => Error("too new") });
+		const base = queries(db);
+		const CLOSED_COUNT = 2000;
+		base.tx(() => {
+			// Seed closed transfer (gen 1 -> 2) with 2,000 historical items whose envelopes are gone, plus 1 open transfer.
+			base.run(
+				"INSERT INTO steward_transfers (from_gen, to_gen, receipt_hw, notice_id, opened_at, sealed_at, closed_at) VALUES (1, 2, 0, 'n1', ?, ?, ?)",
+				T0,
+				T0,
+				T0 + 1,
+			);
+			base.run(
+				"INSERT INTO steward_transfers (from_gen, to_gen, receipt_hw, notice_id, opened_at, sealed_at, closed_at) VALUES (2, 3, 0, 'n2', ?, NULL, NULL)",
+				T0 + 2,
+			);
+			for (let i = 1; i <= CLOSED_COUNT; i++) {
+				base.run(
+					"INSERT INTO transfer_items (item_id, from_gen, orig_outbox_id, root_outbox_id) VALUES (?, 1, ?, ?)",
+					`transfer:${i}:g1`,
+					i,
+					i,
+				);
+			}
+			// One aged unsettled candidate + one open-transfer item pointing to it.
+			base.run(
+				"INSERT INTO outbox (id, delivery_id, message, created_at, status, finished_at) VALUES (9001, 'aged-1', 'm', ?, 'delivered', ?)",
+				T0,
+				T0,
+			);
+			base.run("INSERT INTO outbox_members (delivery_id, outbox_id, queued_at) VALUES ('aged-1', 9001, ?)", T0);
+			base.run("INSERT INTO steward_deliveries (outbox_id, gen, origin) VALUES (9001, 2, 'live')");
+			base.run(
+				"INSERT INTO transfer_items (item_id, from_gen, orig_outbox_id, root_outbox_id) VALUES ('transfer:9001:g2', 2, 9001, 9001)",
+			);
+		});
+
+		let transferItemRowsLoaded = 0;
+		const spy = {
+			...base,
+			all: (sql: string, ...p: unknown[]) => {
+				const rows = base.all(sql, ...p);
+				if (sql.includes("transfer_items")) transferItemRowsLoaded += rows.length;
+				return rows;
+			},
+		};
+		expect(pruneWakes(spy, T0 + HOUR)).toBe(0);
+		expect(transferItemRowsLoaded).toBe(1);
+		db.close();
 	});
 });
