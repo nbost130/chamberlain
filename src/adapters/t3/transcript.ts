@@ -86,7 +86,7 @@ function parseCandidate(
 function recentCandidates(o: { dbPath: string; thread: string; current: string; claudeDir: string }): Candidate[] {
 	const db = new Database(o.dbPath, { readonly: true });
 	const candidates: Candidate[] = [];
-	const seen = new Set<string>();
+	const seenPaths = new Set<string>();
 	try {
 		const rows = db.query<{ payload_json: string; session_json: string }, [string]>(
 			`select p.payload_json, s.payload_json as session_json from orchestration_v2_projection_provider_threads p
@@ -95,8 +95,8 @@ function recentCandidates(o: { dbPath: string; thread: string; current: string; 
 		);
 		for (const row of rows.iterate(o.thread)) {
 			const candidate = parseCandidate(row, o.current, o.claudeDir);
-			if (!candidate || seen.has(candidate.session)) continue;
-			seen.add(candidate.session);
+			if (!candidate || seenPaths.has(candidate.path)) continue;
+			seenPaths.add(candidate.path);
 			candidates.push(candidate);
 			if (candidates.length >= CANDIDATE_WINDOW) break;
 		}
@@ -106,11 +106,26 @@ function recentCandidates(o: { dbPath: string; thread: string; current: string; 
 	return candidates;
 }
 
+function nextBatch(
+	candidates: Candidate[],
+	start: number,
+	found: ReadonlyMap<string, unknown>,
+): { batch: Candidate[]; next: number } {
+	const batch: Candidate[] = [];
+	let next = start;
+	while (next < candidates.length && batch.length < EARLIER_SESSIONS) {
+		const candidate = candidates[next++];
+		if (candidate && !found.has(candidate.session)) batch.push(candidate);
+	}
+	return { batch, next };
+}
+
 /**
  * The Steward thread's other Claude Code sessions whose transcript is on disk, newest first by the file's last write. A wake that starts a
  * fresh-context session makes a new provider thread under the same T3 thread, so these are the earlier stretches of the same Steward.
  * Rows are ordered by the projection's `updated_at` and probed in bounded parallel batches so a long-lived Steward does not stat every
- * historical provider thread on each measurement.
+ * historical provider thread on each measurement. Identical file paths are deduplicated before probing; a session ID is marked seen only
+ * after a readable transcript is found, so a newer row with a missing file does not hide an older readable transcript under another cwd.
  */
 async function earlierSessions(o: {
 	dbPath: string;
@@ -120,9 +135,12 @@ async function earlierSessions(o: {
 	statFile: StatFile;
 }): Promise<Candidate[]> {
 	const candidates = recentCandidates(o);
-	const found: (Candidate & { written: number })[] = [];
-	for (let i = 0; i < candidates.length && found.length < EARLIER_SESSIONS; i += EARLIER_SESSIONS) {
-		const batch = candidates.slice(i, i + EARLIER_SESSIONS);
+	const found = new Map<string, Candidate & { written: number }>();
+	let cursor = 0;
+	while (cursor < candidates.length && found.size < EARLIER_SESSIONS) {
+		const { batch, next } = nextBatch(candidates, cursor, found);
+		cursor = next;
+		if (!batch.length) break;
 		const results = await Promise.all(
 			batch.map((c) =>
 				o.statFile(c.path).then(
@@ -131,9 +149,9 @@ async function earlierSessions(o: {
 				),
 			),
 		);
-		for (const item of results) if (item) found.push(item);
+		for (const item of results) if (item && !found.has(item.session)) found.set(item.session, item);
 	}
-	return found
+	return [...found.values()]
 		.sort((a, b) => b.written - a.written)
 		.slice(0, EARLIER_SESSIONS)
 		.map(({ path, session }) => ({ path, session }));
