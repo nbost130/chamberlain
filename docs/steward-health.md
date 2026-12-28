@@ -8,9 +8,12 @@ asking the operator once per session through the decision queue.
 
 ## What it reads
 
-- The context guard uses the newest turn of the active provider thread. While a turn runs, the hourly report can cite
-  the last exact reading on the same provider thread and its sample time. That older size cannot trigger compaction or
-  resolve the outcome of a compaction. The Antigravity adapter can also read its native conversation database.
+- The context guard uses the newest turn of the active provider thread. During an Antigravity turn, it can read the
+  latest native request if the conversation database was written after the turn started. The report labels the reading
+  as taken during the running turn and shows its age based on the database or journal write time. The guard can queue
+  one Steward compaction behind the running turn. Compaction outcomes and missing readings still use completed turns.
+  If a fresh reading is unavailable during a turn, the report can cite the last exact sample from the same provider
+  thread. That older size is for display only.
 - T3's completed turn items supply thread rereads and completed compaction events. Self-transcript reads are available
   for Claude Code when its native session is identified. The optional native transcript still supplies history and format
   samples where available.

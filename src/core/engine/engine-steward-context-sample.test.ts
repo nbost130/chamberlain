@@ -1,9 +1,11 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { useCoreEngineFixtures } from "../../testing/core-engine-fixtures.ts";
 import { createFakeAdapter } from "../../testing/fake-adapter.ts";
-import { readHealth } from "../steward/steward-health.ts";
+import type { StewardProbe } from "../adapter/adapter-inspect.ts";
+import { parseContextGuard } from "../config/context-guard.ts";
+import { guardedHealth, readHealth } from "../steward/steward-health.ts";
 import { createEngine } from "./engine.ts";
-import { COMPACT_STATE_KEY } from "./engine-steward.ts";
+import { COMPACT_STATE_KEY, type CompactState } from "./engine-steward.ts";
 
 const { rig } = useCoreEngineFixtures(createEngine);
 const STEWARD = "steward-test";
@@ -11,6 +13,50 @@ const NOW = Date.parse("2030-01-01T12:00:00.000Z");
 const AT = new Date(NOW).toISOString();
 const MIN = 60_000;
 afterEach(() => setSystemTime());
+
+test("back-to-back running turns queue one compaction at the first exact sample over the line", async () => {
+	setSystemTime(NOW);
+	const adapter = createFakeAdapter({ capabilities: ["stewardProbe", "compact"] });
+	const r = rig({ adapter, steward: STEWARD, housekeeping: true, compactAt: 130_000 });
+	const running = (turn: number, tokens: number, compactions = 0): StewardProbe => ({
+		readable: true,
+		contextSession: "active-session",
+		contextPending: true,
+		contextTurn: turn,
+		completedTurn: turn - 1,
+		context: { tokens, source: "fixture", at: AT, beforeTurnEffects: true, midTurn: true },
+		unknownTurns: [turn],
+		compactions,
+		retryLostCompact: false,
+	});
+	adapter.probe = running(2, 125_000);
+	await r.engine.tick();
+	expect(adapter.compactions).toHaveLength(0);
+	setSystemTime(NOW + MIN);
+	adapter.probe = running(3, 150_000);
+	await r.engine.tick();
+	expect(adapter.compactions).toHaveLength(1);
+	const queued = r.store.state.get<CompactState>(COMPACT_STATE_KEY);
+	expect(queued).toMatchObject({ used: 150_000, cleared: false });
+	const health = await guardedHealth({ probe: adapter.probe, policy: parseContextGuard(undefined, 130_000) });
+	expect(health).toMatchObject({ contextMidTurn: true, verdict: "COMPACT" });
+	expect(health.report).toContain("sampled 60s ago during the running turn");
+
+	setSystemTime(NOW + 32 * MIN);
+	// No completion has been recorded for the accepted command. Even after it ages,
+	// the live request cannot mark it lost or queue a replacement.
+	adapter.probe = running(4, 155_000);
+	await r.engine.tick();
+	expect(r.store.state.get(COMPACT_STATE_KEY)).toEqual(queued);
+	// A request after the command ran still cannot determine whether it worked.
+	adapter.probe = { ...running(5, 90_000, 1), compactionTurn: 4 };
+	await r.engine.tick();
+	adapter.probe = { ...running(5, 155_000, 1), compactionTurn: 4 };
+	await r.engine.tick();
+	expect(r.store.state.get(COMPACT_STATE_KEY)).toEqual(queued);
+	expect(adapter.compactions).toHaveLength(1);
+	expect(r.store.state.get(`context-unknown:${STEWARD}`)).toBeUndefined();
+});
 
 test.each([
 	[365_000, 65_000],

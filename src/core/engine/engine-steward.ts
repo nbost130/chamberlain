@@ -133,6 +133,10 @@ async function sendCompact(c: CompactionDeps, id: string): Promise<"accepted" | 
 	return "refused";
 }
 
+function midTurnTokens({ context, contextPending }: StewardProbe): number | undefined {
+	return contextPending && context && "tokens" in context && context.midTurn ? context.tokens : undefined;
+}
+
 /** Request-input counts on the compaction turn cannot show the reset produced by that turn. */
 function contextAfterCompaction(p: StewardProbe): boolean {
 	if (p.contextPending) return false;
@@ -185,6 +189,8 @@ function judgeLast(
 	last: CompactState,
 	id: string,
 ): "pending" | "ineffective" | "lost" {
+	// A live request can trigger a new compaction but cannot judge one already sent.
+	if (midTurnTokens(p) !== undefined) return "pending";
 	const readable = p.compactions !== undefined && last.compactions !== undefined;
 	const ran = readable && (p.compactions as number) > (last.compactions as number);
 	const measured =
@@ -204,7 +210,7 @@ const mayResend = (p: StewardProbe, last: CompactState) => p.retryLostCompact !=
 
 /** Compacts the Steward `id` when its context has outgrown the limit, unless one went in the cooldown or the backend says one must not go now. */
 async function compactIfNeeded(c: CompactionDeps, st: CompactMemory, p: StewardProbe, id: string): Promise<void> {
-	const used = p.contextPending ? undefined : p.contextTokens;
+	const used = p.contextPending ? midTurnTokens(p) : p.contextTokens;
 	const last = lastCompaction(c, p, id);
 	const lost = last && !last.cleared ? last : undefined;
 	if (used === undefined) {
@@ -225,7 +231,7 @@ async function compactIfNeeded(c: CompactionDeps, st: CompactMemory, p: StewardP
 	c.log("fire", { server: "steward", kind: "compact", threadId: id, used });
 	if (c.dry) return;
 	// The request goes out through the relay, the only code that calls a transport. It is recorded only once T3 has accepted it.
-	await recordCompactAttempt(c, p, id, lost);
+	await recordCompactAttempt(c, { ...p, contextTokens: used }, id, lost);
 }
 
 async function recordCompactAttempt(c: CompactionDeps, p: StewardProbe, id: string, lost: CompactState | undefined) {

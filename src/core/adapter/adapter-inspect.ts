@@ -114,7 +114,7 @@ export type Inspector = {
 
 /** The newest exact context observation, or why the adapter cannot provide one. Token totals and earlier turns are not observations. */
 export type ContextReading =
-	| { tokens: number; window?: number; source: string; at: string; beforeTurnEffects?: true }
+	| { tokens: number; window?: number; source: string; at: string; beforeTurnEffects?: true; midTurn?: true }
 	| { unknown: string };
 
 /** What an adapter can tell about a guarded thread, read once a minute. */
@@ -137,7 +137,7 @@ export type StewardProbe = {
 	retryLostCompact?: boolean;
 	/** A stable identity for the active provider thread, for deduplicating hand-offs. */
 	contextSession?: string;
-	/** The Steward's context size in tokens, when known: the newest turn's, never an older sample. */
+	/** The newest turn's context size, when known. An exact mid-turn sample is carried only by context. */
 	contextTokens?: number;
 	/** The ordinal of the turn `contextTokens` was read from. */
 	contextTurn?: number;
