@@ -41,6 +41,7 @@ const STATIC: Record<string, string> = {
 	"/app.css": "text/css; charset=utf-8",
 	"/inline.js": "text/javascript; charset=utf-8",
 	"/open.js": "text/javascript; charset=utf-8",
+	"/theme.js": "text/javascript; charset=utf-8",
 };
 
 /** The page a browser without the key gets: static, and it says how to get one. */

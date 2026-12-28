@@ -21,11 +21,17 @@ describe("the Answer button is only a little bigger than the buttons beside it",
 			/@media \(pointer: coarse\) \{ \.mini \{ min-height: 40px; \} \.item-actions \.btn-answer, \.item-actions \.btn-ghost \{ min-height: 44px; \} \}/,
 		);
 	});
-	test("a phone gets the same one row: no rule hides the row's Answer or Not now, and no separate, larger answer bar is drawn", () => {
+	// Nathan, 2026-12-27 (#246), superseding the 2026-11-15 "same row on a phone" ruling: a phone answers from the dock (phone-dock.test.ts).
+	test("desktop keeps the one row; a phone hides it on the item screen and draws the dock in its place", () => {
 		expect(css).not.toMatch(/\.item-actions \.lead \{ display: none/);
-		expect(css).not.toContain("i-mbar");
-		const app = readFileSync(new URL("./static/app.js", import.meta.url), "utf8");
-		expect(app).not.toContain("i-mbar");
+		const phone = css.slice(css.indexOf("/* ---- theme switch, header health dot"));
+		expect(phone).toMatch(/\.dock, \.sheet-back, \.mtop \.more, \.rgrid \{ display: none; \}/);
+		expect(phone).toMatch(
+			/@media \(max-width: 760px\) \{[\s\S]*\.detail > fieldset\.answer, \.detail > \.item-actions, \.detail > \.snooze-panel \{ display: none; \}/,
+		);
+		expect(phone).toMatch(
+			/@media \(max-width: 760px\) \{[\s\S]*\.dock \{ display: flex;[^}]*position: sticky; bottom: 0;/,
+		);
 	});
 	test("[hidden] still hides a flex button and a flex stack, so Confirm and retire can disappear (#185)", () => {
 		expect(css).toMatch(/\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/);

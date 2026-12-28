@@ -1,0 +1,146 @@
+/**
+ * The phone's item screen (#246, Nathan 2026-12-27): the answers dock at the bottom, a tap is held five seconds with an Undo before it is sent,
+ * and leaving the page sends a held answer at once. Plus the Deepfield / Tokyo Night switch, saved per device and applied before the first paint
+ * (static/theme.js). The server's answer is unchanged: one POST, sent once.
+ */
+import { describe, expect, test } from "bun:test";
+import { phoneItem, phonePage, themeOnLoad } from "../testing/web-phone-dock-fixtures.ts";
+
+describe("the dock answers with one tap, held five seconds", () => {
+	test("one tap target per option, the recommended one marked, and the ruling as a switch", async () => {
+		const p = await phonePage([phoneItem()]);
+		const dock = p.app.innerHTML.slice(p.app.innerHTML.indexOf('<div class="dock"'));
+		expect(dock.match(/data-tap="\d"/g)).toEqual(['data-tap="0"', 'data-tap="1"']);
+		expect(dock).toMatch(/class="tap rec-tap"[^>]*data-tap="0"/);
+		expect(dock).toContain('role="switch" aria-checked="false" data-act="rule-toggle"');
+		expect(dock).toContain('data-act="note-open"');
+		expect(dock).toContain('data-act="more"');
+	});
+
+	test("a tap sends nothing yet: it shows Undo, holds every other control, and sets one five-second timer", async () => {
+		const p = await phonePage([phoneItem()]);
+		await p.tap({ tap: "1" });
+		expect(p.answers()).toHaveLength(0);
+		expect(p.held()).toBe(1);
+		expect(p.app.innerHTML).toContain("Sending “Merge commit” to Build: checkout page");
+		expect(p.app.innerHTML).toContain('data-act="undo"');
+		expect(p.app.innerHTML).toMatch(/class="tap sending" data-tap="1" disabled/);
+		expect(p.app.innerHTML).toMatch(/class="tap rec-tap" data-tap="0" disabled/);
+	});
+
+	test("Undo cancels: the timer is gone and nothing is ever sent", async () => {
+		const p = await phonePage([phoneItem()]);
+		await p.tap({ tap: "1" });
+		await p.tap({ act: "undo" });
+		expect(p.held()).toBe(0);
+		await p.pass(5000);
+		expect(p.answers()).toHaveLength(0);
+		expect(p.app.innerHTML).not.toContain('data-act="undo"');
+	});
+
+	test("the hold running out sends the answer once, with the tapped choice and the ruling as it stands then", async () => {
+		const p = await phonePage([phoneItem(), phoneItem({ id: "Q-dock2", title: "Next one" })]);
+		await p.tap({ tap: "1" });
+		await p.tap({ act: "undo" });
+		await p.tap({ act: "rule-toggle" });
+		await p.tap({ tap: "0" });
+		await p.pass(5000);
+		await p.pass(5000);
+		expect(p.answers()).toHaveLength(1);
+		const [a] = p.answers();
+		expect(a!.path).toBe("/api/items/Q-dock1/answer");
+		expect(a!.keepalive).toBe(false);
+		expect(a!.body).toMatchObject({ choice: 0, saveRuling: true, rulingWording: "Squash-merge every PR in acme/shop" });
+	});
+
+	test("leaving the page sends a held answer at once, with keepalive; the cleared timer sends nothing more", async () => {
+		for (const leave of ["pagehide", "hidden"] as const) {
+			const p = await phonePage([phoneItem()]);
+			await p.tap({ tap: "0" });
+			if (leave === "pagehide") p.on["win:pagehide"]?.({});
+			else {
+				p.document.visibilityState = "hidden";
+				p.on["doc:visibilitychange"]?.({});
+			}
+			await p.settle();
+			expect(p.answers(), leave).toHaveLength(1);
+			expect(p.answers()[0]!.keepalive, leave).toBe(true);
+			expect(p.answers()[0]!.body.choice, leave).toBe(0);
+			expect(p.held(), leave).toBe(0);
+			await p.pass(5000);
+			expect(p.answers(), leave).toHaveLength(1);
+		}
+	});
+
+	test("going hidden with nothing held sends nothing", async () => {
+		const p = await phonePage([phoneItem()]);
+		p.document.visibilityState = "hidden";
+		p.on["doc:visibilitychange"]?.({});
+		p.on["win:pagehide"]?.({});
+		await p.settle();
+		expect(p.answers()).toHaveLength(0);
+	});
+});
+
+describe("the dock for what is never answered here, and the More sheet", () => {
+	test("a secret and a card pointer dock no tap targets: Not now and More, never Note or the ruling", async () => {
+		for (const over of [{ secret: true }, { cardRequest: { requestId: "r" } }]) {
+			const p = await phonePage([phoneItem(over)]);
+			const dock = p.app.innerHTML.slice(p.app.innerHTML.indexOf('<div class="dock"'));
+			expect(dock).not.toContain("data-tap");
+			expect(dock).not.toContain("rule-toggle");
+			expect(dock).not.toContain("note-open");
+			expect(dock).toContain('data-act="not-now"');
+			expect(dock).toContain('data-act="more"');
+		}
+	});
+
+	test("More opens the sheet with Snooze, Direction and Dismiss; a tap inside keeps it open, the backdrop closes it", async () => {
+		const p = await phonePage([phoneItem()]);
+		await p.tap({ act: "more" });
+		expect(p.app.innerHTML).toContain('class="sheet-back" data-act="sheet-close"');
+		for (const act of ["snooze-panel", "direction", "dismiss"]) expect(p.app.innerHTML).toContain(`data-act="${act}"`);
+		await p.tap({ act: "sheet-close" }, { closest: () => null });
+		expect(p.app.innerHTML).toContain("sheet-back");
+		await p.tap({ act: "sheet-close" });
+		expect(p.app.innerHTML).not.toContain("sheet-back");
+	});
+
+	test("Snooze opens its choices inside the sheet, drawn once", async () => {
+		const p = await phonePage([phoneItem()]);
+		await p.tap({ act: "more" });
+		await p.tap({ act: "snooze-panel" });
+		expect(p.app.innerHTML).toContain("sheet-back");
+		expect(p.app.innerHTML.match(/id="snooze-custom"/g)).toHaveLength(1);
+	});
+});
+
+describe("the theme: Deepfield by default, Tokyo Night a tap away, saved on this device", () => {
+	test("the header's switch flips <html data-theme> and saves it; a second tap flips it back", async () => {
+		const p = await phonePage([phoneItem()]);
+		expect(p.app.innerHTML).toContain('data-act="theme" aria-label="Theme: Deepfield. Switch to Tokyo Night"');
+		await p.tap({ act: "theme" });
+		expect(p.html.dataset.theme).toBe("tokyo");
+		expect(p.storage.get("decisions-theme")).toBe("tokyo");
+		expect(p.app.innerHTML).toContain("Theme: Tokyo Night. Switch to Deepfield");
+		await p.tap({ act: "theme" });
+		expect(p.html.dataset.theme).toBe("deepfield");
+		expect(p.storage.get("decisions-theme")).toBe("deepfield");
+	});
+
+	test("the switch never sends a held answer: it is not a way of moving on", async () => {
+		const p = await phonePage([phoneItem()]);
+		await p.tap({ tap: "0" });
+		await p.tap({ act: "theme" });
+		expect(p.answers()).toHaveLength(0);
+		expect(p.held()).toBe(1);
+	});
+
+	test("theme.js applies the saved theme before the page draws, and Deepfield for nothing, junk or blocked storage", () => {
+		expect(themeOnLoad("tokyo")).toEqual({ theme: "tokyo", color: "#16161e" });
+		expect(themeOnLoad("deepfield")).toEqual({ theme: "deepfield", color: "#020509" });
+		expect(themeOnLoad(null)).toEqual({ theme: "deepfield", color: "#020509" });
+		expect(themeOnLoad("toString")).toEqual({ theme: "deepfield", color: "#020509" });
+		expect(themeOnLoad(new Error("blocked"))).toEqual({ theme: "deepfield", color: "#020509" });
+	});
+});
