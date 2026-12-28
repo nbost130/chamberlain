@@ -13,6 +13,8 @@
  */
 import { Database } from "bun:sqlite";
 import { commandSeed } from "../../core/delivery/deliver.ts";
+import type { EvidenceCandidate } from "../../core/steward/steward-evidence.ts";
+import type { ReceiptHit } from "../../core/steward/steward-types.ts";
 import { stableId } from "./ping.ts";
 
 /**
@@ -20,22 +22,6 @@ import { stableId } from "./ping.ts";
  * Only a well-formed **final** line counts (R4); a malformed terminal template yields no evidence.
  */
 const FINAL_FENCE_RE = /^Delivery id: <webhook-data-([A-Za-z0-9]+)>([^<\r\n]*)<\/webhook-data-\1>$/;
-
-export type ReceiptCandidate = {
-	outboxId: number;
-	deliveryId: string;
-	/** Epoch ms; search is narrowed from landedAt - 1h. Wrong bounds only yield "not found". */
-	landedAt: number;
-	/** Threads to search; empty means every thread (adoption). */
-	threads?: string[];
-};
-
-export type ReceiptMatch = {
-	outboxId: number;
-	runId: string;
-	thread: string;
-	recordedAt: number;
-};
 
 /** The legacy template's repeat paragraph, the one line it put after the Delivery-id line (the current template has none: the rule is a standing wake rule, wake-rules.ts). */
 const REPEAT_PARAGRAPH = "The webhook that woke you cannot de-duplicate, so you do.";
@@ -59,7 +45,8 @@ function templateTail(line: string, token: string): boolean {
  * The authoritative fenced Delivery-id line: the last well-formed one, and only when every line after it is template text (templateTail).
  * Undefined when there is none, or when a malformed Delivery-id line or a foreign fence follows it (fail closed).
  */
-export function lastFencedDeliveryId(text: string): string | undefined {
+export function lastFencedDeliveryId(text: unknown): string | undefined {
+	if (typeof text !== "string") return undefined;
 	const lines = text.split("\n");
 	for (let i = lines.length - 1; i >= 0; i--) {
 		const m = FINAL_FENCE_RE.exec(lines[i] ?? "");
@@ -105,45 +92,55 @@ type MsgRow = {
 	message_id: string;
 	thread_id: string;
 	role: string;
-	text: string;
+	text: unknown;
 	scheduled: string | null;
-	run_id: string;
+	run_id: unknown;
 	status: string;
 	user_msg: string | null;
-	completed_at: string | null;
+	completed_at: unknown;
 };
 
-const EVIDENCE_SQL = `
+type WebhookRow = MsgRow & { requested_at: string | null };
+
+// Read T3's partial scheduled-run index once, then look up each run's user message by its primary key.
+const SCHEDULED_RUNS_SQL = `
 SELECT m.message_id AS message_id, m.thread_id AS thread_id, m.role AS role,
 	json_extract(m.payload_json, '$.text') AS text,
 	json_extract(m.payload_json, '$.scheduledTaskId') AS scheduled,
 	COALESCE(r.run_id, json_extract(r.payload_json, '$.id')) AS run_id,
 	r.status AS status,
 	json_extract(r.payload_json, '$.userMessageId') AS user_msg,
-	json_extract(r.payload_json, '$.completedAt') AS completed_at
-FROM orchestration_v2_projection_messages m
-JOIN orchestration_v2_projection_runs r
-	ON r.thread_id = m.thread_id
-	AND json_extract(r.payload_json, '$.userMessageId') = m.message_id
+	json_extract(r.payload_json, '$.completedAt') AS completed_at,
+	r.requested_at AS requested_at
+FROM orchestration_v2_projection_runs r
+CROSS JOIN orchestration_v2_projection_messages m
+	ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
+	AND m.thread_id = r.thread_id
 WHERE m.role = 'user'
-	AND json_extract(m.payload_json, '$.scheduledTaskId') IS NOT NULL
+	AND json_valid(r.payload_json)
+	AND json_extract(r.payload_json, '$.userMessageId') GLOB 'scheduled-task-message:*'
+	AND CASE WHEN json_valid(m.payload_json) THEN json_extract(m.payload_json, '$.scheduledTaskId') END IS NOT NULL
 	AND r.status = 'completed'
-	AND (?1 IS NULL OR m.thread_id = ?1)
-	AND (r.requested_at IS NULL OR r.requested_at >= ?2)
+	AND (r.requested_at IS NULL OR r.requested_at >= ?1)
 `;
+
+// The ordering lets SQLite use the scheduled-run index for all-thread recovery as well as scoped seeks.
+const SCHEDULED_RUN_ORDER = "ORDER BY r.thread_id, json_extract(r.payload_json, '$.userMessageId')";
+export const EVIDENCE_SQL = `${SCHEDULED_RUNS_SQL} ${SCHEDULED_RUN_ORDER}`;
+export const THREAD_EVIDENCE_SQL = `${SCHEDULED_RUNS_SQL} AND r.thread_id = ?2 ${SCHEDULED_RUN_ORDER}`;
 
 /** T3 names a message a webhook delivered `scheduled-task-message:<task>:webhook:delivery:...`; any other scheduled prompt is not a wake. */
 const WEBHOOK_MESSAGE = /^scheduled-task-message:.+:webhook:delivery:/;
 
-function matchRow(row: MsgRow, deliveryId: string): boolean {
-	if (row.user_msg !== row.message_id) return false;
-	if (!row.scheduled || !WEBHOOK_MESSAGE.test(row.message_id)) return false;
-	return lastFencedDeliveryId(row.text ?? "") === deliveryId;
+function webhookDeliveryId(row: MsgRow): string | undefined {
+	if (row.user_msg !== row.message_id || !row.scheduled || !WEBHOOK_MESSAGE.test(row.message_id)) return undefined;
+	return lastFencedDeliveryId(row.text);
 }
 
 /** The receipt, stamped with T3's completion time. A run with no readable completion time gives none: a guessed time could count wrongly. */
-function hitFromRow(c: ReceiptCandidate, row: MsgRow): ReceiptMatch | undefined {
-	const at = row.completed_at ? Date.parse(row.completed_at) : Number.NaN;
+function hitFromRow(c: EvidenceCandidate, row: MsgRow): ReceiptHit | undefined {
+	if (typeof row.completed_at !== "string" || typeof row.run_id !== "string" || !row.run_id) return undefined;
+	const at = Date.parse(row.completed_at);
 	if (!Number.isFinite(at)) return undefined;
 	return { outboxId: c.outboxId, runId: row.run_id, thread: row.thread_id, recordedAt: at };
 }
@@ -162,10 +159,11 @@ SELECT m.message_id AS message_id, m.thread_id AS thread_id, m.role AS role,
 	json_extract(r.payload_json, '$.userMessageId') AS user_msg,
 	json_extract(r.payload_json, '$.completedAt') AS completed_at
 FROM orchestration_v2_projection_messages m
-JOIN orchestration_v2_projection_runs r
+CROSS JOIN orchestration_v2_projection_runs r
 	ON r.thread_id = m.thread_id
-	AND json_extract(r.payload_json, '$.userMessageId') = m.message_id
-WHERE m.role = 'user' AND m.message_id IN (SELECT value FROM json_each(?1)) AND r.status = 'completed' AND (?2 IS NULL OR m.thread_id = ?2)
+	AND CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.userMessageId') END = m.message_id
+WHERE m.role = 'user' AND json_valid(m.payload_json)
+	AND m.message_id IN (SELECT value FROM json_each(?1)) AND r.status = 'completed' AND (?2 IS NULL OR m.thread_id = ?2)
 `;
 
 /** The message id the FIRST fresh command of this delivery id carries (ping.ts `messageCommand`: `stableId("msg\\0" + seed)`, the seed being the delivery id): what the freshContext-off path's transport (fresh-wake.ts) sends. */
@@ -177,38 +175,88 @@ const COMMANDS_LOOKED_FOR = 16;
 export const rpcWakeMessageIds = (deliveryId: string): string[] =>
 	Array.from({ length: COMMANDS_LOOKED_FOR }, (_, i) => stableId(`msg\0${commandSeed(deliveryId, i + 1)}`));
 
-function matchRpcRow(row: MsgRow, deliveryId: string): boolean {
-	return (
-		row.user_msg === row.message_id &&
-		rpcWakeMessageIds(deliveryId).includes(row.message_id) &&
-		lastFencedDeliveryId(row.text ?? "") === deliveryId
-	);
+const receiptThreads = (c: EvidenceCandidate): (string | null)[] => (c.threads?.length ? c.threads : [null]);
+const since = (c: EvidenceCandidate): string => new Date(c.landedAt - 3600_000).toISOString();
+
+/** An earlier valid completion can discharge a wake even if a later repeat crosses a transfer cutoff. */
+function firstCompletion(current: ReceiptHit | undefined, hit: ReceiptHit | undefined): ReceiptHit | undefined {
+	if (!hit || !current) return hit ?? current;
+	if (hit.recordedAt !== current.recordedAt) return hit.recordedAt < current.recordedAt ? hit : current;
+	return hit.runId < current.runId ? hit : current;
 }
 
-function scanDb(db: Database, c: ReceiptCandidate): ReceiptMatch | undefined {
-	const since = new Date(c.landedAt - 3600_000).toISOString();
-	const first = <T>(rows: MsgRow[], matches: (r: MsgRow) => boolean, hit: (r: MsgRow) => T | undefined) =>
-		rows
-			.filter(matches)
-			.map(hit)
-			.find((h) => h !== undefined);
-	for (const thread of c.threads?.length ? c.threads : [null]) {
-		const webhook = db.query(EVIDENCE_SQL).all(thread, since) as MsgRow[];
-		const rpc = db.query(RPC_EVIDENCE_SQL).all(JSON.stringify(rpcWakeMessageIds(c.deliveryId)), thread) as MsgRow[];
-		const found =
-			first(
-				webhook,
-				(r) => matchRow(r, c.deliveryId),
-				(r) => hitFromRow(c, r),
-			) ??
-			first(
-				rpc,
-				(r) => matchRpcRow(r, c.deliveryId),
-				(r) => hitFromRow(c, r),
-			);
-		if (found) return found;
+function addWebhookHit(matches: Map<EvidenceCandidate, ReceiptHit>, c: EvidenceCandidate, row: WebhookRow): void {
+	if (row.requested_at !== null && row.requested_at < since(c)) return;
+	const hit = firstCompletion(matches.get(c), hitFromRow(c, row));
+	if (hit) matches.set(c, hit);
+}
+
+function webhookMatches(
+	db: Database,
+	thread: string | null,
+	candidates: EvidenceCandidate[],
+): Map<EvidenceCandidate, ReceiptHit> {
+	const pending = new Map<string, EvidenceCandidate[]>();
+	let oldest = since(candidates[0]);
+	for (const candidate of candidates) {
+		const group = pending.get(candidate.deliveryId) ?? [];
+		group.push(candidate);
+		pending.set(candidate.deliveryId, group);
+		const bound = since(candidate);
+		if (bound < oldest) oldest = bound;
 	}
-	return undefined;
+	const rows = (
+		thread === null ? db.query(EVIDENCE_SQL).iterate(oldest) : db.query(THREAD_EVIDENCE_SQL).iterate(oldest, thread)
+	) as Iterable<WebhookRow>;
+	const matches = new Map<EvidenceCandidate, ReceiptHit>();
+	for (const row of rows) {
+		const deliveryId = webhookDeliveryId(row);
+		if (!deliveryId) continue;
+		for (const c of pending.get(deliveryId) ?? []) {
+			addWebhookHit(matches, c, row);
+		}
+	}
+	return matches;
+}
+
+function rpcMatch(db: Database, thread: string | null, c: EvidenceCandidate): ReceiptHit | undefined {
+	const ids = JSON.stringify(rpcWakeMessageIds(c.deliveryId));
+	let first: ReceiptHit | undefined;
+	try {
+		for (const row of db.query(RPC_EVIDENCE_SQL).iterate(ids, thread) as Iterable<MsgRow>) {
+			if (lastFencedDeliveryId(row.text) === c.deliveryId) first = firstCompletion(first, hitFromRow(c, row));
+		}
+	} catch {
+		// An unreadable RPC candidate is unseen. Other candidates and threads can still match.
+		return undefined;
+	}
+	return first;
+}
+
+function scanDb(db: Database, candidates: EvidenceCandidate[]): (ReceiptHit | undefined)[] {
+	const byThread = new Map<string | null, EvidenceCandidate[]>();
+	for (const candidate of candidates) {
+		for (const thread of new Set(receiptThreads(candidate))) {
+			const group = byThread.get(thread) ?? [];
+			group.push(candidate);
+			byThread.set(thread, group);
+		}
+	}
+	const webhook = new Map<string | null, Map<EvidenceCandidate, ReceiptHit>>();
+	for (const [thread, group] of byThread) {
+		try {
+			webhook.set(thread, webhookMatches(db, thread, group));
+		} catch {
+			// Keep the results from other scopes and allow RPC to supply evidence for this one.
+		}
+	}
+	return candidates.map((c) => {
+		for (const thread of receiptThreads(c)) {
+			const hit = webhook.get(thread)?.get(c) ?? rpcMatch(db, thread, c);
+			if (hit) return hit;
+		}
+		return undefined;
+	});
 }
 
 /**
@@ -237,17 +285,23 @@ export function rpcWakeLanded(dbPath: string, thread: string, deliveryId: string
 }
 
 /** Finds a completed-run receipt for one candidate. Unreadable DB → no match (unseen). */
-export function findReceipt(dbPath: string, c: ReceiptCandidate): ReceiptMatch | undefined {
+export function findReceipt(dbPath: string, c: EvidenceCandidate): ReceiptHit | undefined {
+	return findReceipts(dbPath, [c])[0];
+}
+
+/** One read-only connection and one webhook lookup per thread scope for the entire pass. */
+export function findReceipts(dbPath: string, candidates: EvidenceCandidate[]): (ReceiptHit | undefined)[] {
+	if (!candidates.length) return [];
 	let db: Database;
 	try {
 		db = new Database(dbPath, { readonly: true });
 	} catch {
-		return undefined;
+		return candidates.map(() => undefined);
 	}
 	try {
-		return scanDb(db, c);
+		return scanDb(db, candidates);
 	} catch {
-		return undefined;
+		return candidates.map(() => undefined);
 	} finally {
 		db.close();
 	}

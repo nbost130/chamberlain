@@ -2,19 +2,17 @@
  * A process that hammers the database, for the concurrency tests (src/core/concurrency.test.ts). It waits for a shared
  * start time so several workers write at the same instant, does its work through the Store, and prints a JSON result.
  *
- *   bun src/testing/store-worker.ts <db> <worker id> <startAt ms> <mode> <n>
+ *   bun src/testing/store-worker.ts <db> <worker id> <startAt ms> <mode> <n> [lock wait ms]
  *
  * Modes: "writes" does n read-modify-write counter updates, n event appends, n held-wake additions and n answered-item
  * claims of its own; "claims" races every worker for the same n items and prints the ones it won.
  */
 import { openStore } from "../core/store/sqlite-store.ts";
 
-const [path, id, startAt, mode, count] = process.argv.slice(2);
+const [path, id, startAt, mode, count, lockWaitMs] = process.argv.slice(2);
 const n = Number(count);
-const store = openStore(path!);
-while (Date.now() < Number(startAt)) {
-	/* spin until the shared start */
-}
+const store = openStore(path!, { busyMs: lockWaitMs === undefined ? undefined : Number(lockWaitMs) });
+await Bun.sleep(Math.max(0, Number(startAt) - Date.now()));
 
 if (mode === "writes") {
 	for (let i = 0; i < n; i++) {
