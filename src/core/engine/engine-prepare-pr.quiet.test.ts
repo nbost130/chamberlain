@@ -12,7 +12,7 @@ const RUN = "01TESTRUN0000000000000001";
 const OTHER = "01TESTRUN0000000000000002";
 const MINUTE = 60_000;
 
-function harness() {
+function harness(parkedFor?: () => string) {
 	const conf = mkdtempSync(join(tmpdir(), "prep-pr-quiet-"));
 	const preparePr = {
 		enabled: true,
@@ -47,7 +47,7 @@ function harness() {
 		exec: async (cmd) => ({
 			code: 0,
 			stdout: cmd.includes("status")
-				? `other_branch_run:\n  id: "${cmd.at(-1)}"\n  branch: feat/x\n  status: running\n  awaiting_agent: parked 5m0s\n  head: ${gate.head}\ngate:\n  step: ${gate.step}\n  status: ${gate.status}\n`
+				? `other_branch_run:\n  id: "${cmd.at(-1)}"\n  branch: feat/x\n  status: running\n  awaiting_agent: parked ${parkedFor?.() ?? "5m0s"}\n  head: ${gate.head}\ngate:\n  step: ${gate.step}\n  status: ${gate.status}\n`
 				: "daemon: running\n",
 		}),
 	});
@@ -78,27 +78,32 @@ const question = (over: Partial<Question> = {}): Question => ({
 const dismiss = (h: ReturnType<typeof harness>, id = "Q-test0001") => h.store.items.resolve(QUEUE, id, Date.now());
 
 describe("parked one-way-door runs already asked about", () => {
-	test("an unqueued park wakes at once and keeps repeating", async () => {
-		const h = harness();
+	test("an unqueued park wakes after one minute and repeats after two hours", async () => {
+		let parkedFor = "59s";
+		const h = harness(() => parkedFor);
+		expect(await h.ticks()).toBe(0);
+		parkedFor = "1m59s";
 		expect(await h.ticks()).toBe(1);
 		expect(h.wakes[0]).toContain(RUN);
-		expect(await h.ticks(3)).toBe(3);
+		expect(await h.ticks(119)).toBe(0);
+		expect(await h.ticks()).toBe(1);
 	});
 
 	test("a question naming the run stops the repeats; closing it while still parked wakes again", async () => {
 		const h = harness();
 		expect(await h.ticks()).toBe(1);
 		askQuestion(h.store, question({ details: `run ${RUN}` }));
-		expect(await h.ticks(10)).toBe(0);
+		expect(await h.ticks(120)).toBe(0);
 		dismiss(h);
-		expect(await h.ticks(2)).toBe(2);
+		expect(await h.ticks()).toBe(1);
+		expect(await h.ticks()).toBe(0);
 	});
 
 	test("a hold with --run covers the run until it closes", async () => {
 		const h = harness();
 		await h.ticks();
 		const hold = appendHeld(h.store, { thread: "builder", what: "waits for approval", ref: { runId: RUN } });
-		expect(await h.ticks(5)).toBe(0);
+		expect(await h.ticks(120)).toBe(0);
 		closeHeld(h.store, hold, "done");
 		expect(await h.ticks()).toBe(1);
 	});
@@ -146,7 +151,7 @@ describe("parked one-way-door runs already asked about", () => {
 		askQuestion(h.store, q);
 		if (hold) appendHeld(h.store, { thread: "builder", what: "waits", item: q.id, ...hold });
 		await h.ticks();
-		expect(await h.ticks(3)).toBe(3);
+		expect(await h.ticks(120)).toBe(1);
 		expect(h.wakes.at(-1)).toContain(OTHER);
 		expect(h.wakes.at(-1)).not.toContain(RUN);
 	});
@@ -177,7 +182,7 @@ describe("parked one-way-door runs already asked about", () => {
 		const h = harness();
 		h.store.preparePrLinks.link("thread-1", RUN, "my-repo");
 		askQuestion(h.store, q);
-		expect(await h.ticks(3)).toBe(3);
+		expect(await h.ticks(121)).toBe(2);
 	});
 
 	test("a hold whose question has closed does not cover", async () => {
@@ -186,6 +191,7 @@ describe("parked one-way-door runs already asked about", () => {
 		appendHeld(h.store, { thread: "builder", what: "waits", item: "Q-test0001", ref: { runId: RUN } });
 		expect(await h.ticks(3)).toBe(1);
 		dismiss(h);
-		expect(await h.ticks(2)).toBe(2);
+		expect(await h.ticks()).toBe(1);
+		expect(await h.ticks()).toBe(0);
 	});
 });

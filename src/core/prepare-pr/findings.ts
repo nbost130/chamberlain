@@ -4,7 +4,7 @@
  */
 import type { Finding } from "../items/source.ts";
 import { type AxiParkedRun, isParkedGateStatus } from "./axi-parse.ts";
-import { isOneWayDoorStep, ONE_WAY_DOOR_URGENT_MS, OTHER_GATE_WAKE_MS } from "./thresholds.ts";
+import { isOneWayDoorStep, ONE_WAY_DOOR_URGENT_MS, OTHER_GATE_WAKE_MS, PREPARE_PR_REMINDER_MS } from "./thresholds.ts";
 
 export type PreparePrLink = {
 	threadId: string;
@@ -96,7 +96,7 @@ function parkedFinding(o: {
 	return {
 		dedupKey: `prepare-pr:${stateKey(o.run)}`,
 		text: parkedFindingText(o.repo, o.run, parkedSeconds(o.run, o.nowMs, o.since), urgent),
-		repeatIntervalMs: urgent ? ONE_WAY_DOOR_URGENT_MS : OTHER_GATE_WAKE_MS,
+		repeatIntervalMs: urgent ? PREPARE_PR_REMINDER_MS : OTHER_GATE_WAKE_MS,
 		subject: { kind: "run", id: o.run.runId },
 	};
 }

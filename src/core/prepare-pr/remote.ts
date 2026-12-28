@@ -9,7 +9,7 @@ import { exec, shellQuote } from "../sweep/sweep.ts";
 import { type AxiParkedRun, isParkedGateStatus } from "./axi-parse.ts";
 import { PREPARE_PR, PREPARE_PR_HOSTS, type PreparePrConfig, type PreparePrHost } from "./config.ts";
 import { type PreparePrLink, preparePrFindings } from "./findings.ts";
-import { OTHER_GATE_WAKE_MS, REMOTE_REPEAT_MS } from "./thresholds.ts";
+import { OTHER_GATE_WAKE_MS, PREPARE_PR_REMINDER_MS } from "./thresholds.ts";
 
 const SSH = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"];
 /** The whole read, connection included. The process group is killed at the deadline (spawn-bounded.ts). */
@@ -115,7 +115,7 @@ function unreadableFinding(label: string, row: Row, nowMs: number, error: string
 		{
 			dedupKey: `prepare-pr:unreadable:${id || "unknown"}`,
 			text: `${label} runId ${id || "unknown"} may be parked, but its record could not be read (${error}); PR ${text(row.pr) || "none"}`,
-			repeatIntervalMs: REMOTE_REPEAT_MS,
+			repeatIntervalMs: PREPARE_PR_REMINDER_MS,
 			...(id ? { subject: { kind: "run", id } } : {}),
 		},
 	];
@@ -138,7 +138,7 @@ function rowFindings(label: string, row: Row, nowMs: number, links: readonly Pre
 	return preparePrFindings({ repo: label, runs: [run], nowMs }).map((f) => ({
 		...f,
 		text: [f.text, ...more].join("; "),
-		repeatIntervalMs: REMOTE_REPEAT_MS,
+		repeatIntervalMs: PREPARE_PR_REMINDER_MS,
 	}));
 }
 
