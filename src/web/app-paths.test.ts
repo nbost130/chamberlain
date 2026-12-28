@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { getQuestion } from "../core/items/questions.ts";
-import { addInForce, readRulings } from "../core/ops/rulings.ts";
+import { addInForce, propose, readRulings } from "../core/ops/rulings.ts";
 import { useWebAppPathsFixtures } from "../testing/web-app-paths-fixtures.ts";
 
 const { question, setup, read } = useWebAppPathsFixtures();
@@ -116,6 +116,42 @@ describe("ruling actions", () => {
 			status: 400,
 			body: { error: "empty wording" },
 		});
+	});
+
+	test("a wider proposal lists the narrower copy; confirm and retire retires only the named ids (#185)", async () => {
+		const NOW = Date.parse("2026-12-01T12:00:00Z");
+		const s = setup({ now: () => NOW });
+		addInForce(
+			s.real,
+			{
+				words: "Approve",
+				decides: "Lead with a photo",
+				source: "chat",
+				how: "stated",
+				opts: { expires: "2027-01-01" },
+			},
+			() => NOW,
+		);
+		propose(s.real, { words: "Approve", decides: "Lead with a photo", opts: { scope: "everywhere" } }, () => NOW);
+		const view = (await (await s.get("/api/rulings")).json()) as {
+			rulings: { id: string; narrower?: { id: string; scope?: string; expires?: string }[] }[];
+		};
+		expect(view.rulings.find((r) => r.id === "R2")?.narrower).toEqual([
+			{ id: "R1", scope: "steward", expires: "2027-01-01" },
+		]);
+		expect(
+			(
+				await read(
+					await s.post("/api/rulings/R2/confirm", {
+						retireNarrower: [{ id: "R1", scope: "steward", expires: "2027-01-01" }],
+					}),
+				)
+			).status,
+		).toBe(200);
+		expect(readRulings(s.real).map((r) => [r.id, r.status])).toEqual([
+			["R1", "retired"],
+			["R2", "in-force"],
+		]);
 	});
 });
 

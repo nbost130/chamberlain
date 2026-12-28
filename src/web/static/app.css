@@ -327,3 +327,4 @@ a.mini { color: var(--text); }
 	.radar { max-width: 100%; flex-basis: 100%; } .ttable th, .ttable td { padding: 6px 5px; } .ttable thead th { white-space: normal; }
 	.ttable .tw { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
+[hidden] { display: none !important; }

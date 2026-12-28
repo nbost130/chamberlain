@@ -230,6 +230,29 @@ describe("untilClosed", () => {
 		}
 	});
 
+	test("a leftover until-closed alarm from before the failing list is cleared once nothing waits on that ref (#185)", async () => {
+		const s = setup("acme/site#12");
+		s.store.items.observe({ source: "alarm", kind: "alarm", dedupKey: alarmKey("acme/site#12") });
+		s.store.items.observe({ source: "alarm", kind: "alarm", dedupKey: retireAlarmKey("acme/site#12") });
+		s.store.items.observe({ source: "alarm", kind: "alarm", dedupKey: "disk-low" });
+		s.alarms[alarmKey("acme/site#12")] = "could not read";
+		s.alarms[retireAlarmKey("acme/site#12")] = "could not retire";
+		s.alarms["disk-low"] = "disk";
+		retireRuling(s.store, s.id, { how: "retired" });
+		await retireClosedRulings({ ...s.deps, gh: fakeGh({}).gh });
+		expect(s.cleared).toEqual([alarmKey("acme/site#12"), retireAlarmKey("acme/site#12")]);
+		expect(s.alarms).toEqual({ "disk-low": "disk" });
+	});
+
+	test("a leftover until-closed alarm stays open while a live ruling still waits on that ref", async () => {
+		const s = setup("acme/site#12");
+		s.store.items.observe({ source: "alarm", kind: "alarm", dedupKey: alarmKey("acme/site#12") });
+		s.alarms[alarmKey("acme/site#12")] = `Ruling ${s.id}: could not read acme/site#12`;
+		await retireClosedRulings({ ...s.deps, gh: fakeGh({}).gh });
+		expect(s.alarms[alarmKey("acme/site#12")]).toBe(`Ruling ${s.id}: could not read acme/site#12`);
+		expect(s.cleared).toEqual([]);
+	});
+
 	test("nextRefs wraps round after the last one read", () => {
 		expect(nextRefs(["c", "a", "b"], undefined, 2)).toEqual(["a", "b"]);
 		expect(nextRefs(["c", "a", "b"], "b", 2)).toEqual(["c", "a"]);

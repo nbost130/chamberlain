@@ -635,6 +635,35 @@ const rvisible = () => {
 };
 const rretired = (r) => r.retiredHow === "only this once" ? "only this once" : r.retiredHow === "superseded" ? `superseded${r.supersededBy ? ` by ${r.supersededBy}` : ""}` : r.retiredHow === "duplicate" ? `duplicate${r.supersededBy ? ` of ${r.supersededBy}` : ""}` : r.retiredHow === "expired" ? "expired" : r.retiredHow === "until-closed" ? `retired when ${r.untilClosed ?? "its task"} closed` : "retired";
 const rbound = (r) => [r.expires ? `expires ${r.expires}` : "", r.until ? `until ${r.until}` : "", r.untilClosed ? `until ${r.untilClosed} closes` : ""].filter(Boolean).join(", ");
+const rcopy = (x) => `${x.id} (${scopeLabel(x.scope ?? "steward")}${rbound(x) ? `, ${rbound(x)}` : ""})`;
+const sameScope = (a, b) => String(a ?? "steward").toLowerCase() === String(b ?? "steward").toLowerCase();
+const covers = (outer, inner) => {
+	const a = String(outer ?? "steward").toLowerCase(), b = String(inner ?? "steward").toLowerCase();
+	return a === b || a === "everywhere" || (b === "steward" && a !== "steward");
+};
+const strictlyCovers = (outer, inner) => covers(outer, inner) && !sameScope(outer, inner);
+const sameRulingText = (a, b) => String(a).replace(/\s+/g, " ").trim().toLowerCase() === String(b).replace(/\s+/g, " ").trim().toLowerCase();
+const draftCopies = (r) => {
+	const scope = S.rscope[r.id] ?? r.scope ?? "steward";
+	const decides = S.rwording[r.id] ?? r.decides;
+	if (!sameRulingText(decides, r.decides)) return [];
+	return S.rulings.filter((x) => x.id !== r.id && x.status === "in-force" && !x.expired && sameRulingText(x.words, r.words) && sameRulingText(x.decides, r.decides) && strictlyCovers(scope, x.scope ?? "steward"));
+};
+const previewCopy = (x) => ({ id: x.id, scope: x.scope ?? "steward", ...(x.expires ? { expires: x.expires } : {}), ...(x.until ? { until: x.until } : {}), ...(x.untilClosed ? { untilClosed: x.untilClosed } : {}) });
+function paintDraftCopies(r) {
+	const copies = draftCopies(r);
+	const narrow = document.getElementById("rnarrow");
+	const btn = document.getElementById("rretire");
+	if (narrow) {
+		narrow.hidden = !copies.length;
+		const line = narrow.querySelector?.(".from") ?? narrow;
+		line.textContent = copies.length ? `Narrower copies still in force: ${copies.map(rcopy).join("; ")}` : "";
+	}
+	if (btn) {
+		btn.hidden = !copies.length;
+		if (copies.length) btn.textContent = `Confirm and retire ${copies.map((x) => x.id).join(", ")}`;
+	}
+}
 const rscopeChoices = (r) => [...new Set(["steward", ...(String(r.scope).startsWith("repo:") ? [r.scope] : []), "everywhere"])];
 const rstate = (r) => r.status === "retired" ? `<div class="state off">${esc(rretired(r))}</div>`
 	: r.expired ? `<div class="state warn">expired ${esc(r.expires)}</div>`
@@ -672,8 +701,13 @@ function rasideHtml(r) {
 	const from = r.source === "chat" ? `Your words in chat, ${esc(r.date)}` : `Your answer on a question card, ${esc(r.date)}`;
 	const wording = S.rwording[r.id] ?? r.decides;
 	const cites = r.recent?.length ? r.recent.map((c) => `<span>${esc(c.decision)}</span>`).join("") : '<span class="zero">Not cited by ID yet.</span>';
+	const copyRows = draftCopies(r);
+	const copies = copyRows.map(rcopy);
+	const retiring = (r.willRetire ?? []).map(rcopy);
+	const canConfirm = !r.expired && (!r.confirmed || r.status === "proposed");
 	const btns = r.status === "retired" ? "" : `<div class="btns">
-		${r.expired ? "" : !r.confirmed || r.status === "proposed" ? '<button type="button" class="btn-green" data-ract="confirm">Confirm <span class="kbd">Enter</span></button>' : '<button type="button" class="btn-sm" data-ract="edit">Save wording <span class="kbd">Enter</span></button>'}
+		${r.expired ? "" : canConfirm ? '<button type="button" class="btn-green" data-ract="confirm">Confirm <span class="kbd">Enter</span></button>' : '<button type="button" class="btn-sm" data-ract="edit">Save wording <span class="kbd">Enter</span></button>'}
+		${canConfirm ? `<button type="button" class="btn-sm" id="rretire" data-ract="confirm-retire"${copies.length ? "" : " hidden"}>Confirm and retire ${esc(copyRows.map((x) => x.id).join(", "))}</button>` : ""}
 		<button type="button" class="btn-sm" data-ract="once">Only this once <span class="kbd">O</span></button>
 		<button type="button" class="btn-sm btn-red" data-ract="retire">Retire <span class="kbd">X</span></button></div>`;
 	return `<aside class="raside" aria-label="Selected ruling"><span class="status s-${label[1]}">${label[0]} · ${esc(r.id)}</span>
@@ -681,6 +715,7 @@ function rasideHtml(r) {
 		<div class="stack"><label for="rw" class="from">${r.status === "retired" ? "What it decided" : "Wording I saved (edit before you confirm)"}</label>
 		<textarea id="rw" rows="4" ${r.status === "retired" ? "readonly" : ""}>${esc(wording)}</textarea></div>
 		<div class="stack">${r.status === "retired" ? `<span class="from">Applied to ${esc(scopeLabel(r.scope ?? "steward"))}</span>` : `${scopeSelect("rscope", S.rscope[r.id] ?? r.scope ?? "steward", rscopeChoices(r))}${(S.rscope[r.id] ?? r.scope) !== (r.scope ?? "steward") ? ' <button type="button" class="btn-sm" data-ract="scope">Change scope</button>' : ""}`}</div>
+		${canConfirm ? `<div class="stack" id="rnarrow"${copies.length ? "" : " hidden"}><span class="from">Narrower copies still in force: ${esc(copies.join("; "))}</span></div>` : ""}${retiring.length ? `<div class="stack"><span class="from">Confirming retires: ${esc(retiring.join("; "))}</span></div>` : ""}
 		${r.status === "retired" && (r.retiredWhy || r.supersededBy) ? `<div class="stack"><span class="from">Why it left force: ${esc(rretired(r))}</span><span class="words">${esc(r.retiredWhy || "")}</span></div>` : ""}${rbound(r) ? `<div class="stack"><span class="from">Time-bound: ${esc(rbound(r))}</span></div>` : ""}
 		<div class="cites"><span class="lbl">Last cited${r.cited ? ` (${r.cited})` : ""}</span>${cites}</div>${btns}</aside>`;
 }
@@ -691,10 +726,14 @@ async function rulingAct(action) {
 	if (action === "retire" && !confirm(`Retire ${r.id}? It stops being a standing ruling.`)) return;
 	try {
 		const scope = S.rscope[r.id];
-		await api(`/api/rulings/${encodeURIComponent(r.id)}/${action}`, { decides: S.rwording[r.id] ?? r.decides, ...(scope && scope !== r.scope ? { scope } : {}) });
+		const copies = draftCopies(r);
+		const retireNarrower = action === "confirm-retire" ? copies.map(previewCopy) : undefined;
+		if (action === "confirm-retire" && !retireNarrower.length) return;
+		const confirming = action === "confirm" || action === "confirm-retire";
+		await api(`/api/rulings/${encodeURIComponent(r.id)}/${action === "confirm-retire" ? "confirm" : action}`, { decides: S.rwording[r.id] ?? r.decides, ...(scope && scope !== r.scope ? { scope } : {}), ...(retireNarrower?.length ? { retireNarrower } : {}), ...(confirming ? { willRetire: (r.willRetire ?? []).map(previewCopy), expectedScope: r.scope ?? "steward", expectedExpires: r.expires ?? "", expectedUntil: r.until ?? "", expectedUntilClosed: r.untilClosed ?? "" } : {}) });
 		delete S.rwording[r.id];
 		delete S.rscope[r.id];
-		toast({ confirm: `${r.id} confirmed and in force.`, edit: `${r.id} wording saved.`, scope: `${r.id} now applies to ${scopeLabel(scope ?? r.scope)}.`, once: `${r.id} settled its one case and is no longer a ruling.`, retire: `${r.id} retired.` }[action]);
+		toast({ confirm: `${r.id} confirmed and in force.`, "confirm-retire": `${r.id} confirmed and in force; ${(retireNarrower ?? []).map((x) => x.id).join(", ")} retired.`, edit: `${r.id} wording saved.`, scope: `${r.id} now applies to ${scopeLabel(scope ?? r.scope)}.`, once: `${r.id} settled its one case and is no longer a ruling.`, retire: `${r.id} retired.` }[action]);
 		await load();
 	} catch (e) { failed(e); }
 }
@@ -754,7 +793,7 @@ app.addEventListener("input", (ev) => {
 	const i = current();
 	if (ev.target.id === "note" && i) S.note[i.id] = ev.target.value;
 	if (ev.target.id === "wording" && i) S.wording[i.id] = ev.target.value;
-	if (ev.target.id === "rw") { const r = rvisible()[S.rsel]; if (r) S.rwording[r.id] = ev.target.value; }
+	if (ev.target.id === "rw") { const r = rvisible()[S.rsel]; if (r) { S.rwording[r.id] = ev.target.value; paintDraftCopies(r); } }
 	if (S.batch && ev.target.dataset?.bwording) S.batch.wording[ev.target.dataset.bwording] = ev.target.value;
 });
 

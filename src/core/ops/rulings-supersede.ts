@@ -2,7 +2,7 @@
 
 import type { Recorded, Ruling, RulingChange, RulingOpts } from "./rulings.ts";
 import { isExpired, iso } from "./rulings-expiry.ts";
-import { type RulingScope, widens } from "./rulings-scope.ts";
+import { type RulingScope, strictlyCovers, widens } from "./rulings-scope.ts";
 
 export const sameText = (a: string, b: string) =>
 	a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
@@ -164,3 +164,28 @@ export function checkNoCycle(list: Ruling[], held: Ruling, adds: string[]) {
 /** The ids `o` names that `held` does not yet supersede. */
 export const newSupersedes = (held: Ruling, o: RulingOpts) =>
 	(o.supersedes ?? []).filter((id) => !(held.supersedes ?? []).includes(id));
+
+/**
+ * The in-force rulings a wider proposal sits beside: same words and decision, and a scope this one reaches further than. Shown on the
+ * confirm so the principal can retire those copies by the ids named there (#185).
+ */
+export function narrowerInForce(list: Ruling[], r: Ruling, nowMs: number): Ruling[] {
+	const want = r.scope ?? "steward";
+	return list.filter(
+		(x) =>
+			x.id !== r.id &&
+			x.status === "in-force" &&
+			!isExpired(x, nowMs) &&
+			sameText(x.words, r.words) &&
+			sameText(x.decides, r.decides) &&
+			strictlyCovers(want, x.scope ?? "steward"),
+	);
+}
+
+/** The live rulings `r.supersedes` will retire when `r` is confirmed. */
+export function supersedeTargets(list: Ruling[], r: Ruling): Ruling[] {
+	return (r.supersedes ?? []).flatMap((id) => {
+		const old = list.find((x) => x.id === id);
+		return old && old.status !== "retired" ? [old] : [];
+	});
+}
