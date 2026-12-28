@@ -99,7 +99,7 @@ async function page(queue: Item[], o: { answer?: number } = {}) {
 	await settle();
 	const reads = () => requests.filter((r) => r === "GET /api/queue").length;
 	/** The title of the item the detail pane shows. */
-	const shown = () => /<h1>([^<]*)<\/h1>/.exec(app.innerHTML)?.[1];
+	const shown = () => /<h1[^>]*>([^<]*)<\/h1>/.exec(app.innerHTML)?.[1];
 	return { on, app, document, requests, reads, shown, settle };
 }
 

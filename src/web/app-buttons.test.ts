@@ -25,7 +25,7 @@ describe("the Answer button is only a little bigger than the buttons beside it",
 	test("desktop keeps the one row; a phone hides it on the item screen and draws the dock in its place", () => {
 		expect(css).not.toMatch(/\.item-actions \.lead \{ display: none/);
 		const phone = css.slice(css.indexOf("/* ---- theme switch, header health dot"));
-		expect(phone).toMatch(/\.dock, \.sheet-back, \.mtop \.more, \.rgrid \{ display: none; \}/);
+		expect(phone).toMatch(/\.dock, \.sheet-back, \.mtop \.more, \.rgrid, \.held \{ display: none; \}/);
 		expect(phone).toMatch(
 			/@media \(max-width: 760px\) \{[\s\S]*\.detail > fieldset\.answer, \.detail > \.item-actions, \.detail > \.snooze-panel \{ display: none; \}/,
 		);

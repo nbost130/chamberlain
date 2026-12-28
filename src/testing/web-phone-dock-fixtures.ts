@@ -62,7 +62,11 @@ export async function phonePage(items: Record<string, unknown>[], stored?: strin
 	const document: any = {
 		documentElement: html,
 		getElementById: (id: string) =>
-			id === "app" ? app : id === "toast" ? toast : { textContent: "", className: "", hidden: false, focus() {} },
+			id === "app"
+				? app
+				: id === "toast"
+					? toast
+					: { textContent: "", className: "", hidden: false, focus() {}, querySelector: () => ({ focus() {} }) },
 		addEventListener: listen("doc"),
 		querySelector: () => null,
 		activeElement: null,
@@ -97,7 +101,14 @@ export async function phonePage(items: Record<string, unknown>[], stored?: strin
 				queue = queue.filter((i) => !path.includes(`/${String(i.id)}/`));
 			return { ok: true, status: 200, json: async () => g?.reply?.json ?? { ok: true, to: "thread" } };
 		}
-		return { ok: true, status: 200, json: async () => ({ items: snapshot, rulings: [] }) };
+		// Split by kind as the server does: ideas and reviews have their own lists (tabs), everything else is Waiting.
+		const of = (k: string) => snapshot.filter((i) => i.kind === k);
+		const items = snapshot.filter((i) => i.kind !== "idea" && i.kind !== "review");
+		return {
+			ok: true,
+			status: 200,
+			json: async () => ({ items, ideas: of("idea"), reviews: of("review"), rulings: [] }),
+		};
 	};
 	/** Holds the next `method` request; the returned function lets it through, with `reply` (a status of 400 or more refuses it). */
 	const gate = (method: Gate["method"], reply?: Reply) => {
@@ -181,8 +192,13 @@ export async function phonePage(items: Record<string, unknown>[], stored?: strin
 		const k = h.indexOf('<div class="sheet-back"');
 		return k < 0 ? "" : h.slice(k);
 	};
+	/** The queue the server answers with from now on, as if another session changed it. */
+	const setQueue = (next: Record<string, unknown>[]) => {
+		queue = next;
+	};
 	return {
 		app,
+		setQueue,
 		toast,
 		html,
 		storage,
