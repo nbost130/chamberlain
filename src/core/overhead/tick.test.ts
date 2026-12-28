@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { NO_PRIVATE_NAMES, privateNamesPattern } from "../../../scripts/private-names.ts";
 import { cfgWith, HOUR, MODEL, NOW, wake } from "../../testing/overhead-fixtures.ts";
 import { crossing, fakeT3, heldOf, inv, noop, rig, rows, stateOf } from "../../testing/overhead-tick-rig.ts";
 import { memStore } from "../../testing/store.ts";
@@ -163,6 +164,16 @@ describe("fails closed", () => {
 	});
 });
 
+const PRIVATE = privateNamesPattern(process.env);
+const OWN_INSTRUCTIONS = "Lease a worktree with the team tool first.";
+
+/** The brief of an investigator whose operator added instructions of their own. */
+async function briefWithInstructions(): Promise<string> {
+	const r = rig({ cfg: crossing({ investigator: { ...inv, instructions: OWN_INSTRUCTIONS } }) });
+	await r.tick();
+	return r.t3.launched[0]?.brief ?? "";
+}
+
 describe("what the investigator is told and what is kept", () => {
 	test("the brief carries what crossed, the numbers, the no-op wakes by kind with example keys, the dearest turns and how to report back", async () => {
 		const withKinds = [
@@ -193,14 +204,20 @@ describe("what the investigator is told and what is kept", () => {
 	});
 
 	test("carries the operator's own instructions at the end, and nothing else operator-specific", async () => {
-		const r = rig({
-			cfg: crossing({ investigator: { ...inv, instructions: "Lease a worktree with the team tool first." } }),
-		});
-		await r.tick();
-		const brief = r.t3.launched[0]?.brief ?? "";
-		expect(brief.trimEnd().endsWith("Lease a worktree with the team tool first.")).toBe(true);
-		expect(brief).not.toMatch(/nbost|chamber-hero|spirit-media|treehouse|~\/dev/i);
+		const brief = await briefWithInstructions();
+		expect(brief.trimEnd().endsWith(OWN_INSTRUCTIONS)).toBe(true);
+		expect(brief).not.toMatch(/nbost|treehouse|~\/dev/i);
 	});
+
+	test.skipIf(!PRIVATE)(
+		PRIVATE ? "the brief names nothing on the private list" : `private names in the brief: ${NO_PRIVATE_NAMES}`,
+		async () => {
+			const brief = await briefWithInstructions();
+			expect(brief.length).toBeGreaterThan(0);
+			// true or false only: a failure is printed in a public CI log, which must not show the pattern.
+			expect(PRIVATE!.test(brief)).toBe(false);
+		},
+	);
 
 	test("without a price for the Steward's model the brief ranks and shows tokens, not dollars", async () => {
 		const store = memStore();

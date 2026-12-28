@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { NO_PRIVATE_NAMES, privateNamesPattern } from "../../../scripts/private-names.ts";
 import { PRICE } from "../../testing/overhead-fixtures.ts";
 import { parseConfigDoc } from "../config/layout-schema.ts";
 import { OVERHEAD_DEFAULTS, parseOverhead, perPrConfigured } from "./config.ts";
 
+const PRIVATE = privateNamesPattern(process.env);
 const prices = { "m-1": PRICE };
 const refuses = (section: unknown, message: string | RegExp, steward?: string) =>
 	expect(() => parseOverhead(section, steward)).toThrow(message);
@@ -18,8 +20,18 @@ describe("defaults are neutral", () => {
 		expect(c.fleet.source).toBe("off");
 		expect(c.investigator.model).toBeNull();
 		expect(c.investigator.projectId).toBeNull();
-		expect(JSON.stringify(c)).not.toMatch(/claude|opus|sonnet|haiku|nbost|chamber-hero|spirit/i);
+		expect(JSON.stringify(c)).not.toMatch(/claude|opus|sonnet|haiku|nbost/i);
 	});
+
+	test.skipIf(!PRIVATE)(
+		PRIVATE
+			? "nothing in the defaults is a name on the private list"
+			: `private names in the defaults: ${NO_PRIVATE_NAMES}`,
+		() => {
+			// true or false only: a failure is printed in a public CI log, which must not show the pattern.
+			expect(PRIVATE!.test(JSON.stringify(parseOverhead(undefined)))).toBe(false);
+		},
+	);
 
 	test("every metric defaults to report-only, so nothing triggers until the operator says so", () => {
 		const t = parseOverhead({}).triggers;

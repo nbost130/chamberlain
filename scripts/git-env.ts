@@ -11,6 +11,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PRIVATE_NAMES_ENV, privateNames } from "./private-names.ts";
 
 /**
  * Every variable that names a repository, an index, an object store, a config source or a git program, or that git exports to a hook.
@@ -97,9 +98,12 @@ export function scratchGitHome(): { root: string; home: string; env: Env } {
  * The environment for a test run: sealed, with a scratch HOME and global git config and no system config. The developer's own
  * `<HOME>/bin` leaves the PATH here, while the original HOME is still known: the test preload (src/test-setup.ts) removes
  * `<HOME>/bin` too, but by the time it runs HOME is already the scratch home, so it could no longer name the original.
+ * For the same reason the developer's private-name list is read here and passed on in the environment.
  */
 export function testRunEnv(base: Record<string, string | undefined>, scratch: { env: Env }): Env {
 	const env = { ...sealedGitEnv(base), ...scratch.env };
+	const names = privateNames(base);
+	if (names.length > 0) env[PRIVATE_NAMES_ENV] = names.join("\n");
 	if (base.HOME && env.PATH !== undefined)
 		env.PATH = env.PATH.split(":")
 			.filter((entry) => entry !== `${base.HOME}/bin`)
