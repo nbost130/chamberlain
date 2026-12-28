@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { memStore } from "../../testing/store.ts";
 import { addInForce, propose, type RulingOpts, readRulings } from "./rulings.ts";
 import { confirmRuling } from "./rulings-change.ts";
+import { narrowerInForce } from "./rulings-supersede.ts";
 
 const NOW = () => Date.parse("2026-12-01T12:00:00Z");
 const said = { words: "Approve", decides: "Lead with a photo" };
@@ -72,6 +73,71 @@ describe("a wider scope on wording already held", () => {
 	test("a repository named in other capitals is the same scope", () => {
 		const d = held({ scope: "repo:acme/site" });
 		expect(again(d, { scope: "repo:Acme/Site" })).toMatchObject({ id: "R1", alreadyInForce: true });
+	});
+});
+
+describe("confirm and retire the named narrower copies (#185)", () => {
+	test("plain confirm still leaves the narrower copy in force, with its bounds", () => {
+		const d = held({ expires: "2027-01-01", untilClosed: "acme/site#12" });
+		again(d, { scope: "everywhere" });
+		expect(narrowerInForce(readRulings(d), readRulings(d)[1]!, NOW()).map((r) => r.id)).toEqual(["R1"]);
+		confirmRuling(d, "R2", undefined, NOW);
+		expect(rows(d)).toEqual([
+			["R1", "in-force", "steward"],
+			["R2", "in-force", "everywhere"],
+		]);
+		expect(readRulings(d)[1]).toMatchObject({ expires: "2027-01-01", untilClosed: "acme/site#12" });
+	});
+
+	test("retires only the ids named, and keeps the wider ruling's bounds", () => {
+		const d = held({ expires: "2027-01-01", until: "launch" });
+		addInForce(d, { words: "Hold", decides: "Wait", source: "chat", how: "x", by: "owner", quoted: "Hold" }, NOW);
+		again(d, { scope: "everywhere" });
+		confirmRuling(d, "R3", { retireNarrower: ["R1"] }, NOW);
+		expect(readRulings(d).map((r) => [r.id, r.status, r.scope])).toEqual([
+			["R1", "retired", "steward"],
+			["R2", "in-force", "steward"],
+			["R3", "in-force", "everywhere"],
+		]);
+		expect(readRulings(d).find((r) => r.id === "R1")).toMatchObject({
+			retiredHow: "retired",
+			retiredWhy: "narrower copy of R3",
+		});
+		expect(readRulings(d).find((r) => r.id === "R3")).toMatchObject({ expires: "2027-01-01", until: "launch" });
+	});
+
+	test("refuses an id that is not a narrower copy, and writes nothing", () => {
+		const d = held();
+		addInForce(d, { words: "Hold", decides: "Wait", source: "chat", how: "x", by: "owner", quoted: "Hold" }, NOW);
+		again(d, { scope: "everywhere" });
+		const before = JSON.stringify(readRulings(d));
+		expect(() => confirmRuling(d, "R3", { retireNarrower: ["R1", "R2"] }, NOW)).toThrow(
+			"R2 is not a narrower copy of R3",
+		);
+		expect(JSON.stringify(readRulings(d))).toBe(before);
+	});
+
+	test("does not retire a second narrower copy that was not named", () => {
+		const d = held({ scope: "repo:acme/site" });
+		addInForce(
+			d,
+			{
+				...said,
+				source: "chat",
+				how: "x",
+				opts: { scope: "repo:acme/app" },
+				by: "owner",
+				quoted: said.words,
+			},
+			NOW,
+		);
+		again(d, { scope: "everywhere" });
+		confirmRuling(d, "R3", { retireNarrower: ["R1"] }, NOW);
+		expect(readRulings(d).map((r) => [r.id, r.status])).toEqual([
+			["R1", "retired"],
+			["R2", "in-force"],
+			["R3", "in-force"],
+		]);
 	});
 });
 

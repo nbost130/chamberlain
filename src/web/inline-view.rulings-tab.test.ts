@@ -55,7 +55,10 @@ test("with nothing proposed there is no waiting section and no link", async () =
 });
 
 /** The full page's script, opened at `/rulings` with this fragment: the html it draws and the address it leaves. */
-async function fullPage(hash: string) {
+async function fullPage(
+	hash: string,
+	rulings = [ruling("R1", "in-force"), ruling("R2", "proposed"), ruling("R3", "proposed")],
+) {
 	const app = { innerHTML: "", className: "", addEventListener() {} };
 	const replaced: string[] = [];
 	const document = {
@@ -64,7 +67,6 @@ async function fullPage(hash: string) {
 		querySelector: () => null,
 		activeElement: null,
 	};
-	const rulings = [ruling("R1", "in-force"), ruling("R2", "proposed"), ruling("R3", "proposed")];
 	const globals = {
 		document,
 		window: { addEventListener() {} },
@@ -90,4 +92,25 @@ test("the full page opened from that button selects the ruling among the proposa
 	const plain = await fullPage("");
 	expect(plain.html).toContain("PROPOSED, NOT IN FORCE · R3");
 	expect(plain.replaced).toEqual([]);
+});
+
+test("a wider proposal names the narrower copies and what supersedes will retire, with Confirm and retire (#185)", async () => {
+	const page = await fullPage("#R2", [
+		ruling("R1", "in-force", { words: "Approve", decides: "Lead with a photo", expires: "2027-01-01" }),
+		ruling("R2", "proposed", {
+			words: "Approve",
+			decides: "Lead with a photo",
+			scope: "everywhere",
+			expires: "2027-01-01",
+			supersedes: ["R4"],
+			narrower: [{ id: "R1", scope: "steward", expires: "2027-01-01" }],
+			willRetire: [{ id: "R4", scope: "steward", until: "launch" }],
+		}),
+		ruling("R4", "in-force", { words: "Old", decides: "Old rule", until: "launch" }),
+	]);
+	expect(page.html).toContain("Narrower copies still in force: R1 (Steward only, expires 2027-01-01)");
+	expect(page.html).toContain("Confirming retires: R4 (Steward only, until launch)");
+	expect(page.html).toContain('data-ract="confirm-retire"');
+	expect(page.html).toContain("Confirm and retire R1");
+	expect(page.html).toContain('data-ract="confirm"');
 });

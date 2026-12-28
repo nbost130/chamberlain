@@ -673,7 +673,9 @@ every writer (the Steward's `ruling.ts`, the page, the one-time importer) gets t
   `supersedesNotAdded`): "already recorded as R1 (in force); nothing new added". A proposal that names a wider scope than any live ruling
   with those words reaches is not such a repeat (#183): it is filed as a new proposal at that scope. It replaces nothing, before or
   after its confirm: the narrower rulings and any pending proposal stay as they are until the principal retires them, and only a
-  `supersedes` named outright retires a ruling. It takes no time bound when one of those in force has none, else the first one's.
+  `supersedes` named outright retires a ruling. The rulings page names those narrower copies (id, scope and time bounds) and what a
+  proposal's `supersedes` will retire; Confirm leaves the copies in force, and Confirm and retire retires only the ids the page showed
+  (#185). It takes no time bound when one of those in force has none, else the first one's.
 - **The supersede graph has no cycle.** Its edges are every live ruling's `supersedes`, proposed and in force. A new edge that would close
   a cycle (R1 → R2 → R1, or longer), or a ruling that would supersede itself, is refused inside the same `BEGIN IMMEDIATE` write, with the
   cycle named, and nothing is written. Confirming a ruling re-checks the whole graph, so a cycle that came in another way (an imported
@@ -695,7 +697,9 @@ every writer (the Steward's `ruling.ts`, the page, the one-time importer) gets t
   (`src/core/decide/hold-lookup.ts`): an issue first, then the PR. A confirmed close or merge retires it as `until-closed`, with what was
   seen in `retiredWhy`; open keeps it; anything else (an API error, no reader, an unreadable answer) keeps it in force and raises the alarm
   `ruling-until-closed:<ref>`, cleared on the next good read. A retirement that itself fails raises `ruling-retire-failed:<ref>`, which
-  stays open (so it notifies once per repeat interval) until the retirement succeeds or the reference reads open again.
+  stays open (so it notifies once per repeat interval) until the retirement succeeds or the reference reads open again. A pass also
+  clears either alarm when no live ruling waits on that reference any more, including one left open from before the failing list
+  existed (#185).
 - **The auto-offer files questions, never rulings** (`src/core/ops/ruling-offer.ts`). The page and `chamberlain rulings heard` only
   append the principal's words to a state-table list, and only when `rulings.autoOffer.mode` is not `off`. The daemon's housekeeping asks
   the idle-thread classifier's provider one question per entry (`OFFER_BANK`), under that classifier's consent, redaction and daily budget,
