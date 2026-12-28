@@ -52,7 +52,7 @@ After release/cutover, preserve an existing installation with `chamberlain model
 
 ## Builder placement at launch
 
-To let the Steward place Worker and Butler jobs across machines, put their approved host and model choices in one named profile. Existing single-server selections continue to work. Merge the following keys into the existing configuration, preserving the other roles. In this example the connected servers are named `mac` and `omar`. Replace the provider instance IDs and model IDs with values advertised on each server.
+To let the Steward place Worker and Butler jobs across machines, put their approved host and model choices in one named profile. Existing single-server selections continue to work. Merge the following keys into the existing configuration, preserving the other roles. In this example the connected servers are named `mac` and `relay-host`. Replace the provider instance IDs and model IDs with values advertised on each server.
 
 ```json
 {
@@ -72,7 +72,7 @@ To let the Steward place Worker and Butler jobs across machines, put their appro
           ]
         },
         {
-          "server": "omar",
+          "server": "relay-host",
           "capacity": 3,
           "candidates": [{ "instanceId": "local", "model": "local-model" }]
         }

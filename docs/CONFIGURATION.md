@@ -289,7 +289,7 @@ turns of their own (a runaway), with no configuration, and one built-in check on
 It polls no-mistakes / AXI for parked prepare-pr runs on the **same host as the daemon** (other machines: `hosts`, below), on
 **its own timer** (`intervalMinutes`, default 1) — not the two-hourly routine sweep — so the 1m / 15m wake policy can fire.
 Do not register `prepare-pr` under `sweep.checks` (reserved built-in names). Code defaults keep both modes **`shadow`**
-and `enabled: false` until configured. **Nathan 2026-11-16:** Mithrandir runs both modes **`live`** (no shadow soak).
+and `enabled: false` until configured. **Nathan 2026-11-16:** the build host runs both modes **`live`** (no shadow soak).
 
 ```json
 {
@@ -312,8 +312,8 @@ and `enabled: false` until configured. **Nathan 2026-11-16:** Mithrandir runs bo
 | `intervalMinutes` | `1` | Minutes between scans; housekeeping asks each minute whether due. |
 | `stateDb` | `~/.no-mistakes/state.sqlite` | Read-only no-mistakes state database. |
 | `repos` | none | `{ name, path }` targets on the daemon's host; non-empty when given. With none, this host is not checked and the daemon logs one warning. `prepare-pr status` and `link` use it when `--repo` is left out. |
-| `oneWayMode` | `shadow` | Mode for urgent one-way-door findings (`check:prepare-pr`). Mithrandir: `live`. |
-| `otherMode` | `shadow` | Mode for other gates + settled-mismatch (`check:prepare-pr-other`). Mithrandir: `live`. |
+| `oneWayMode` | `shadow` | Mode for urgent one-way-door findings (`check:prepare-pr`). Build host: `live`. |
+| `otherMode` | `shadow` | Mode for other gates + settled-mismatch (`check:prepare-pr-other`). Build host: `live`. |
 | `hosts` | none | Other machines to look on, below. |
 
 Each finding is one parked run (`dedupKey` `prepare-pr:<runId>:<step>:<status>:<head>`): repo, branch, run id, short head, **exact gate step**, and

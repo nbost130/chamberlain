@@ -17,7 +17,7 @@ Counts below were read on 2026-11-14 at about 09:00 EST and drift.
 | Steward tokens (PR #12, open; renumbering to migration 14 because #14 took 13) | table `steward_wake_usage` in `chamberlain.db`, hourly in the daemon | Tokens and requests per Steward wake, from its transcripts | Steward only; sums requests without model or cache-write TTL; skips sidechains (subagents were 7% of spend). |
 | Classifier dispositions (#14, merged `f6d49eb`) | table `thread_dispositions` (migration 13), edited later | One row per classification: provider (`rules`, `jev`, `haiku`), model, mode (`shadow`, `live`), action, `reasons` (bank question ids with probabilities), `sent_chars`, `redactions`, `input_tokens`, `cost_usd`, `latency_ms`, `error`, and `feedback`/`corrected_action` (nothing writes those yet: #19) | The only model spend not in a transcript, so no transcript reader sees it. Input tokens only; `cost_usd` is a fixed rate for Jev and the CLI's own figure for Haiku, so it cannot be repriced. `error` is exception text. Rows change when a label arrives, so it is not append-only. |
 | Usage log (issue #16), scorecard (#15) | not built | 15-minute plan utilization; four buckets per merged PR and week | #15 needs every thread's spend, which only transcripts hold. |
-| One-off report | `~/.local/state/chamberlain/reports/subscription-efficiency-2026-11-14.md` | 14 and 30 day spend, model mix, sinks | Mithrandir only (Omar has 816 transcripts, the Mac did not resolve); one overwritten utilization snapshot; no thread-to-PR join beyond directory names. |
+| One-off report | `~/.local/state/chamberlain/reports/subscription-efficiency-2026-11-14.md` | 14 and 30 day spend, model mix, sinks | build host only (the relay host has 816 transcripts, the Mac did not resolve); one overwritten utilization snapshot; no thread-to-PR join beyond directory names. |
 | LifeOS `UsageAggregator.ts` | Mac launchd, nightly | Per-day totals by model, rebuilt from raw transcripts | No session, thread or PR. Its header says transcripts are pruned in about 5 days; this host's reach back to Oct 14, so retention differs per host. Reuse its pricing (cache-write TTLs, de-dup by `requestId`). |
 
 Not a source: LifeOS files such as `codex-runs.jsonl`. Chamberlain is standalone; it reads the CLIs' own files, as the aggregator does.
@@ -193,20 +193,20 @@ under `Nice=19`, idle IO and a 10% CPU quota (launchd: `Nice`, `LowPriorityIO`).
 3. **Spool.** Each run that produced rows seals one immutable gzipped NDJSON chunk under `spool/` (at most 4 MB and 50k rows; a larger run splits), named `<host>-<utc>-<seq>` with a `.meta` of its length and sha256, written by temp-file plus rename. A chunk is never appended to. It is deleted only by `collect --ack <name>:<sha256>`, which checks the hash. One lock file per host stops overlapping runs. Cap: 20 MB per host and 90 days; past either, the oldest unacknowledged chunks are dropped and one durable `spool.lost` row (count, bytes, time range) goes into the next chunk.
 4. **Plan utilization** (#16): one row per account, window and 15-minute slot. The source is recorded (`endpoint`, or a stale cache/rollout read); a stale read is stored but excluded from "time at or above 90%", and a missing slot is unknown, never carried forward. The account id is the provider's own account id, hashed, so hosts sharing an account de-duplicate.
 
-**Pull, over the ssh Mithrandir already has** (no new key, no push). Config `collectHosts`: `omar` as `ssh omar`, and the Mac as `nbost@nathans-macbook-air`, each with the
-absolute path of its `chamberlain` binary (a non-interactive ssh shell does not have it on `PATH`). On its own 15-minute tick Mithrandir collects its own spool, then for
+**Pull, over the ssh the build host already has** (no new key, no push). Config `collectHosts`: `relay-host` as `ssh relay-host`, and the Mac as `user@laptop-host`, each with the
+absolute path of its `chamberlain` binary (a non-interactive ssh shell does not have it on `PATH`). On its own 15-minute tick the build host collects its own spool, then for
 each host runs `ssh -o BatchMode=yes -o ConnectTimeout=5 <host> <bin> collect --manifest` (chunk name, length, sha256) and then `collect --emit <name>` for at most 5 chunks, all under
 one `timeout 60` that kills the process. The receiver accepts only a name matching `^[a-z0-9._-]{1,80}$` that the manifest listed, reads exactly `length` bytes, and
 rejects a chunk over its limits, with a hash mismatch, or holding a row whose `host` is not the configured name or that fails the table schema (the remote is untrusted).
 A good chunk is ingested in one transaction by `(host, session, turn_key, rev)`, then `--ack <name>:<sha256>`. A short stream, a timeout or a rejection gets no ack and
-the chunk stays; a crash between commit and ack re-pulls the chunk and ingest ignores it. An unreachable host is one `log.change` transition, never an error loop. Timers on the Mac and Omar are user-level units. Outcomes (PRs, issues, releases, reviews, reverts) come from
-GitHub through the daemon's existing `gh` setting, hourly, from Mithrandir only.
+the chunk stays; a crash between commit and ack re-pulls the chunk and ingest ignores it. An unreachable host is one `log.change` transition, never an error loop. Timers on the Mac and the relay host are user-level units. Outcomes (PRs, issues, releases, reviews, reverts) come from
+GitHub through the daemon's existing `gh` setting, hourly, from the build host only.
 
 | Failure | What happens |
 | --- | --- |
-| Mac or Omar off or unreachable | no spend there; Mithrandir pulls at the first tick after it is back; the report prints "mac: data through <t>" and never zero-fills |
+| Mac or relay host off or unreachable | no spend there; the build host pulls at the first tick after it is back; the report prints "mac: data through <t>" and never zero-fills |
 | Timer or binary broken on a host | the report flags any host silent for over an hour that has reported before; the collector also logs its own `collect.run` (CPU ms, bytes read) |
-| Mithrandir offline, or a pull, hash check or ack fails | the host keeps every unacknowledged chunk until the byte or age cap, then `spool.lost` records the loss durably and the next pull shows it; no ack follows a failure |
+| Build host offline, or a pull, hash check or ack fails | the host keeps every unacknowledged chunk until the byte or age cap, then `spool.lost` records the loss durably and the next pull shows it; no ack follows a failure |
 | Transcript pruned before collect | a gap; recorded as a gap when the oldest remaining file starts after the last cursor |
 
 ## 7. Migration and the reshape of #12, #15, #16
@@ -258,7 +258,7 @@ same `obs` query API as `report`; only `mark` writes the ledger. No change to #1
 | Item | Decision |
 | --- | --- |
 | (a) outcome weights | the proposal, as a config default (`outcomeWeights`) printed beside every weighted number; reversible |
-| (b) Mac and Omar | pull over the existing ssh; user-level timers; no new key, no push (section 6) |
+| (b) Mac and the relay host | pull over the existing ssh; user-level timers; no new key, no push (section 6) |
 | (c) plan tier and price | answered (Q-hlc5v582c): Claude Max 20x, Codex Pro, no prices. Tiers are `plans.*` config; prices are `planPriceUsd.*`, empty, never hard-coded; the report shows share of plan from window percentages and API list-price dollars, labeled (section 2) |
 | (d) weekly wake | yes, one a week: top 3 changes plus the link (section 5) |
 | (e) `bucket:` line and review trailer | yes; the Steward uses them once the parsers land (B3 for the line, B5 for the trailer) |
