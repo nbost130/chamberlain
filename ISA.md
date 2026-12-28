@@ -26,6 +26,8 @@ Changing the configured provider restores Decisions without reconfiguring unrela
 
 ## Criteria
 
+- [x] ISC-25 (#180): Native T3 command approvals and their held pointers show the same risk assessment in the queue. Missing evidence shows as unknown and flagged assessments carry a recommendation. The pointer carries no command text. Evidence is in `src/web/native-approval-risk.test.ts`.
+
 - [x] ISC-24 (#171): The Steward health reading describes the Steward session now running, and its format signal counts the last 20 graded replies across the thread’s recent sessions, so a fresh short session is not read as "No reply samples". Falsifier: a session that differs from the stored reading’s waits for the hourly check; the count skips earlier sessions, reaches past a compaction, or carries their context or rereads into the measured session; measuring early starts a second hand-off for a thread told within the hour; or the panel hides which session was measured and when it began. Evidence: `steward-health.earlier-sessions.test.ts`, `steward-health.fresh-session.test.ts`, `transcript.test.ts`, the engine tick in `engine-steward-context-sample.test.ts`, and `inline-view.session.test.ts`; six isolated mutations failed their tests.
 - [x] ISC-23: A Steward compaction verdict uses context measured after the reset. Falsifier: a request sampled in the compaction turn declares success or failure, or a fresh high reading fails to trigger handoff. Evidence: both incident measurements reproduced the false verdict before the fix, then cleared without a handoff after the next request reported the smaller context. A fresh above-limit reading still triggers handoff.
 
@@ -263,6 +265,7 @@ Safety regressions cover stale recovered-source failures, unreadable source hold
 | XFER-2 | A transfer whose unreceipted wakes all expired does not seal and close, a recent one no longer transfers and closes on its receipt, or retention frees a root's id while its transfer is open. `bun test src/core/steward/steward-transfer-age.test.ts src/core/steward/steward-expire.relay.test.ts` |
 | XFER-3 | `steward expire` expires anything without `--live`, on a bad argument, for a generation that is not retired, or newer than `--older-than`. `bun test src/core/steward/steward-expire.test.ts src/crash.steward-transfer-age.test.ts` (the second runs the real daemon and command) |
 | XFER-4 | The relay makes a first attempt at a replay that carries only expired wakes, held or already composed; an attempted one is cancelled under the relay; a wake still owed is not sent; or a pass judges the whole backlog. `bun test src/core/steward/steward-expire.relay.test.ts` |
+| XFER-5 (#242) | An operator release succeeds or writes a receipt after retention prunes its wake and a different wake takes that rowid before the write transaction begins. `bun test src/core/steward/steward-discharge.test.ts` |
 
 ## Fresh-context wakes (#151)
 
@@ -311,3 +314,10 @@ The CLI also issued a token through the active T3 binary against a disposable da
 | --- | --- |
 | Thread state, goal scans and prepare-pr use the same settlement timestamp comparison. A newer unset wins, equal timestamps count as settled, and malformed timestamps are ignored. | `bun test src/adapters/t3/state.test.ts src/adapters/t3/waiting.secret-or-link-request.test.ts` |
 | A hook-drop notice after the latest user message suppresses the resend wake. Silent drops and unrelated notices still count, and a later user message is evaluated on its own. | `bun test src/core/decide/undelivered.test.ts src/adapters/t3/watch.test.ts` |
+
+## Steward receipt scans (#204)
+
+| Criterion | Evidence |
+| --- | --- |
+| Webhook receipt discovery reads the scheduled-run index once per scope and looks up each input message by ID. Candidates keep their own time window and thread scope. The earliest eligible completion counts, malformed rows do not hide valid receipts, and RPC receipts still count. | `bun test src/adapters/t3/receipts-batch.test.ts` verifies both query plans and batch results, including a thread with 18,000 unrelated scheduled runs. |
+| Startup and polling look up receipts in a read-only subprocess. Startup uses both adoption timestamps when they differ and records available receipts before wake delivery begins. Worker failure leaves receipts unseen and startup continues. | `bun test src/adapters/t3/receipts-batch.test.ts src/crash.steward-switch.test.ts` verifies adoption, worker exits and deadlines, and crash recovery. `bun scripts/smoke.ts <release-tarball>` verifies the standalone daemon persists a receipt. |

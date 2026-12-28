@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { openStore } from "./store/sqlite-store.ts";
 
 const WORKER = new URL("../testing/store-worker.ts", import.meta.url).pathname;
+const WRITER_LOCK_WAIT_MS = 30_000;
 const dirs: string[] = [];
 afterEach(() => {
 	for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -20,7 +21,13 @@ async function race(workers: number, mode: string, n: number) {
 	openStore(path).close(); // migrated once, so the workers race on writes and not on creation
 	const startAt = Date.now() + 1500;
 	const procs = Array.from({ length: workers }, (_, i) =>
-		Bun.spawn(["bun", WORKER, path, String(i), String(startAt), mode, String(n)], { stdout: "pipe", stderr: "pipe" }),
+		Bun.spawn(
+			[process.execPath, WORKER, path, String(i), String(startAt), mode, String(n), String(WRITER_LOCK_WAIT_MS)],
+			{
+				stdout: "pipe",
+				stderr: "pipe",
+			},
+		),
 	);
 	const results = await Promise.all(
 		procs.map(async (p) => {

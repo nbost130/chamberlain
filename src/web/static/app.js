@@ -312,13 +312,13 @@ function radarSvg(r) {
 		parts.push(`<line class="axis" x1="${n(g.center.x)}" y1="${n(g.center.y)}" x2="${n(s.end.x)}" y2="${n(s.end.y)}"></line>`);
 		parts.push(`<text class="rlbl" x="${n(s.label.x)}" y="${n(s.label.y)}" text-anchor="${esc(s.label.anchor)}">${esc(s.label.text)}</text>`);
 	}
-	parts.push(`<polygon class="shape" points="${esc(g.shape)}"></polygon>`);
+	if (g.shape) parts.push(`<polygon class="shape" points="${esc(g.shape)}"></polygon>`);
 	for (const d of g.dots) {
 		const x = byKey[d.key];
 		if (!x) continue;
 		parts.push(`<g class="rdot lv-${esc(x.level)}" tabindex="0" role="button" data-risk-dim="${esc(x.key)}" aria-label="${esc(`${x.label}: ${x.level}, ${x.words}. ${x.why}`)}"><circle class="hit" cx="${n(d.x)}" cy="${n(d.y)}" r="15"></circle><circle class="dotfill" cx="${n(d.x)}" cy="${n(d.y)}" r="6.5"></circle></g>`);
 	}
-	return `<svg class="radar" viewBox="${esc(g.viewBox)}" role="group" aria-label="Risk radar: seven dimensions, one dot each">${parts.join("")}</svg>`;
+	return `<svg class="radar" viewBox="${esc(g.viewBox)}" role="group" aria-label="Risk radar">${parts.join("")}</svg>`;
 }
 // The asker's recommendation, beside the radar: approve, reject or modify (with what to change), and why. Required on a flagged item.
 const REC_WORD = { approve: "Approve", reject: "Reject", modify: "Modify" };
@@ -331,13 +331,14 @@ function riskHtml(i) {
 	const r = i.riskView;
 	if (!r?.axes?.length) return i.recommendation?.action ? `<div class="risk">${recommendationHtml(i)}</div>` : "";
 	const line = (x) => `<li class="lv-${esc(x.level)}" data-risk-line="${esc(x.key)}"><b>${esc(x.label)}</b> <span class="lvl">${esc(x.level)}</span> <span class="words">(${esc(x.words)})</span><span class="why">${esc(x.why)}</span></li>`;
-	return `<div class="risk${r.flagged ? " flagged" : ""}"><span class="lbl">RISK, AS THE THREAD DECLARED IT${r.flagged ? ` · <span class="t-risk">${esc(r.chip)}</span>` : ""}</span>
+	return `<div class="risk${r.flagged ? " flagged" : ""}"><span class="lbl">${r.source === "command" ? "RISK FROM THE APPROVAL REQUEST" : "RISK, AS THE THREAD DECLARED IT"}${r.flagged ? ` · <span class="t-risk">${esc(r.chip)}</span>` : ""}</span>
 		<div class="risk-body">${radarSvg(r)}<div class="risk-side">${recommendationHtml(i)}<p class="risk-note" aria-live="polite">Tap or focus a dot to read it.</p></div></div>
-		<details class="risk-list"><summary>All seven in words</summary><ul>${r.axes.map(line).join("")}</ul></details></div>`;
+		<details class="risk-list"${r.source === "command" ? " open" : ""}><summary>Risk by dimension</summary><ul>${r.axes.map(line).join("")}</ul></details></div>`;
 }
 // A dot read into the note: the dimension, its level in words, and the thread's line why.
 function showRisk(dot) {
-	const i = current();
+	const card = dot.closest("[data-card]");
+	const i = card ? S.cards.find((c) => c.id === card.dataset.card) : current();
 	const x = i?.riskView?.axes?.find((a) => a.key === dot.dataset.riskDim);
 	const note = dot.closest(".risk")?.querySelector(".risk-note");
 	if (!x || !note) return;
@@ -408,7 +409,7 @@ function detailHtml() {
 		<div class="headline"><h1>${esc(i.title)}</h1>${i.context ? contextHtml(i.context) : ""}${!i.secret && i.details ? `<details class="technical-details"><summary>Details</summary><pre>\n${esc(i.details)}</pre></details>` : ""}</div>`;
 	if (i.cardRequest && !i.secret) {
 		// A card pointer is never answered here: the card is acted on in its own thread. Dismiss stops tracking this item without answering the card.
-		return `${mtop}<section class="detail" aria-label="Selected decision">${head}
+		return `${mtop}<section class="detail" aria-label="Selected decision">${head}${riskHtml(i)}
 			<div class="secret"><b>Act on the question card itself.</b><span>This question points to a question card waiting in its thread. Answer or approve it there. Dismiss stops tracking this item and does not answer the card.</span>
 			${threadHref(i) ? `<a href="${esc(threadHref(i))}">Open ${esc(i.thread)} in T3</a>` : `<span>Open “${esc(i.thread)}” on ${esc(i.server)} in T3.</span>`}</div>
 			${actionsHtml(i, false, NOT_NOW_BTN)}
@@ -571,7 +572,7 @@ const armedFor = (c) => { const a = S.carm[c.id]; return a && a.choice === cardP
 const cardDismiss = (c) => `<div class="item-actions" role="group" aria-label="Ways to handle this card"><button type="button" class="mini" data-cact="dismiss" data-cid="${esc(c.id)}" title="Hide from these views; the thread request stays">Dismiss</button></div>`;
 function cardHtml(c) {
 	const head = `<div class="crumbs"><span class="chip ${esc(c.type)}">${esc(CARD_KIND[c.type] || c.type)}</span><span>${esc(c.threadTitle)}</span><span>${esc(c.server)}</span>${threadHref(c) ? `<a class="open" href="${esc(threadHref(c))}">Open thread</a>` : ""}</div>
-		<div class="headline"><h1>${esc(c.header || "Question")}</h1>${c.question ? contextHtml(c.question) : ""}</div>${c.command ? `<pre class="cmd">${esc(c.command)}</pre>` : ""}`;
+		<div class="headline"><h1>${esc(c.header || "Question")}</h1>${c.question ? contextHtml(c.question) : ""}</div>${c.command ? `<pre class="cmd">${esc(c.command)}</pre>` : ""}${riskHtml(c)}`;
 	if (!c.answerable) return `<article class="ccard" data-card="${esc(c.id)}">${head}<div class="secret"><span>${esc(c.why || "Answer it in its thread.")}</span></div>${cardDismiss(c)}</article>`;
 	const pick = cardPick(c), armed = armedFor(c);
 	const opts = c.options.map((o, k) => `<label class="opt ${k === pick ? "on" : ""}"><input type="radio" name="copt-${esc(c.id)}" data-cid="${esc(c.id)}" value="${k}" ${k === pick ? "checked" : ""}><span class="txt"><span class="lbl">${inlineHtml(o.label)}${k === c.recommended ? '<span class="rec">RECOMMENDED</span>' : ""}</span>${o.detail ? `<span class="det">${inlineHtml(o.detail)}</span>` : ""}</span></label>`).join("");
@@ -634,6 +635,35 @@ const rvisible = () => {
 };
 const rretired = (r) => r.retiredHow === "only this once" ? "only this once" : r.retiredHow === "superseded" ? `superseded${r.supersededBy ? ` by ${r.supersededBy}` : ""}` : r.retiredHow === "duplicate" ? `duplicate${r.supersededBy ? ` of ${r.supersededBy}` : ""}` : r.retiredHow === "expired" ? "expired" : r.retiredHow === "until-closed" ? `retired when ${r.untilClosed ?? "its task"} closed` : "retired";
 const rbound = (r) => [r.expires ? `expires ${r.expires}` : "", r.until ? `until ${r.until}` : "", r.untilClosed ? `until ${r.untilClosed} closes` : ""].filter(Boolean).join(", ");
+const rcopy = (x) => `${x.id} (${scopeLabel(x.scope ?? "steward")}${rbound(x) ? `, ${rbound(x)}` : ""})`;
+const sameScope = (a, b) => String(a ?? "steward").toLowerCase() === String(b ?? "steward").toLowerCase();
+const covers = (outer, inner) => {
+	const a = String(outer ?? "steward").toLowerCase(), b = String(inner ?? "steward").toLowerCase();
+	return a === b || a === "everywhere" || (b === "steward" && a !== "steward");
+};
+const strictlyCovers = (outer, inner) => covers(outer, inner) && !sameScope(outer, inner);
+const sameRulingText = (a, b) => String(a).replace(/\s+/g, " ").trim().toLowerCase() === String(b).replace(/\s+/g, " ").trim().toLowerCase();
+const draftCopies = (r) => {
+	const scope = S.rscope[r.id] ?? r.scope ?? "steward";
+	const decides = S.rwording[r.id] ?? r.decides;
+	if (!sameRulingText(decides, r.decides)) return [];
+	return S.rulings.filter((x) => x.id !== r.id && x.status === "in-force" && !x.expired && sameRulingText(x.words, r.words) && sameRulingText(x.decides, r.decides) && strictlyCovers(scope, x.scope ?? "steward"));
+};
+const previewCopy = (x) => ({ id: x.id, scope: x.scope ?? "steward", ...(x.expires ? { expires: x.expires } : {}), ...(x.until ? { until: x.until } : {}), ...(x.untilClosed ? { untilClosed: x.untilClosed } : {}) });
+function paintDraftCopies(r) {
+	const copies = draftCopies(r);
+	const narrow = document.getElementById("rnarrow");
+	const btn = document.getElementById("rretire");
+	if (narrow) {
+		narrow.hidden = !copies.length;
+		const line = narrow.querySelector?.(".from") ?? narrow;
+		line.textContent = copies.length ? `Narrower copies still in force: ${copies.map(rcopy).join("; ")}` : "";
+	}
+	if (btn) {
+		btn.hidden = !copies.length;
+		if (copies.length) btn.textContent = `Confirm and retire ${copies.map((x) => x.id).join(", ")}`;
+	}
+}
 const rscopeChoices = (r) => [...new Set(["steward", ...(String(r.scope).startsWith("repo:") ? [r.scope] : []), "everywhere"])];
 const rstate = (r) => r.status === "retired" ? `<div class="state off">${esc(rretired(r))}</div>`
 	: r.expired ? `<div class="state warn">expired ${esc(r.expires)}</div>`
@@ -671,8 +701,13 @@ function rasideHtml(r) {
 	const from = r.source === "chat" ? `Your words in chat, ${esc(r.date)}` : `Your answer on a question card, ${esc(r.date)}`;
 	const wording = S.rwording[r.id] ?? r.decides;
 	const cites = r.recent?.length ? r.recent.map((c) => `<span>${esc(c.decision)}</span>`).join("") : '<span class="zero">Not cited by ID yet.</span>';
+	const copyRows = draftCopies(r);
+	const copies = copyRows.map(rcopy);
+	const retiring = (r.willRetire ?? []).map(rcopy);
+	const canConfirm = !r.expired && (!r.confirmed || r.status === "proposed");
 	const btns = r.status === "retired" ? "" : `<div class="btns">
-		${r.expired ? "" : !r.confirmed || r.status === "proposed" ? '<button type="button" class="btn-green" data-ract="confirm">Confirm <span class="kbd">Enter</span></button>' : '<button type="button" class="btn-sm" data-ract="edit">Save wording <span class="kbd">Enter</span></button>'}
+		${r.expired ? "" : canConfirm ? '<button type="button" class="btn-green" data-ract="confirm">Confirm <span class="kbd">Enter</span></button>' : '<button type="button" class="btn-sm" data-ract="edit">Save wording <span class="kbd">Enter</span></button>'}
+		${canConfirm ? `<button type="button" class="btn-sm" id="rretire" data-ract="confirm-retire"${copies.length ? "" : " hidden"}>Confirm and retire ${esc(copyRows.map((x) => x.id).join(", "))}</button>` : ""}
 		<button type="button" class="btn-sm" data-ract="once">Only this once <span class="kbd">O</span></button>
 		<button type="button" class="btn-sm btn-red" data-ract="retire">Retire <span class="kbd">X</span></button></div>`;
 	return `<aside class="raside" aria-label="Selected ruling"><span class="status s-${label[1]}">${label[0]} · ${esc(r.id)}</span>
@@ -680,6 +715,7 @@ function rasideHtml(r) {
 		<div class="stack"><label for="rw" class="from">${r.status === "retired" ? "What it decided" : "Wording I saved (edit before you confirm)"}</label>
 		<textarea id="rw" rows="4" ${r.status === "retired" ? "readonly" : ""}>${esc(wording)}</textarea></div>
 		<div class="stack">${r.status === "retired" ? `<span class="from">Applied to ${esc(scopeLabel(r.scope ?? "steward"))}</span>` : `${scopeSelect("rscope", S.rscope[r.id] ?? r.scope ?? "steward", rscopeChoices(r))}${(S.rscope[r.id] ?? r.scope) !== (r.scope ?? "steward") ? ' <button type="button" class="btn-sm" data-ract="scope">Change scope</button>' : ""}`}</div>
+		${canConfirm ? `<div class="stack" id="rnarrow"${copies.length ? "" : " hidden"}><span class="from">Narrower copies still in force: ${esc(copies.join("; "))}</span></div>` : ""}${retiring.length ? `<div class="stack"><span class="from">Confirming retires: ${esc(retiring.join("; "))}</span></div>` : ""}
 		${r.status === "retired" && (r.retiredWhy || r.supersededBy) ? `<div class="stack"><span class="from">Why it left force: ${esc(rretired(r))}</span><span class="words">${esc(r.retiredWhy || "")}</span></div>` : ""}${rbound(r) ? `<div class="stack"><span class="from">Time-bound: ${esc(rbound(r))}</span></div>` : ""}
 		<div class="cites"><span class="lbl">Last cited${r.cited ? ` (${r.cited})` : ""}</span>${cites}</div>${btns}</aside>`;
 }
@@ -690,10 +726,14 @@ async function rulingAct(action) {
 	if (action === "retire" && !confirm(`Retire ${r.id}? It stops being a standing ruling.`)) return;
 	try {
 		const scope = S.rscope[r.id];
-		await api(`/api/rulings/${encodeURIComponent(r.id)}/${action}`, { decides: S.rwording[r.id] ?? r.decides, ...(scope && scope !== r.scope ? { scope } : {}) });
+		const copies = draftCopies(r);
+		const retireNarrower = action === "confirm-retire" ? copies.map(previewCopy) : undefined;
+		if (action === "confirm-retire" && !retireNarrower.length) return;
+		const confirming = action === "confirm" || action === "confirm-retire";
+		await api(`/api/rulings/${encodeURIComponent(r.id)}/${action === "confirm-retire" ? "confirm" : action}`, { decides: S.rwording[r.id] ?? r.decides, ...(scope && scope !== r.scope ? { scope } : {}), ...(retireNarrower?.length ? { retireNarrower } : {}), ...(confirming ? { willRetire: (r.willRetire ?? []).map(previewCopy), expectedScope: r.scope ?? "steward", expectedExpires: r.expires ?? "", expectedUntil: r.until ?? "", expectedUntilClosed: r.untilClosed ?? "" } : {}) });
 		delete S.rwording[r.id];
 		delete S.rscope[r.id];
-		toast({ confirm: `${r.id} confirmed and in force.`, edit: `${r.id} wording saved.`, scope: `${r.id} now applies to ${scopeLabel(scope ?? r.scope)}.`, once: `${r.id} settled its one case and is no longer a ruling.`, retire: `${r.id} retired.` }[action]);
+		toast({ confirm: `${r.id} confirmed and in force.`, "confirm-retire": `${r.id} confirmed and in force; ${(retireNarrower ?? []).map((x) => x.id).join(", ")} retired.`, edit: `${r.id} wording saved.`, scope: `${r.id} now applies to ${scopeLabel(scope ?? r.scope)}.`, once: `${r.id} settled its one case and is no longer a ruling.`, retire: `${r.id} retired.` }[action]);
 		await load();
 	} catch (e) { failed(e); }
 }
@@ -753,7 +793,7 @@ app.addEventListener("input", (ev) => {
 	const i = current();
 	if (ev.target.id === "note" && i) S.note[i.id] = ev.target.value;
 	if (ev.target.id === "wording" && i) S.wording[i.id] = ev.target.value;
-	if (ev.target.id === "rw") { const r = rvisible()[S.rsel]; if (r) S.rwording[r.id] = ev.target.value; }
+	if (ev.target.id === "rw") { const r = rvisible()[S.rsel]; if (r) { S.rwording[r.id] = ev.target.value; paintDraftCopies(r); } }
 	if (S.batch && ev.target.dataset?.bwording) S.batch.wording[ev.target.dataset.bwording] = ev.target.value;
 });
 

@@ -1,10 +1,17 @@
 /** The adapter contract for cards waiting on the operator: what a thread waits on, a card as the page shows it, and an answer's outcome. */
+import type { CommandAssessment } from "../../risk/command.ts";
 
 /** The kinds of waiting item. An adapter maps its own names onto these (T3 calls a link request by several names). */
 export type WaitKind = "user_input_request" | "approval_request" | "secret_request" | "link_request";
 export type WaitQuestion = { question?: string; options?: { label?: string; description?: string }[] };
 /** One thing a thread is waiting on: a question, an approval, a secret or a link request. */
-export type WaitingItem = { type: WaitKind; requestId: string; label: string; questions: WaitQuestion[] };
+export type WaitingItem = {
+	type: WaitKind;
+	requestId: string;
+	label: string;
+	questions: WaitQuestion[];
+	commandAssessment?: CommandAssessment;
+};
 
 /**
  * A read of one thread's cards. `ok: true`: the backend was connected for the whole read and answered in the shape the adapter
@@ -65,6 +72,7 @@ export type WaitingCard = {
 	link?: string;
 	/** An approval's command, or a proposal's text, exactly as the backend holds it (shown verbatim, never reflowed). */
 	command?: string;
+	commandAssessment?: CommandAssessment;
 	/** Fingerprint of the card exactly as the backend holds it. An answer must carry the one the operator saw. */
 	sig: string;
 };

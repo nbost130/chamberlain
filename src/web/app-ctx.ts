@@ -1,6 +1,7 @@
 /** What the page's handlers run on: its dependencies, the context made from them, and how an item or card is shown. */
 import type { WaitingCard } from "../core/adapter/adapter-waiting.ts";
 import type { AutoOfferMode } from "../core/config/rulings-config.ts";
+import { commandPointerContext, isCommandPointer } from "../core/items/card-hold.ts";
 import { type QuestionState, questionStates } from "../core/items/questions.ts";
 import { batchable } from "../core/items/questions-wake.ts";
 import { redactSecretCard, redactSecretFields } from "../core/items/secret-fields.ts";
@@ -8,6 +9,7 @@ import type { Capability } from "../core/ops/capability.ts";
 import { type Heard, hearWords } from "../core/ops/ruling-offer.ts";
 import type { Clock } from "../core/ops/rulings.ts";
 import type { Store } from "../core/store/store.ts";
+import { assessCommand } from "../risk/command.ts";
 import { riskView } from "../risk/index.ts";
 import { createItemActions } from "./queue-actions.ts";
 import type { Linker } from "./thread-links.ts";
@@ -121,15 +123,36 @@ const secretOf = (d: AppDeps, i: QuestionState) => {
  * The radar both views draw for an item's risk declaration, with its flag and chip (src/core/items/risk.ts). Never an overall score. The
  * recommendation rides on the item itself, and redactSecretFields drops both from a secret.
  */
-const riskOf = (i: QuestionState) => {
-	const r = i.secret ? undefined : riskView(i.risk);
+const riskOf = (d: AppDeps, i: QuestionState) => {
+	if (i.secret) return {};
+	if (isCommandPointer(i)) {
+		const live =
+			i.status === "open"
+				? d.mirror
+						?.list()
+						.find(
+							(card) =>
+								card.type === "approval" &&
+								card.server === i.server &&
+								card.threadId === i.threadId &&
+								card.requestId === i.cardRequest,
+						)
+				: undefined;
+		const { risk, recommendation } = live?.commandAssessment ?? (i.risk ? i : assessCommand({}));
+		return {
+			riskView: riskView(risk, "command"),
+			recommendation,
+			context: commandPointerContext(i.context),
+		};
+	}
+	const r = riskView(i.risk);
 	return r ? { riskView: r } : {};
 };
 export const view = (d: AppDeps, i: QuestionState) => ({
 	...redactSecretFields(i),
 	...linkOf(d, i.server, i.threadId),
 	...secretOf(d, i),
-	...riskOf(i),
+	...riskOf(d, i),
 	batchable: batchable(i),
 });
 /** A card read from a thread keeps the link its adapter gave; the page adds the path that opens it from a frame, and the app link. */
@@ -137,7 +160,16 @@ export const cardView = (d: AppDeps, c: WaitingCard) => {
 	const safe = redactSecretCard(c);
 	const open = d.links?.openPath(safe.server, safe.threadId);
 	const app = d.links?.appLink(safe.server, safe.threadId);
-	return open || app ? { ...safe, ...openOf(d, open), ...(app ? { app } : {}) } : safe;
+	const { commandAssessment, ...card } = safe;
+	const assessment = card.type === "approval" ? (commandAssessment ?? assessCommand({})) : undefined;
+	return {
+		...card,
+		...openOf(d, open),
+		...(app ? { app } : {}),
+		...(assessment
+			? { riskView: riskView(assessment.risk, "command"), recommendation: assessment.recommendation }
+			: {}),
+	};
 };
 
 // ---- a thread-routed answer's direct send -------------------------------------------------------------

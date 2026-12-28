@@ -1,4 +1,5 @@
 import type { WaitingItem, WaitingRead, WaitQuestion } from "../../core/adapter/adapter-waiting.ts";
+import { assessCommand } from "../../risk/command.ts";
 import { normalizeWaitKind } from "./state.ts";
 
 /**
@@ -129,11 +130,14 @@ function scanCardItem(scan: CardScan, n: number, i: unknown, threadId: string): 
 
 /** The waiting card a waiting item makes. */
 function cardOf(id: string, c: { item: Record<string, unknown>; type: string }): WaitingItem {
+	const type = normalizeWaitKind(c.type) as WaitingItem["type"];
+	if (type === "approval_request")
+		return { type, requestId: id, label: "", questions: [], commandAssessment: assessCommand(c.item) };
 	const questions = (Array.isArray(c.item.questions) ? c.item.questions.filter(isObject) : []) as (WaitQuestion & {
 		header?: string;
 	})[];
 	return {
-		type: normalizeWaitKind(c.type) as WaitingItem["type"],
+		type,
 		requestId: id,
 		label: asText(c.item.label) || asText(c.item.prompt) || asText(questions[0]?.header),
 		questions,

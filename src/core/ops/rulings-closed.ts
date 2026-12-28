@@ -20,6 +20,15 @@ const STATE_KEY = "rulings-until-closed";
 const FAILING_KEY = "rulings-until-closed-failing";
 export const alarmKey = (ref: string) => `ruling-until-closed:${ref}`;
 export const retireAlarmKey = (ref: string) => `ruling-retire-failed:${ref}`;
+const UNTIL_CLOSED_ALARM = "ruling-until-closed:";
+const RETIRE_FAILED_ALARM = "ruling-retire-failed:";
+
+/** The until-closed reference an alarm key names, or undefined for any other alarm. */
+function untilClosedAlarmRef(key: string): string | undefined {
+	if (key.startsWith(UNTIL_CLOSED_ALARM)) return key.slice(UNTIL_CLOSED_ALARM.length) || undefined;
+	if (key.startsWith(RETIRE_FAILED_ALARM)) return key.slice(RETIRE_FAILED_ALARM.length) || undefined;
+	return undefined;
+}
 
 export type ClosedDeps = {
 	store: Store;
@@ -81,16 +90,24 @@ async function checkRef(d: ClosedDeps, ref: string, ids: string[], out: ClosedRe
 	d.clearAlarm(retireAlarmKey(ref));
 }
 
-/** A reference whose rulings were retired by hand has nothing left to alarm about. Returns the failing ones still waited on. */
+/**
+ * A reference whose rulings were retired by hand has nothing left to alarm about. Also clears leftover until-closed alarms whose
+ * reference no live ruling waits on, including ones raised before the failing list existed (#185). Unrelated alarms are left alone.
+ * Returns the failing ones still waited on.
+ */
 function dropAbandoned(d: ClosedDeps, by: Map<string, string[]>): string[] {
 	const failing = d.store.state.get<string[]>(FAILING_KEY) ?? [];
 	const waited = failing.filter((ref) => by.has(ref));
-	if (waited.length === failing.length) return failing;
-	for (const ref of failing.filter((x) => !by.has(x))) {
+	const abandoned = new Set(failing.filter((x) => !by.has(x)));
+	for (const item of d.store.items.list({ source: "alarm", status: ["triggered", "acknowledged"] })) {
+		const ref = untilClosedAlarmRef(item.dedupKey);
+		if (ref && !by.has(ref)) abandoned.add(ref);
+	}
+	for (const ref of abandoned) {
 		d.clearAlarm(alarmKey(ref));
 		d.clearAlarm(retireAlarmKey(ref));
 	}
-	d.store.state.set(FAILING_KEY, waited);
+	if (waited.length !== failing.length) d.store.state.set(FAILING_KEY, waited);
 	return waited;
 }
 

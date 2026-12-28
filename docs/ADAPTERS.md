@@ -125,8 +125,9 @@ missing one switches off one feature (the table is in [ARCHITECTURE.md](ARCHITEC
 - **Card holds read `waiting`, and close only on positive evidence.** While the operator is away, every `approval_request`,
   `secret_request` or `link_request` that `waiting` reports is held behind a pointer question (src/core/items/card-hold.ts). Map
   your backend's own kinds onto `WaitKind` there, give each card a stable `requestId` (the same one
-  `ThreadState.pendingRequestId` carries), and keep `label` to a short name of what is asked: the core copies `type`,
-  `requestId` and `label` and nothing else, so a value or a prompt belongs in `questions`, which the hold never reads. A card
+  `ThreadState.pendingRequestId` carries), and keep `label` to a short name of what is asked. For T3 command approvals,
+  the adapter supplies a `commandAssessment` and leaves the label empty to keep the command in its own thread.
+  The hold ignores `questions`. A card
   hold and its pointer question close together, in one transaction, only when ALL of these hold: the read is of the card's own
   thread on the card's own server; it is `ok: true`; it started after the hold was written (the core takes a value from the
   store's durable sequence before each read and compares it with the one the hold recorded, never the wall clock, so a clock

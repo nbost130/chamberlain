@@ -317,7 +317,7 @@ and `enabled: false` until configured. **Nathan 2026-11-16:** Mithrandir runs bo
 | `hosts` | none | Other machines to look on, below. |
 
 Each finding is one parked run (`dedupKey` `prepare-pr:<runId>:<step>:<status>:<head>`): repo, branch, run id, short head, **exact gate step**, and
-seconds parked. Wake policy (Nathan 2026-11-16):
+seconds parked. A list too long for one wake (the relay's 24,000-byte bound) is sent as several, marked `part 1 of N`. Wake policy (Nathan 2026-11-16):
 
 | Condition | Source | Finding |
 | --- | --- | --- |
@@ -412,7 +412,7 @@ message, so it needs an adapter whose `inspect` has `lastAssistant` (the T3 adap
 server, it looks for a top-level idle/completed thread whose latest completed run finished in under `maxDurationSeconds`
 (default 10), has `executedModel` null, and whose last chat item is a user or agent message with no assistant reply after it
 (the 2026-11-15 Pilot B shape: message delivered, model never ran). It wakes the Steward promptly to resend. Default interval
-is 1 minute.
+is 1 minute. A list too long for one wake (the relay's 24,000-byte bound) is sent as several, marked `part 1 of N`.
 
 ```json
 { "sweep": { "undelivered": { "enabled": true, "intervalMinutes": 1, "maxDurationSeconds": 10 } } }
@@ -634,14 +634,16 @@ putting one in force from chat needs the scope given again with `--scope` (your 
 blank or malformed scope on the page's confirm is refused rather than falling back to the guess. Saving the same words for a second
 repository adds a ruling there; it never moves the one in force for the first (`ruling scope <id>` moves one). A proposal of held wording
 at a wider scope than it reaches (Everywhere over a Steward-only ruling) is filed as a new proposal; confirming it leaves the narrower one
-in force beside it until you retire that one. Picking a scope never ticks Save. `chamberlain rulings --for <owner/repo>
+in force beside it until you retire that one. The rulings page names those copies and their time bounds, and Confirm and retire retires
+only the copies it named. It also shows what a proposal's `supersedes` will retire. Picking a scope never ticks Save. `chamberlain rulings --for <owner/repo>
 --render` gives a builder exactly the rulings that reach it, from the one rulings table.
 
 **Until closed.** A ruling with `untilClosed: "<owner>/<repo>#<n>"` lasts until that issue closes or that pull request is merged or
 closed. The daemon checks with the same GitHub reader as held items (`gh`, or `CHAMBERLAIN_GH`), at most every ten minutes, and retires
 the ruling as `until-closed` with what it saw. Only a confirmed close retires one: a lookup that fails leaves the ruling in force and
 raises the alarm `ruling-until-closed:<ref>`, cleared once the reference reads again. A retirement that itself fails raises
-`ruling-retire-failed:<ref>`, which stays open until it succeeds or the reference reads open again. A pass reads at most 20 references; past that,
+`ruling-retire-failed:<ref>`, which stays open until it succeeds or the reference reads open again. Either alarm is also cleared once no
+live ruling waits on that reference. A pass reads at most 20 references; past that,
 each pass starts after the last one the pass before it read, so every reference gets its turn. The retired ruling shows in the Decisions
 view's Recent tab with a link to the issue or PR.
 

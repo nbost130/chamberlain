@@ -39,7 +39,7 @@
 	const MIN_HEIGHT = "700px";
 	const KIND = { "only-you": "ONLY YOU", product: "PRODUCT REVIEW", ruling: "SETS A RULING", idea: "IDEA", review: "REVIEW OF MERGED WORK", thread: "FROM A THREAD", approval: "APPROVAL", goal: "GOAL PROPOSAL", secret: "SECRET · IN ITS THREAD", link: "LINK · IN ITS THREAD" };
 	// A card waiting in another thread, shaped like a queue item. It is shown here and answered on the full page.
-	const fromCard = (c) => ({ id: c.id, kind: c.type === "question" ? "thread" : c.type, title: c.header || "Question", context: c.question, options: c.options, recommended: c.recommended, mirrored: c });
+	const fromCard = (c) => ({ id: c.id, kind: c.type === "question" ? "thread" : c.type, title: c.header || "Question", context: c.question, options: c.options, recommended: c.recommended, riskView: c.riskView, recommendation: c.recommendation, mirrored: c });
 	const css = `*{box-sizing:border-box}body{font-family:var(--font-sans);margin:0}
 .dq{display:flex;flex-direction:column;gap:12px}.dq-head{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px}
 .dq-count{font-family:var(--font-mono);font-size:12px;padding:2px 8px;border-radius:999px;background:var(--secondary);color:var(--secondary-foreground);font-weight:500}
@@ -565,7 +565,7 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 	// The radar from the server's geometry (src/risk/radar.ts), as the full page draws it (app.js radarSvg); a dot reads into the note.
 	function radar(r, note) {
 		const g = r.radar, byKey = Object.fromEntries(r.axes.map((x) => [x.key, x]));
-		const s = svg("svg", { class: "dq-radar", viewBox: g.viewBox, role: "group", "aria-label": "Risk radar: seven dimensions, one dot each" });
+		const s = svg("svg", { class: "dq-radar", viewBox: g.viewBox, role: "group", "aria-label": "Risk radar" });
 		for (const p of g.rings) s.append(svg("polygon", { class: "ring", points: p }));
 		for (const sp of g.spokes) {
 			s.append(svg("line", { class: "axis", x1: g.center.x, y1: g.center.y, x2: sp.end.x, y2: sp.end.y }));
@@ -573,7 +573,7 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 			t.textContent = sp.label.text;
 			s.append(t);
 		}
-		s.append(svg("polygon", { class: "shape", points: g.shape }));
+		if (g.shape) s.append(svg("polygon", { class: "shape", points: g.shape }));
 		const dots = [];
 		for (const d of g.dots) {
 			const x = byKey[d.key];
@@ -604,18 +604,19 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 		const rec = recommendation(it);
 		if (!r?.axes?.length) return rec;
 		const box = el("div", `dq-risk${r.flagged ? " flagged" : ""}`);
-		box.append(el("div", "dq-meta", "RISK, AS THE THREAD DECLARED IT"));
+		box.append(el("div", "dq-meta", r.source === "command" ? "RISK FROM THE APPROVAL REQUEST" : "RISK, AS THE THREAD DECLARED IT"));
 		if (rec) box.append(rec);
 		const note = el("div", "dq-risk-note", "Tap a dot to read it.");
 		note.setAttribute("aria-live", "polite");
 		const list = el("details", "dq-risk-list");
+		if (r.source === "command") list.setAttribute("open", "");
 		const ul = el("ul");
 		for (const x of r.axes) {
 			const li = el("li", `lv-${x.level}`);
 			li.append(el("b", "", x.label), el("span", "lvl", ` ${x.level} `), el("span", "", `(${x.words})`), el("span", "why", x.why));
 			ul.append(li);
 		}
-		list.append(el("summary", "", "All seven in words"), ul);
+		list.append(el("summary", "", "Risk by dimension"), ul);
 		box.append(radar(r, note), note, list);
 		return box;
 	}
@@ -713,7 +714,7 @@ head.append(count, reload); wrap.append(head, testBar, list); root.replaceChildr
 		c.append(el("div", "dq-title", it.title));
 		if (it.context) c.append(context(it.context));
 		if (!it.secret && it.details) c.append(technicalDetails(it.details));
-		const risk = it.mirrored || it.secret ? null : riskBlock(it);
+		const risk = it.secret ? null : riskBlock(it);
 		if (risk) c.append(risk);
 		const ev = it.mirrored ? null : evidence(it);
 		if (ev) c.append(ev);

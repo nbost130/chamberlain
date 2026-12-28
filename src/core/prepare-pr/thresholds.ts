@@ -4,11 +4,8 @@
  */
 export const ONE_WAY_DOOR_URGENT_MS = 60_000;
 export const OTHER_GATE_WAKE_MS = 15 * 60_000;
-/**
- * How often a run still parked on another host is told again while no question or hold covers it. Slow on purpose: repeating at the
- * wake thresholds above woke the Steward every minute for one parked run (#142).
- */
-export const REMOTE_REPEAT_MS = 2 * 3600_000;
+/** Reminder interval for urgent local parks and remote findings while no question or hold covers them (#142). */
+export const PREPARE_PR_REMINDER_MS = 2 * 3600_000;
 // v1: running with no progress > 30m is log-only (no finding emitted).
 
 /** Step names that count as the one-way-door review gate. */

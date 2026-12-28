@@ -2,6 +2,7 @@
 
 import { exceedsEncodedCap } from "../steward/steward-types.ts";
 import { type Db, type Row, required } from "./sqlite-db.ts";
+import { pruneWakes } from "./sqlite-wakes-prune.ts";
 import type { Store } from "./store.ts";
 import type { Composed, HeldItem, Lane, OutboxRow, OutboxStatus, Parked, RightsStamp, WakeRow } from "./store-wakes.ts";
 
@@ -272,112 +273,4 @@ function beginAttemptRow(c: Db, id: number, now: number, expectGen?: number): nu
 	if (n !== undefined && expectGen !== undefined)
 		c.run("UPDATE outbox SET attempt_gen = ? WHERE id = ? AND status = 'pending'", expectGen, id);
 	return n;
-}
-
-/** One outbox id settled by its own ledger row: expired, or a counting receipt by its gen's transfer cutoff (same predicate as steward-discharge). */
-const SETTLED_SQL = `(
-	EXISTS (SELECT 1 FROM steward_deliveries d WHERE d.outbox_id = $oid AND d.expired_at IS NOT NULL)
-	OR EXISTS (
-		SELECT 1 FROM steward_receipts r
-		JOIN steward_deliveries d ON d.outbox_id = r.outbox_id
-		LEFT JOIN steward_transfers t ON t.from_gen = d.gen
-		WHERE r.outbox_id = $oid
-			AND (t.from_gen IS NULL OR r.id <= t.receipt_hw OR (r.kind = 't3-run' AND r.recorded_at <= t.opened_at - 60000))
-	)
-)`;
-
-/** A transfer_items row whose (from_gen, orig_outbox_id) was not split into multiple parts. */
-const UNSPLIT_TRANSFER_SQL = (alias: string) =>
-	`NOT EXISTS (SELECT 1 FROM transfer_items sib WHERE sib.from_gen = ${alias}.from_gen AND sib.orig_outbox_id = ${alias}.orig_outbox_id AND sib.item_id != ${alias}.item_id)`;
-
-/** True when `startExpr` is settled itself or through any unsplit descendant transfer chain. */
-const SETTLED_BY_HOP_SQL = (startExpr: string, cte: string) => `EXISTS (
-	WITH RECURSIVE ${cte}(oid) AS (
-		SELECT ${startExpr}
-		UNION
-		SELECT m.outbox_id FROM ${cte}
-		JOIN transfer_items ti ON ti.root_outbox_id = ${cte}.oid OR ti.orig_outbox_id = ${cte}.oid
-		JOIN outbox_members m ON m.delivery_id = ti.item_id
-		WHERE ${UNSPLIT_TRANSFER_SQL("ti")}
-	)
-	SELECT 1 FROM ${cte} WHERE ${SETTLED_SQL.replaceAll("$oid", `${cte}.oid`)}
-)`;
-
-/** True when every part of a split (from_gen, orig_outbox_id = outbox.id) has a settled envelope. */
-const SPLIT_PARTS_SETTLED_SQL = `EXISTS (
-	SELECT 1 FROM transfer_items sg
-	WHERE sg.orig_outbox_id = outbox.id
-		AND NOT EXISTS (
-			SELECT 1 FROM transfer_items part
-			WHERE part.from_gen = sg.from_gen AND part.orig_outbox_id = outbox.id
-				AND NOT EXISTS (
-					SELECT 1 FROM outbox_members pm
-					WHERE pm.delivery_id = part.item_id AND ${SETTLED_BY_HOP_SQL("pm.outbox_id", "phop")}
-				)
-		)
-)`;
-
-/** True when `outbox.id` is a transfer envelope every member of which is a transfer item whose root is settled or already pruned. */
-const ENVELOPE_ROOTS_SETTLED_SQL = `(
-	EXISTS (SELECT 1 FROM outbox_members em WHERE em.outbox_id = outbox.id)
-	AND NOT EXISTS (
-		SELECT 1 FROM outbox_members em
-		LEFT JOIN transfer_items eti ON eti.item_id = em.delivery_id
-		WHERE em.outbox_id = outbox.id
-			AND (
-				eti.item_id IS NULL
-				OR (
-					EXISTS (SELECT 1 FROM outbox ro WHERE ro.id = eti.root_outbox_id)
-					AND NOT ${SETTLED_BY_HOP_SQL("eti.root_outbox_id", "rhop")}
-				)
-			)
-	)
-)`;
-
-function pruneWakes(c: Db, before: number): number {
-	// Steward-lane delivered prune only when discharged (or unrecoverable); unledgered never. Desk/cancelled as before.
-	// Receipts go with their row (SQLite reuses ids). A claim-kept row keeps descendant proof envelopes too.
-	// An open transfer keeps its roots: a new row that reused a root's id would hold the transfer open.
-	return c.tx(() => {
-		const n = c.run(
-			`DELETE FROM outbox WHERE status IN ('delivered', 'cancelled') AND finished_at < ?
-			 AND id NOT IN (
-			   WITH RECURSIVE keep_hop(oid) AS (
-			     SELECT m.outbox_id FROM outbox_members m
-			     JOIN claims c ON c.delivery_id = m.delivery_id
-			     JOIN items i ON i.id = c.item_id
-			     WHERE i.state != 'resolved'
-			     UNION
-			     SELECT m.outbox_id FROM keep_hop
-			     JOIN transfer_items ti ON ti.root_outbox_id = keep_hop.oid OR ti.orig_outbox_id = keep_hop.oid
-			     JOIN outbox_members m ON m.delivery_id = ti.item_id
-			   )
-			   SELECT oid FROM keep_hop
-			 )
-			 AND id NOT IN (
-			   SELECT ti.root_outbox_id FROM transfer_items ti
-			   JOIN steward_transfers t ON t.from_gen = ti.from_gen WHERE t.closed_at IS NULL
-			   UNION
-			   SELECT m.outbox_id FROM transfer_items ti
-			   JOIN steward_transfers t ON t.from_gen = ti.from_gen
-			   JOIN outbox_members m ON m.delivery_id = ti.item_id
-			   WHERE t.closed_at IS NULL
-			 )
-			 AND (
-			   receiver IS NOT NULL
-			   OR status = 'cancelled'
-			   OR EXISTS (
-			     SELECT 1 FROM steward_deliveries d WHERE d.outbox_id = outbox.id AND (
-			       d.origin = 'unrecoverable'
-			       OR ${SETTLED_BY_HOP_SQL("outbox.id", "hop")}
-			       OR ${SPLIT_PARTS_SETTLED_SQL}
-			       OR ${ENVELOPE_ROOTS_SETTLED_SQL}
-			     )
-			   )
-			 )`,
-			before,
-		).changes;
-		c.run("DELETE FROM steward_receipts WHERE outbox_id NOT IN (SELECT id FROM outbox)");
-		return n;
-	});
 }
