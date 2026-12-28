@@ -1,4 +1,5 @@
 /** One pass of the relay over a lane: composing what is ready, sending it, and dead-lettering what cannot be sent. */
+import { triggersWake } from "../decide/hold.ts";
 import { alarms } from "../messages.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import { landWith } from "./relay-carry.ts";
@@ -57,7 +58,7 @@ function composeReady(r: Ctx, now: number): Set<Lane> {
 		}
 		if (
 			now - l.notReadyAt >= 60_000 &&
-			(store.wakes.held(l.name).length || store.wakes.rows("pending", l.name).length)
+			(store.wakes.held(l.name).some(triggersWake) || store.wakes.rows("pending", l.name).length)
 		) {
 			l.notReadyAt = now;
 			d.log("deliver-not-ready", l.name ? { receiver: l.name } : undefined);

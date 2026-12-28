@@ -1,6 +1,6 @@
 /** Landing a delivered row, dead-lettering one, composing the held wakes into a digest, and the serial queue every send runs in. */
 import { crashPoint } from "../crash.ts";
-import { type composeWake, debouncing, observe, overdue, type ThreadNews } from "../decide/hold.ts";
+import { type composeWake, debouncing, observe, overdue, type ThreadNews, triggersWake } from "../decide/hold.ts";
 import { composeDigestBatch } from "../decide/hold-digest-batch.ts";
 import { scrubSecretHeldMessages } from "../items/questions-claim.ts";
 import { alarms } from "../messages.ts";
@@ -165,12 +165,12 @@ export function pruneHeld(r: Ctx, l: Lane, now: number): void {
 export function compose(r: Ctx, l: Lane, now: number) {
 	const { d, store } = r;
 	pruneHeld(r, l, now);
-	if (!store.wakes.held(l.name).length) return;
+	if (!store.wakes.held(l.name).some(triggersWake)) return;
 	// Oversized solo transfers never enter a batch: dead-letter with alarm before compose (R2).
 	deadLetterOversizedTransfers(r, l, now);
 	// Oversized solo held wakes never enter a digest batch: dead-letter before compose.
 	deadLetterOversizedDigests(r, l, now);
-	const heldNow = heldToCompose(r, l);
+	const heldNow = heldToCompose(r, l).filter(triggersWake);
 	if (!heldNow.length) return;
 	const transfers = heldNow.filter((h) => h.kind === "transfer");
 	const others = heldNow.filter((h) => h.kind !== "transfer");
@@ -207,11 +207,12 @@ export function compose(r: Ctx, l: Lane, now: number) {
 
 function withMeta(
 	l: Lane,
-	use: HeldItem[],
+	held: HeldItem[],
 	composed: ReturnType<typeof composeWake>,
 	onKept: (kept: string[]) => void,
 ): Composed {
 	const { kept, ...c } = composed;
+	const use = held.filter((h) => c.members.includes(h.deliveryId));
 	onKept(kept);
 	const only = use.length === 1 ? use[0] : undefined;
 	return {
@@ -238,26 +239,25 @@ export function digestOf(
 		answerDue,
 		news,
 		maxBytes = TRANSFER_DIGEST_MAX_BYTES,
+		carrying,
 	}: {
 		onKept: (kept: string[]) => void;
 		answerDue: boolean;
 		news?: (thread: string) => ThreadNews | undefined;
 		/** The bound the digest must fit in: less than the full one when it shares a POST with an immediate wake. */
 		maxBytes?: number;
+		/** An immediate wake already supplies the reason to send. */
+		carrying?: boolean;
 	},
-): Composed {
+): Composed | undefined {
 	const transfers = held.filter((h) => h.kind === "transfer");
 	const others = held.filter((h) => h.kind !== "transfer");
 	const transferBatch = transfers.length ? composeTransferBatch(transfers, now) : undefined;
-	const digestBatch = others.length ? composeDigestBatch(others, now, maxBytes, news ? { news } : {}) : undefined;
-	const useTransfers = transferBatch && (!digestBatch || transfersFirst(transfers, others, answerDue));
-	if (useTransfers) {
-		const use = transfers.filter((h) => transferBatch.members.includes(h.deliveryId));
-		return withMeta(l, use, transferBatch, onKept);
-	}
-	if (!digestBatch) throw new Error("digestOf: no batch under encoded cap");
-	const use = others.filter((h) => digestBatch.members.includes(h.deliveryId));
-	return withMeta(l, use, digestBatch, onKept);
+	const digestBatch = composeDigestBatch(others, now, maxBytes, { news, carrying });
+	const useTransfers =
+		transferBatch && (!digestBatch || transfersFirst(transfers, others.filter(triggersWake), answerDue));
+	if (useTransfers) return withMeta(l, transfers, transferBatch, onKept);
+	return digestBatch ? withMeta(l, others, digestBatch, onKept) : undefined;
 }
 
 /**

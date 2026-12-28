@@ -1,5 +1,6 @@
 /** The page's claim on a question's one wake, its direct relay, and recovering claims a crash left. */
 
+import { PASSIVE_DISMISSAL } from "../decide/hold.ts";
 import type { Ruling } from "../ops/rulings.ts";
 import type { Store } from "../store/store.ts";
 import type { HeldItem } from "../store/store-wakes.ts";
@@ -78,12 +79,12 @@ function secretSafeClaimMessage(store: Store, c: Claim, message: string): string
 }
 
 /**
- * Held answer wakes for secret items: re-derive or scrub so a pre-upgrade message stored in `held_wakes` cannot ship
+ * Held answers and dismissals for secret items: re-derive or scrub so a pre-upgrade message stored in `held_wakes` cannot ship
  * the real title into a digest. Other kinds are unchanged.
  */
 export function scrubSecretHeldMessages(store: Store, held: HeldItem[]): HeldItem[] {
 	return held.map((h) => {
-		if (h.kind !== "answer") return h;
+		if (h.kind !== "answer" && h.kind !== PASSIVE_DISMISSAL) return h;
 		const id = h.deliveryId.match(ANSWER_ITEM)?.[1];
 		if (!id || !itemIsSecret(store, id)) return h;
 		const claim = readClaim(store, id);
@@ -107,16 +108,15 @@ export const finishRelay = (store: Store, itemId: string, outcome: "delivered" |
 	store.claims.finishRelay(QUEUE, itemId, { outcome, detail });
 
 /**
- * Writes a claim's wake (or the message given, a fallback) into the outbox as a held `answer` (hold.ts): it goes at once to an idle Steward,
- * and while the Steward is busy it waits and rides the next digest with the other answers, never as a turn of its own. False when the outbox
- * already knows its id. A secret item's message is re-derived or scrubbed so a pre-upgrade title never enters the outbox.
+ * Holds the claim's message for the Steward. A dismissal without a note waits for another wake to carry it. Other claims
+ * follow the held answer deadline. False when the outbox already knows the id. Secret messages are re-derived or scrubbed.
  */
 export const enqueueClaim = (store: Store, c: Claim, message = c.message, now = Date.now()): boolean =>
 	store.wakes.hold({
 		deliveryId: c.deliveryId,
 		message: secretSafeClaimMessage(store, c, message),
 		queuedAt: now,
-		kind: "answer",
+		kind: c.answer?.kind === "dismissed" && !c.answer.note ? PASSIVE_DISMISSAL : "answer",
 	});
 
 /**

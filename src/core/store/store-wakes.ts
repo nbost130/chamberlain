@@ -112,7 +112,7 @@ export interface WakeStore {
 	 * (a member already bound to another row is refused by the primary key, and the whole composition with it) and they leave the held store.
 	 * Undefined when nothing is held.
 	 */
-	compose(now: number, compose: (held: HeldItem[]) => Composed, lane?: Lane): OutboxRow | undefined;
+	compose(now: number, compose: (held: HeldItem[]) => Composed | undefined, lane?: Lane): OutboxRow | undefined;
 	/** Rows by status (default pending), oldest first. `lane` picks one receiver's rows; without it, all of them. */
 	rows(status?: OutboxStatus | "all", lane?: Lane): OutboxRow[];
 	/** The row an id belongs to: as its own delivery id or as a member. */
