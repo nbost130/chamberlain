@@ -167,6 +167,47 @@ function ledgerApi(c: Db) {
 	};
 }
 
+function transferItemsApi(c: Db) {
+	return {
+		transferItem: (itemId: string) => {
+			const r = c.one("SELECT * FROM transfer_items WHERE item_id = ?", itemId);
+			return r ? toItem(r) : undefined;
+		},
+		transferItemForOrig: (fromGen: number, origOutboxId: number) => {
+			const r = c.one(
+				"SELECT * FROM transfer_items WHERE from_gen = ? AND orig_outbox_id = ? ORDER BY item_id LIMIT 1",
+				fromGen,
+				origOutboxId,
+			);
+			return r ? toItem(r) : undefined;
+		},
+		transferItemsForOrig: (fromGen: number, origOutboxId: number) =>
+			c
+				.all(
+					"SELECT * FROM transfer_items WHERE from_gen = ? AND orig_outbox_id = ? ORDER BY item_id",
+					fromGen,
+					origOutboxId,
+				)
+				.map(toItem),
+		insertTransferItem: (i: TransferItem) => {
+			c.run(
+				"INSERT OR IGNORE INTO transfer_items (item_id, from_gen, orig_outbox_id, root_outbox_id) VALUES (?, ?, ?, ?)",
+				i.itemId,
+				i.fromGen,
+				i.origOutboxId,
+				i.rootOutboxId,
+			);
+		},
+		itemsOfTransfer: (fromGen: number) =>
+			c.all("SELECT * FROM transfer_items WHERE from_gen = ? ORDER BY orig_outbox_id", fromGen).map(toItem),
+		/** Drop a transfer item and its held wake (historical remediation). Idempotent. */
+		dropTransferItem: (itemId: string) => {
+			c.run("DELETE FROM held_wakes WHERE delivery_id = ?", itemId);
+			c.run("DELETE FROM transfer_items WHERE item_id = ?", itemId);
+		},
+	};
+}
+
 function transfersApi(c: Db) {
 	return {
 		transfer: (fromGen: number) => {
@@ -194,30 +235,7 @@ function transfersApi(c: Db) {
 		closeTransfer: (fromGen: number, at: number) => {
 			c.run("UPDATE steward_transfers SET closed_at = ? WHERE from_gen = ? AND closed_at IS NULL", at, fromGen);
 		},
-		transferItem: (itemId: string) => {
-			const r = c.one("SELECT * FROM transfer_items WHERE item_id = ?", itemId);
-			return r ? toItem(r) : undefined;
-		},
-		transferItemForOrig: (fromGen: number, origOutboxId: number) => {
-			const r = c.one("SELECT * FROM transfer_items WHERE from_gen = ? AND orig_outbox_id = ?", fromGen, origOutboxId);
-			return r ? toItem(r) : undefined;
-		},
-		insertTransferItem: (i: TransferItem) => {
-			c.run(
-				"INSERT OR IGNORE INTO transfer_items (item_id, from_gen, orig_outbox_id, root_outbox_id) VALUES (?, ?, ?, ?)",
-				i.itemId,
-				i.fromGen,
-				i.origOutboxId,
-				i.rootOutboxId,
-			);
-		},
-		itemsOfTransfer: (fromGen: number) =>
-			c.all("SELECT * FROM transfer_items WHERE from_gen = ? ORDER BY orig_outbox_id", fromGen).map(toItem),
-		/** Drop a transfer item and its held wake (historical remediation). Idempotent. */
-		dropTransferItem: (itemId: string) => {
-			c.run("DELETE FROM held_wakes WHERE delivery_id = ?", itemId);
-			c.run("DELETE FROM transfer_items WHERE item_id = ?", itemId);
-		},
+		...transferItemsApi(c),
 	};
 }
 

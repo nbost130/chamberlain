@@ -9,8 +9,9 @@ import { composeDigestBatch, TRANSFER_WRAP_RESERVE_BYTES } from "../decide/hold-
 import type { Store } from "../store/store.ts";
 import type { HeldItem, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
 import { isDischarged } from "./steward-discharge.ts";
-import { transferMessage } from "./steward-header.ts";
+import { stripTransferHeader, type TransferHeaderInput, transferMessage } from "./steward-header.ts";
 import { DEFAULT_TRANSFER_MAX_AGE_MS, expireTransferSet, transferSet } from "./steward-transfer-set.ts";
+import { splitDigestChunks, transferMemberRoots } from "./steward-transfer-split.ts";
 import {
 	exceedsEncodedCap,
 	type StewardTransfer,
@@ -23,63 +24,120 @@ export const transferItemId = (origId: number, fromGen: number) => `transfer:${o
 /** Pointer-class stamp so transfer items wait on current decision rights. */
 const pointerStamp = (): RightsStamp[] => [{ hash: "" }];
 
-function rootOf(store: Store, orig: OutboxRow): { rootOutboxId: number; rootDeliveryId: string; root?: OutboxRow } {
+type HoldTransferOpts = { fromGen: number; origOutboxId: number; adoption?: boolean; fromThread?: string };
+
+function rootOf(
+	store: Store,
+	orig: OutboxRow,
+): { rootOutboxId: number; rootDeliveryId: string; payload: OutboxRow; stripHeader: boolean } {
 	// Preserve the original root across re-transfers so a descendant receipt closes ancestors (M1 / J2 / J3),
 	// and re-wrap the root payload once rather than stacking headers across repeated switches.
+	// A split part carries only a subset of its original digest: keep its own body (stripped of its prior
+	// transfer header) and track its own outbox id as root so partial receipts never discharge sibling parts.
 	const prior = store.steward.transferItem(orig.deliveryId);
 	if (prior) {
 		const root = store.wakes.byId(prior.rootOutboxId);
-		return {
-			rootOutboxId: prior.rootOutboxId,
-			rootDeliveryId: root?.deliveryId ?? String(prior.rootOutboxId),
-			root,
-		};
+		const rootDeliveryId = root?.deliveryId ?? String(prior.rootOutboxId);
+		if (store.steward.transferItemsForOrig(prior.fromGen, prior.origOutboxId).length > 1)
+			return { rootOutboxId: orig.id, rootDeliveryId, payload: orig, stripHeader: true };
+		const payload = root ?? orig;
+		const stripHeader = store.steward.transferItem(payload.deliveryId) !== undefined;
+		return { rootOutboxId: prior.rootOutboxId, rootDeliveryId, payload, stripHeader };
 	}
-	return { rootOutboxId: orig.id, rootDeliveryId: orig.deliveryId };
+	return { rootOutboxId: orig.id, rootDeliveryId: orig.deliveryId, payload: orig, stripHeader: false };
 }
 
-/** Create one transfer item + hold it, in one transaction. Idempotent. */
-export function holdTransferItem(
+function writeTransferParts(
 	store: Store,
-	o: { fromGen: number; origOutboxId: number; adoption?: boolean; fromThread?: string },
-	now = Date.now(),
+	meta: { fromGen: number; origOutboxId: number; rootOutboxId: number },
+	parts: readonly { itemId: string; message: string }[],
+	now: number,
 ): string | undefined {
-	const existing = store.steward.transferItemForOrig(o.fromGen, o.origOutboxId);
-	if (existing) return existing.itemId;
+	const first = parts[0];
+	if (!first) return undefined;
+	return store.tx(() => {
+		for (const part of parts) {
+			store.steward.insertTransferItem({
+				itemId: part.itemId,
+				fromGen: meta.fromGen,
+				origOutboxId: meta.origOutboxId,
+				rootOutboxId: meta.rootOutboxId,
+			});
+			crashPoint("transfer-item-held");
+			if (!store.wakes.known(part.itemId)) {
+				store.wakes.hold({
+					deliveryId: part.itemId,
+					message: part.message,
+					queuedAt: now,
+					kind: "transfer",
+					rights: pointerStamp(),
+				});
+			}
+		}
+		return first.itemId;
+	});
+}
+
+function splitOversizedTransfer(
+	store: Store,
+	o: HoldTransferOpts,
+	info: { payload: OutboxRow; rootOutboxId: number; header: TransferHeaderInput },
+	now: number,
+): string | undefined {
+	if (info.payload.members.length < 2) return undefined;
+	const memberRoots = transferMemberRoots(store, info.payload);
+	if (memberRoots) {
+		let first: string | undefined;
+		for (const memberRootId of memberRoots) {
+			if (memberRootId === o.origOutboxId || isDischarged(store, memberRootId)) continue;
+			const heldId = holdTransferItem(store, { ...o, origOutboxId: memberRootId }, now);
+			first ??= heldId;
+		}
+		return first;
+	}
+	const parts = splitDigestChunks({
+		orig: info.payload,
+		origId: o.origOutboxId,
+		header: info.header,
+		fromGen: o.fromGen,
+	});
+	if (!parts) return undefined;
+	return writeTransferParts(
+		store,
+		{ fromGen: o.fromGen, origOutboxId: o.origOutboxId, rootOutboxId: info.rootOutboxId },
+		parts,
+		now,
+	);
+}
+
+/** Create transfer item(s) + hold them, in one transaction. Splits oversized multi-item digests under the 24KB bound. Idempotent. */
+export function holdTransferItem(store: Store, o: HoldTransferOpts, now = Date.now()): string | undefined {
+	const firstExisting = store.steward.transferItemsForOrig(o.fromGen, o.origOutboxId)[0];
+	if (firstExisting) return firstExisting.itemId;
 	const orig = store.wakes.byId(o.origOutboxId);
 	if (!orig) return undefined;
-	const { rootOutboxId, rootDeliveryId, root } = rootOf(store, orig);
-	const source = root ?? orig;
+	const { rootOutboxId, rootDeliveryId, payload, stripHeader } = rootOf(store, orig);
+	const header: TransferHeaderInput = {
+		rootId: rootDeliveryId,
+		fromGen: o.fromGen,
+		fromThread: o.fromThread,
+		createdAt: payload.createdAt,
+		adoption: o.adoption ?? o.fromGen === 0,
+	};
 	const itemId = transferItemId(o.origOutboxId, o.fromGen);
-	const message = transferMessage(
-		{
-			rootId: rootDeliveryId,
-			fromGen: o.fromGen,
-			fromThread: o.fromThread,
-			createdAt: source.createdAt,
-			adoption: o.adoption ?? o.fromGen === 0,
-		},
-		source.message,
+	const body = stripHeader ? stripTransferHeader(payload.message) : payload.message;
+	const message = transferMessage(header, body);
+	if (exceedsEncodedCap(message, itemId)) {
+		const split = splitOversizedTransfer(store, o, { payload, rootOutboxId, header }, now);
+		if (split !== undefined) return split;
+		if (transferMemberRoots(store, payload)?.every((id) => isDischarged(store, id))) return undefined;
+	}
+	return writeTransferParts(
+		store,
+		{ fromGen: o.fromGen, origOutboxId: o.origOutboxId, rootOutboxId },
+		[{ itemId, message }],
+		now,
 	);
-	return store.tx(() => {
-		store.steward.insertTransferItem({
-			itemId,
-			fromGen: o.fromGen,
-			origOutboxId: o.origOutboxId,
-			rootOutboxId,
-		});
-		crashPoint("transfer-item-held");
-		if (!store.wakes.known(itemId)) {
-			store.wakes.hold({
-				deliveryId: itemId,
-				message,
-				queuedAt: now,
-				kind: "transfer",
-				rights: pointerStamp(),
-			});
-		}
-		return itemId;
-	});
 }
 
 /**

@@ -36,41 +36,54 @@ const RECEIPT_CLOCK_MARGIN_MS = 60_000;
 const settles = (store: Store, outboxId: number): boolean =>
 	store.steward.ledger(outboxId)?.expiredAt !== undefined || countingReceipt(store, outboxId);
 
-/** Transfer generations advance monotonically. A composed digest can itself be transferred in a later generation. */
-function* descendantItems(store: Store, original: number): Generator<{ item: TransferItem; envelopeId?: number }> {
-	const reached = new Set([original]);
+/** Direct transfer items created for `outboxId` in each generation (1 normally; 2+ when an oversized digest was split). */
+function directTransferGroups(store: Store, outboxId: number): TransferItem[][] {
+	const groups: TransferItem[][] = [];
 	for (let g = 0; g <= store.steward.maxGen(); g++) {
-		for (const item of store.steward.itemsOfTransfer(g)) {
-			if (!reached.has(item.rootOutboxId) && !reached.has(item.origOutboxId)) continue;
-			const envelope = store.wakes.find(item.itemId);
-			if (envelope) reached.add(envelope.id);
-			yield { item, envelopeId: envelope?.id };
-		}
+		const byOrig = store.steward.itemsOfTransfer(g).filter((i) => i.origOutboxId === outboxId);
+		if (byOrig.length) groups.push(byOrig);
 	}
+	return groups;
+}
+
+/**
+ * True when every transfer item in a generation's group has a discharged envelope.
+ * An unsplit transfer (1 item) settles the original; a split digest (2+ items) requires every part to be discharged
+ * so a partial receipt on one part never settles the whole digest or drops its siblings.
+ */
+function groupDischarged(store: Store, group: TransferItem[], visited: Set<number>): boolean {
+	return group.every((item) => {
+		const envelope = store.wakes.find(item.itemId);
+		return envelope !== undefined && isDischarged(store, envelope.id, visited);
+	});
 }
 
 /**
  * True when this root (or orig) is discharged: a counting receipt on itself, or on any descendant transfer envelope whose own generation
- * cutoff still admits its receipt; or it, or such an envelope, expired. Also when the row is gone: retention deletes a Steward row only once it is discharged (or unrecoverable),
- * so a missing row was settled. And when the row is itself a transfer envelope (a replay delivered to an earlier successor) every one of whose
- * members replays a root that is discharged: the envelope carried nothing the Steward still needs.
+ * cutoff still admits its receipt (requiring every part when an oversized digest was split); or it, or such an envelope, expired. Also when
+ * the row is gone: retention deletes a Steward row only once it is discharged (or unrecoverable), so a missing row was settled. And when the
+ * row is itself a transfer envelope (a replay delivered to an earlier successor) every one of whose members replays a root that is discharged:
+ * the envelope carried nothing the Steward still needs.
  */
-export function isDischarged(store: Store, rootOutboxId: number, depth = 0): boolean {
+export function isDischarged(store: Store, rootOutboxId: number, visited = new Set<number>()): boolean {
+	if (visited.has(rootOutboxId)) return false;
 	const row = store.wakes.byId(rootOutboxId);
 	if (!row) return true;
 	if (settles(store, rootOutboxId)) return true;
-	for (const { envelopeId } of descendantItems(store, rootOutboxId)) {
-		if (envelopeId !== undefined && settles(store, envelopeId)) return true;
+	const next = new Set(visited);
+	next.add(rootOutboxId);
+	for (const group of directTransferGroups(store, rootOutboxId)) {
+		if (groupDischarged(store, group, next)) return true;
 	}
-	return depth < 3 && envelopeOfDischarged(store, row.members, depth);
+	return envelopeOfDischarged(store, row.members, next);
 }
 
 /** Whether every member is a transfer item whose root is discharged (so the envelope that carried them needs no replay). */
-function envelopeOfDischarged(store: Store, members: { deliveryId: string }[], depth: number): boolean {
+function envelopeOfDischarged(store: Store, members: { deliveryId: string }[], visited: Set<number>): boolean {
 	if (!members.length) return false;
 	return members.every((m) => {
 		const item = store.steward.transferItem(m.deliveryId);
-		return item !== undefined && item.rootOutboxId !== undefined && isDischarged(store, item.rootOutboxId, depth + 1);
+		return item !== undefined && item.rootOutboxId !== undefined && isDischarged(store, item.rootOutboxId, visited);
 	});
 }
 

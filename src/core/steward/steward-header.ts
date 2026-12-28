@@ -46,3 +46,14 @@ function transferHeader(o: TransferHeaderInput): string {
 /** Full transfer-item message: header, blank line, frozen original body. */
 export const transferMessage = (header: TransferHeaderInput, frozen: string): string =>
 	`${transferHeader(header)}\n\n${frozen}`;
+
+/** Remove one leading transfer header produced by `transferMessage`, returning the underlying payload. */
+export function stripTransferHeader(message: string): string {
+	if (
+		!message.startsWith("Original delivery id: ") &&
+		!message.startsWith("Historical recovery (adoption). Original delivery id (root): ")
+	)
+		return message;
+	const sep = message.indexOf("\n\n");
+	return sep === -1 ? message : message.slice(sep + 2);
+}

@@ -50,11 +50,14 @@ function ensureGen0Transfer(store: Store, now: number): void {
 	});
 }
 
-/** Drop gen-0 transfer item + held wake for a remediated historical row. */
+/** Drop gen-0 transfer item(s) + held wake(s) for a remediated historical row. */
 function dropGen0Transfer(store: Store, outboxId: number): void {
-	const itemId = transferItemId(outboxId, 0);
-	const existing = store.steward.transferItemForOrig(0, outboxId);
-	store.steward.dropTransferItem(existing?.itemId ?? itemId);
+	const existing = store.steward.transferItemsForOrig(0, outboxId);
+	if (!existing.length) {
+		store.steward.dropTransferItem(transferItemId(outboxId, 0));
+		return;
+	}
+	for (const item of existing) store.steward.dropTransferItem(item.itemId);
 }
 
 /** One short Steward notice with counts (optional, under the encoded size bound). Idempotent. */
