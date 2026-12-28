@@ -94,9 +94,32 @@ function openLinkedRuling() {
 	if (r) { S.rfilter = r.status === "proposed" ? "proposed" : r.status === "retired" ? "retired" : "all"; reselect(id); }
 	history.replaceState({}, "", "/rulings");
 }
-function go(path, replace) { S.sheet = false; S.dockOpen = false; (replace ? history.replaceState : history.pushState).call(history, {}, "", path); load(); }
-// The browser's Back leaves the item flow, as the page's own Back does: an answer held in the dock is sent first (#246).
-window.addEventListener("popstate", () => { sendPendingOnLeave(); load(); });
+// The phone breakpoint (matches @media (max-width: 760px) in app.css).
+const phoneMq = typeof matchMedia === "function" ? matchMedia("(max-width: 760px)") : null;
+const isPhone = () => Boolean(phoneMq?.matches);
+// Navigation counter and what is in flight: Back waits for every action's and every sent answer's reply before reading the new address, and
+// bumping `navSeq` keeps a completing answer, settle or snooze from replacing the route the person moved to (#246). Each flight is a promise
+// that settles (never rejects) on its reply.
+let navSeq = 0;
+const flights = new Set();
+const inflight = () => flights.size > 0;
+const landed = () => Promise.all([...flights]);
+function fly() {
+	let done;
+	const p = new Promise((r) => (done = r));
+	flights.add(p);
+	return () => { if (flights.delete(p)) done(); };
+}
+function go(path, replace) { navSeq++; S.sheet = false; S.dockOpen = false; (replace ? history.replaceState : history.pushState).call(history, {}, "", path); load(); }
+// The browser's Back leaves the item flow, as the page's own Back does: an answer held in the dock is sent first, and an action in flight is
+// waited for before the page reads the address it went back to (#246).
+window.addEventListener("popstate", () => {
+	const nav = ++navSeq;
+	S.sheet = false; S.dockOpen = false;
+	sendPendingOnLeave();
+	if (inflight()) landed().then(() => { if (nav === navSeq) load(); });
+	else load();
+});
 // Shows item `id` in its own list (Waiting, Ideas or Reviews), widening the filter if it hides it. `shown` is false when no list has it.
 function selectItem(id) {
 	const item = [...S.items, ...S.ideas, ...S.reviews, ...S.snoozed].find((i) => i.id === id);
@@ -320,7 +343,7 @@ const dockFolded = (i) => recOf(i) !== undefined && i.options.length > 1 && S.do
 function dockHtml(i, answerable) {
 	const hold = busy();
 	const link = threadHref(i) ? `<a class="dsub" href="${esc(threadHref(i))}">Open thread</a>` : "";
-	const subs = `<div class="dock-subs">${answerable ? `<button type="button" class="dsub" data-act="note-open" ${hold ? "disabled" : ""}>Note</button>` : link}<button type="button" class="dsub" data-act="not-now" ${hold ? "disabled" : ""}>Not now</button><button type="button" class="dsub" data-act="more" aria-haspopup="dialog" aria-expanded="${S.sheet === i.id}" ${hold ? "disabled" : ""}>More…</button></div>`;
+	const subs = `<div class="dock-subs">${answerable ? `<button type="button" class="dsub" data-act="note-open" ${hold ? "disabled" : ""}>Note</button>` : link}<button type="button" class="dsub" data-act="not-now" ${hold ? "disabled" : ""}>Not now</button><button type="button" class="dsub" data-act="more" aria-haspopup="dialog" aria-expanded="${S.sheet === i.id && isPhone()}" ${hold ? "disabled" : ""}>More…</button></div>`;
 	if (!answerable) return `<div class="dock" role="group" aria-label="Ways to handle this">${subs}</div>`;
 	const on = Boolean(S.save[i.id]);
 	const folded = dockFolded(i), n = i.options.length, foldable = recOf(i) !== undefined && n > 1;
@@ -338,10 +361,10 @@ function heldToastHtml() {
 	return `<button type="button" class="held" data-act="undo" aria-label="Sent “${esc(p.label)}” to ${esc(p.thread)}. Undo"><span class="held-t">Sent “${esc(p.label)}”<small>${esc(p.thread)}</small></span><span class="held-u">Undo</span><i class="undo-bar"></i></button>`;
 }
 // More: the ways to handle an item that are not an answer. Snooze opens its choices in place; the rest act at once and close the sheet.
-// S.sheet is the id of the item it was opened on: it never shows over another one.
-const sheetOpen = () => Boolean(S.sheet) && S.sheet === current()?.id;
+// S.sheet is the id of the item it was opened on: it never shows over another one, and only exists at phone width (<= 760 px).
+const sheetOpen = () => Boolean(S.sheet) && S.sheet === current()?.id && isPhone();
 function sheetHtml(i, answerable) {
-	if (S.sheet !== i.id) return "";
+	if (S.sheet !== i.id || !isPhone()) return "";
 	const open = S.panel[i.id] === "snooze";
 	return `<div class="sheet-back" data-act="sheet-close"><section class="sheet" role="dialog" aria-modal="true" aria-label="More ways to handle this">
 		<span class="lbl">More ways to handle this</span>
@@ -406,6 +429,7 @@ async function sendPending() {
 	clearTimeout(p.timer);
 	S.pending = undefined;
 	S.sending[p.id] = true;
+	const land = fly();
 	render();
 	let err;
 	try {
@@ -414,6 +438,7 @@ async function sendPending() {
 	} catch (e) { err = e; }
 	const shown = selectedId();
 	delete S.sending[p.id];
+	land();
 	if (shown) reselect(shown);
 	if (err) toast(err.message, true);
 	// The last reply reads the queue again, unless an action is in flight: it reads the queue itself when it is done.
@@ -567,7 +592,7 @@ function detailHtml() {
 	const link = threadHref(i) ? "" : `<span class="open">${esc(i.server)} · ${esc(i.threadId || "")}</span>`;
 	const done = S.sideTab ? 0 : S.done;
 	const pos = done + S.sel + 1, total = S.sideTab ? v.length : S.total || v.length;
-	const mtop = `<div class="mtop"><a href="/" data-nav="/" aria-label="Back to decisions">${ICON.back}</a><span class="pos">${S.sel + 1} of ${v.length}</span><div class="bar" aria-hidden="true">${Array.from({ length: Math.min(total, 12) }, (_, k) => `<span class="${k < done ? "done" : k === pos - 1 ? "here" : ""}"></span>`).join("")}</div>${themeBtn()}<button type="button" class="more" data-act="more" aria-label="More ways to handle this" aria-haspopup="dialog" aria-expanded="${S.sheet === i.id}" ${busy() ? "disabled" : ""}>${ICON.more}</button></div>`;
+	const mtop = `<div class="mtop"><a href="/" data-nav="/" aria-label="Back to decisions">${ICON.back}</a><span class="pos">${S.sel + 1} of ${v.length}</span><div class="bar" aria-hidden="true">${Array.from({ length: Math.min(total, 12) }, (_, k) => `<span class="${k < done ? "done" : k === pos - 1 ? "here" : ""}"></span>`).join("")}</div>${themeBtn()}<button type="button" class="more" data-act="more" aria-label="More ways to handle this" aria-haspopup="dialog" aria-expanded="${S.sheet === i.id && isPhone()}" ${busy() ? "disabled" : ""}>${ICON.more}</button></div>`;
 	// The phone opens the note and the ruling's wording only when asked (app.css); desktop shows both always.
 	const cls = `detail${S.noteOpen[i.id] || S.note[i.id] ? " note-open" : ""}${S.save[i.id] ? " rule-on" : ""}`;
 	const head = `<div class="crumbs"><span class="chip ${i.kind}">${kind.chip}</span>${riskChipHtml(i)}<span>${esc(i.thread)}</span><span>${agoLong(i.createdAt)}</span>${i.blocks ? `<span>${esc(i.blocks)}</span>` : ""}${link}</div>
@@ -616,34 +641,43 @@ function answerBody(i, choice) {
 }
 async function answerCurrent() {
 	const i = current();
-	if (!i || i.secret || i.cardRequest || busy()) return;
+	if (!i || i.secret || i.cardRequest || busy() || sheetOpen()) return;
 	await answerItem(i, defaultPick(i), true);
 }
 // Progress counts Waiting items only, by the list the item is in, not the tab open when the reply lands.
 const isWaiting = (i) => S.items.some((x) => x.id === i.id);
-async function answerItem(i, choice, moveOn) {
-	const waiting = isWaiting(i);
+// Runs an item action (answer, direction, dismiss, snooze, not now) with every control held and the action tracked as in flight, then reads the
+// queue again and moves off the item, unless the person went somewhere else meanwhile (#246). On a phone the item screen goes on to the next
+// one: `after` names it when the item stays in the list (Not now puts it last), else it is whatever now holds the item's place.
+async function mutate(run, { moveOn = true, after } = {}) {
+	const nav = navSeq;
+	const onItem = S.route === "item" && parseRoute().route === "item";
+	const land = fly();
+	const finish = () => { S.busy = false; land(); };
 	S.busy = true; render();
 	try {
+		await run();
+		finish();
+		if (nav !== navSeq) return;
+		await load();
+		if (nav !== navSeq) return;
+		// Desktop draws the item now selected: load() drew the one in the old place, and its Answer must never post for another (Sol, #261).
+		if (after) { reselect(after); if (!onItem) render(); }
+		const next = after === undefined || current()?.id === after ? current() : undefined;
+		if (onItem && moveOn) go(next ? `/item/${next.id}` : "/", true);
+	} catch (e) {
+		finish();
+		if (nav !== navSeq) toast(e.message, true);
+		else failed(e);
+	}
+}
+async function answerItem(i, choice, moveOn) {
+	const waiting = isWaiting(i);
+	await mutate(async () => {
 		const r = await api(`/api/items/${encodeURIComponent(i.id)}/answer`, answerBody(i, choice));
 		if (waiting) S.done++;
 		toast(`Answered “${i.title}”${r.ruling ? `, and saved ruling ${r.ruling} (${scopeLabel(r.scope ?? "steward")})` : ""}. ${r.to === "thread" ? "It goes straight to its thread." : "Recorded; the wake to the Steward is queued."}`);
-		const onItem = S.route === "item";
-		S.busy = false;
-		await load();
-		const next = current();
-		if (onItem && moveOn) go(next ? `/item/${next.id}` : "/", true);
-	} catch (e) { S.busy = false; failed(e); }
-}
-// Direction, Dismiss, Snooze and Not now each move off the item the way an answer does. On a phone the item screen goes on to the next one:
-// `after` names it when the item stays in the list (Not now puts it last), else it is whatever now holds the item's place.
-async function afterSettle(onItem, after) {
-	S.busy = false;
-	await load();
-	// Desktop draws the item now selected: load() drew the one in the old place, and its Answer must never post for another (Sol, #261).
-	if (after) { reselect(after); if (!onItem) render(); }
-	const next = after === undefined || current()?.id === after ? current() : undefined;
-	if (onItem) go(next ? `/item/${next.id}` : "/", true);
+	}, { moveOn });
 }
 // Direction sends the note with no option chosen, so the note is required. Dismiss sends it if there is one. Neither is an answer to the question.
 // A secret and a card pointer may be dismissed (never directed): that stops tracking them and never enters a secret or answers the card.
@@ -654,25 +688,21 @@ async function settleCurrent(kind) {
 	const note = (S.note[i.id] || "").trim();
 	if (kind === "direction" && !note) { S.noteOpen[i.id] = true; S.sheet = false; render(); toast("Write your direction in the note first. It goes to the Steward with no option chosen.", true); document.getElementById("note")?.focus(); return; }
 	const waiting = isWaiting(i);
-	S.busy = true; render();
-	try {
+	await mutate(async () => {
 		await api(`/api/items/${encodeURIComponent(i.id)}/${kind}`, { note: note || undefined });
 		delete S.note[i.id];
 		if (waiting) S.done++;
 		toast(kind === "direction" ? `Direction sent on “${i.title}”. The Steward reads your note; no option was chosen.` : `Dismissed “${i.title}”. It is off the queue and nothing was answered.`);
-		await afterSettle(S.route === "item");
-	} catch (e) { S.busy = false; failed(e); }
+	});
 }
 async function snoozeCurrent(at) {
 	const i = current();
 	if (!i || busy()) return;
-	S.busy = true; render();
-	try {
+	await mutate(async () => {
 		const r = await api(`/api/items/${encodeURIComponent(i.id)}/snooze`, { until: at.toISOString() });
 		delete S.panel[i.id];
 		toast(`Snoozed “${i.title}” until ${when(r.until)}. It comes back by itself.`);
-		await afterSettle(S.route === "item");
-	} catch (e) { S.busy = false; failed(e); }
+	});
 }
 // A custom time is read in this browser's own time zone; the server checks it is ahead of now and within a year.
 function snoozeCustom() {
@@ -690,12 +720,10 @@ async function notNow() {
 	if (!i || busy()) return;
 	const v = visible();
 	const after = (v[S.sel + 1] ?? v.find((x) => x.id !== i.id))?.id;
-	S.busy = true; render();
-	try {
+	await mutate(async () => {
 		await api(`/api/items/${encodeURIComponent(i.id)}/not-now`, {});
 		toast("Moved to the end of the queue.");
-		await afterSettle(S.route === "item", after ?? null);
-	} catch (e) { S.busy = false; failed(e); }
+	}, { after: after ?? null });
 }
 // Accept all opens a review first: each item's recommended answer, and for each one that proposes a ruling, the offer to save it with its
 // wording and scope. Nothing is saved unless its box is ticked. Only-you items and secrets never batch.
@@ -965,19 +993,26 @@ app.addEventListener("touchend", (ev) => {
 	else if (y - s0.y >= SWIPE_PX && s0.top <= 0) toggleDock(false);
 }, { passive: true });
 // The More sheet is a modal dialog: opening it moves focus into it, closing puts focus back on the More that opened it.
+// Resizing above 760 px hides the phone sheet, so close it without focusing hidden controls or trapping Tab.
 function openSheet(trigger) {
 	const i = current();
-	if (!i) return;
+	if (!i || !isPhone()) return;
 	S.sheet = i.id; S.sheetFrom = trigger?.closest?.(".mtop") ? ".mtop .more" : '.dock [data-act="more"]';
 	render();
 	app.querySelector(".sheet button, .sheet a")?.focus();
 }
 function closeSheet() {
-	if (!sheetOpen()) return;
+	if (!S.sheet) return;
+	const wasOpen = sheetOpen();
 	S.sheet = false;
 	render();
-	app.querySelector(S.sheetFrom)?.focus();
+	if (wasOpen) app.querySelector(S.sheetFrom)?.focus();
 }
+function closeSheetOnDesktop() {
+	if (S.sheet && !isPhone()) { S.sheet = false; render(); }
+}
+phoneMq?.addEventListener?.("change", closeSheetOnDesktop);
+window.addEventListener("resize", closeSheetOnDesktop);
 
 // ---- events ----
 app.addEventListener("click", (ev) => {
@@ -991,6 +1026,21 @@ app.addEventListener("click", (ev) => {
 	// A tap on the sheet's backdrop closes it; a tap inside the sheet is the sheet's.
 	if (a0 === "sheet-close") { if (ev.target === t) closeSheet(); return; }
 	if (a0 === "dock-toggle") { toggleDock(); return; }
+	// Back sends a held answer, then waits for every action and answer in flight before the page goes back (#246).
+	if (t.dataset.nav) {
+		sendPendingOnLeave();
+		if (inflight()) {
+			ev.preventDefault();
+			const to = t.dataset.nav;
+			const nav = ++navSeq;
+			S.sheet = false;
+			landed().then(() => { if (nav === navSeq) go(to); });
+			return;
+		}
+	}
+	// While an action is in flight only Undo, the theme, health and the dock's fold act. Every other control is drawn disabled; a row is a
+	// link, so its click is stopped here. A sent answer alone holds no more than busy() draws: Accept all still opens on the rows listed.
+	if (S.busy) { if (t.dataset.sel !== undefined) ev.preventDefault(); return; }
 	if (t.dataset.tap !== undefined) { tapAnswer(Number(t.dataset.tap)); return; }
 	if (a0 === "more") { if (sheetOpen()) closeSheet(); else openSheet(t); return; }
 	if (a0 === "note-open") { openNote(); return; }
@@ -1002,13 +1052,13 @@ app.addEventListener("click", (ev) => {
 		ev.preventDefault();
 		S.sel = Number(t.dataset.sel);
 		const i = current();
-		if (matchMedia("(max-width: 760px)").matches) go(`/item/${i.id}`); else { history.replaceState({}, "", "/"); render(); }
+		if (isPhone()) go(`/item/${i.id}`); else { history.replaceState({}, "", "/"); render(); }
 		return;
 	}
 	if (t.dataset.filter) { S.filter = t.dataset.filter; S.sel = 0; render(); return; }
 	if (t.dataset.list) { S.sideTab = t.dataset.list === "ideas" ? "ideas" : t.dataset.list === "reviews" ? "reviews" : false; S.sel = 0; render(); return; }
 	if (t.dataset.rfilter) { S.rfilter = t.dataset.rfilter; S.rsel = 0; render(); return; }
-	if (t.dataset.rsel !== undefined) { S.rsel = Number(t.dataset.rsel); render(); if (matchMedia("(max-width: 760px)").matches) document.querySelector(".raside")?.scrollIntoView({ behavior: "smooth" }); return; }
+	if (t.dataset.rsel !== undefined) { S.rsel = Number(t.dataset.rsel); render(); if (isPhone()) document.querySelector(".raside")?.scrollIntoView({ behavior: "smooth" }); return; }
 	if (t.dataset.ract) { rulingAct(t.dataset.ract); return; }
 	if (t.dataset.cact) { cardAct(t.dataset.cact, t.dataset.cid); return; }
 	if (t.dataset.snooze) { const c = snoozeChoices(new Date()).find((x) => x.id === t.dataset.snooze); if (c) snoozeCurrent(c.at); return; }
@@ -1057,21 +1107,26 @@ const ownActivation = (el) => Boolean(el) && (ACTIVATES.has(el.tagName) || ACTIV
 document.addEventListener("keydown", (ev) => {
 	const el = document.activeElement;
 	const typing = el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type !== "radio" && el.type !== "checkbox"));
-	if (ev.key === "Escape" && typing) { el.blur(); return; }
-	if (ev.metaKey || ev.ctrlKey || ev.altKey) {
-		if (typing && ev.key === "Enter" && S.route !== "rulings") { ev.preventDefault(); answerCurrent(); }
-		return;
-	}
-	if (S.batch) { if (ev.key === "Escape") { S.batch = undefined; render(); } return; }
-	// The sheet is modal: Escape closes it, Tab stays inside it, and the page behind takes no shortcut. Enter and Space work its own buttons.
+	// The sheet is modal: Escape closes it, Tab stays inside it, and no page shortcut (including Ctrl/Cmd+Enter) reaches behind it.
 	if (sheetOpen()) {
-		if (ev.key === "Escape") closeSheet();
-		else if (ev.key === "Tab") {
+		if (ev.key === "Escape" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) { ev.preventDefault(); closeSheet(); }
+		else if (ev.key === "Tab" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
 			const f = [...app.querySelectorAll(".sheet button, .sheet a, .sheet input")];
 			const k = f.indexOf(el);
 			const to = f[(k + (ev.shiftKey ? -1 : 1) + f.length) % f.length] ?? f[0];
 			if (to) { ev.preventDefault(); to.focus(); }
 		}
+		return;
+	}
+	if (S.batch) {
+		if (ev.key === "Escape" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+			if (typing) el.blur(); else { S.batch = undefined; render(); }
+		}
+		return;
+	}
+	if (ev.key === "Escape" && typing) { el.blur(); return; }
+	if (ev.metaKey || ev.ctrlKey || ev.altKey) {
+		if (typing && el.id !== "snooze-custom" && ev.key === "Enter" && S.route !== "rulings") { ev.preventDefault(); answerCurrent(); }
 		return;
 	}
 	if (typing) return;

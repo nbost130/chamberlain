@@ -122,6 +122,7 @@ export async function phonePage(items: Record<string, unknown>[], stored?: strin
 	};
 	const timers = new Map<number, { fn: () => void; ms: number }>();
 	let seq = 0;
+	const mq = { matches: true, addEventListener: listen("mq") };
 	const globals: Record<string, unknown> = {
 		document,
 		window: {
@@ -136,7 +137,7 @@ export async function phonePage(items: Record<string, unknown>[], stored?: strin
 			replaceState: (_: unknown, __: string, to: string) => (location.pathname = to),
 			pushState: (_: unknown, __: string, to: string) => (location.pathname = to),
 		},
-		matchMedia: () => ({ matches: true }),
+		matchMedia: () => mq,
 		fetch,
 		setTimeout: (fn: () => void, ms: number) => {
 			timers.set(++seq, { fn, ms });
@@ -151,16 +152,28 @@ export async function phonePage(items: Record<string, unknown>[], stored?: strin
 	await settle();
 	/** A tap on the control carrying these data- attributes. `on` is what the tap landed on when it is not the control itself. */
 	const tap = async (dataset: Record<string, string>, landed?: object) => {
+		let prevented = false;
 		const t: any = { dataset, closest: (sel: string) => (sel === ".mtop" ? (dataset.in === "mtop" ? t : null) : t) };
-		on["app:click"]?.({ target: landed ?? t, preventDefault() {} });
+		on["app:click"]?.({ target: landed ?? t, preventDefault: () => (prevented = true) });
 		await settle();
+		return prevented;
 	};
-	/** A key pressed with nothing typed in focused. */
-	const key = async (k: string, mods: { shiftKey?: boolean } = {}) => {
+	/** A key pressed with whatever `document.activeElement` currently is. */
+	const key = async (
+		k: string,
+		mods: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean } = {},
+	) => {
 		let prevented = false;
 		on["doc:keydown"]?.({ key: k, ...mods, preventDefault: () => (prevented = true) });
 		await settle();
 		return prevented;
+	};
+	/** Crosses the 760 px breakpoint (`phone = false` means > 760 px desktop width). */
+	const resize = async (phone: boolean, via: "media" | "resize" | "none" = "media") => {
+		mq.matches = phone;
+		if (via === "media") on["mq:change"]?.({ matches: phone });
+		else if (via === "resize") on["win:resize"]?.({});
+		await settle();
 	};
 	/** Runs the timers set for `ms` (the dock's hold is 5000), as if that long passed. */
 	const pass = async (ms: number) => {
@@ -203,6 +216,7 @@ export async function phonePage(items: Record<string, unknown>[], stored?: strin
 		el,
 		focused,
 		settle,
+		resize,
 	};
 }
 
