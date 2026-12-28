@@ -8,7 +8,7 @@ import type { Ctx } from "./app-ctx.ts";
 type Reply = { status: number; body: unknown };
 const refusal = (status: number, error: string): Reply => ({ status, body: { error } });
 
-/** A batch item's save-as-a-ruling offer, as the batch panel sends it: the wording (absent, the proposed one) and the scope picked. */
+/** A batch item's save-as-a-ruling offer, as an API caller sends it: the wording (absent, the proposed one) and the scope picked. */
 type BatchRuling = { wording?: string; scope?: string };
 
 /** Pure: the offer for one batch item, checked; undefined when it carries none. Throws on a malformed one. */
@@ -55,7 +55,7 @@ async function acceptOne(ctx: Ctx, id: string, ruling: BatchRuling | undefined):
 	return r.status === 200 ? undefined : String((r.body as { error?: string }).error);
 }
 
-/** Every listed item with its recommendation; `rulings` carries the save-as-a-ruling offers the batch panel ticked, by item id. */
+/** Every listed item with its recommendation; `rulings`, by item id, saves a ruling with an answer. The Decisions page sends none (#261). */
 export async function acceptAll(ctx: Ctx, ids: unknown, rulings?: unknown): Promise<Reply> {
 	if (!Array.isArray(ids)) return refusal(400, "ids must be a list");
 	const list = ids.map(String);

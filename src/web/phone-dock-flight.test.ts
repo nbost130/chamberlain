@@ -78,18 +78,15 @@ describe("Undo, and answers in flight", () => {
 		expect(p.app.innerHTML).toContain(A.title);
 	});
 
-	test("Accept all never takes an answer in flight, and sends only the rows it shows", async () => {
-		const p = await phonePage([A, B]);
-		const sentA = p.gate("POST");
-		await p.tap({ tap: "0" });
-		await p.pass(5000);
+	test("Accept all never takes the answer held in the dock: it sends the others at once, and the held one still goes on its own", async () => {
+		const p = await phonePage([A, B, C]);
+		const batch = p.gate("POST", { status: 200, json: { answered: ["Q-dock2", "Q-dock3"], skipped: [] } });
+		await p.tap({ tap: "1" });
 		await p.tap({ act: "accept-all" });
-		expect(p.app.innerHTML).toContain("Accept 1 recommendation<");
-		await sentA();
-		const batch = p.gate("POST", { status: 200, json: { answered: ["Q-dock2"], skipped: [] } });
-		await p.tap({ act: "batch-go" });
 		await batch();
-		expect(p.sent.filter((s) => s.path === "/api/accept-all").map((s) => s.body.ids)).toEqual([["Q-dock2"]]);
+		expect(p.sent.filter((s) => s.path === "/api/accept-all").map((s) => s.body.ids)).toEqual([["Q-dock2", "Q-dock3"]]);
+		await p.pass(5000);
+		expect(p.answers().map((x) => [x.path, x.body.choice])).toEqual([["/api/items/Q-dock1/answer", 1]]);
 	});
 });
 

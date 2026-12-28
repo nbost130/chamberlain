@@ -1,6 +1,6 @@
 /**
- * The save-as-ruling offer, clicked through end to end (#178): the inline Decisions view, the full page's answer box and each item of a batch
- * answer, each against a real app. After the click the stored ruling is read back, with its scope, from the store and from /api/rulings.
+ * The save-as-ruling offer, clicked through end to end (#178): the inline Decisions view, and the full page's answer box, each against a
+ * real app (Accept all saves none: it has no review step since 2026-12-27). After the click the stored ruling is read back, with its scope, from the store and from /api/rulings.
  */
 import { describe, expect, test } from "bun:test";
 import { TOKEN_HEADER } from "../core/ops/capability.ts";
@@ -144,40 +144,20 @@ describe("the full page (the page's own key)", () => {
 		expect((await listed(s)).map((x) => x[1])).toEqual(["everywhere"]);
 	});
 
-	test("a batch answer: each item offers the save with its scope; only the ticked ones are saved, each with the scope picked", async () => {
+	test("Accept all answers every batchable item at once, with no review step, and saves no ruling (Nathan, 2026-12-27)", async () => {
 		const s = setup();
 		const p = await realPage((req) => s.app.fetch(req), s.page);
 		await p.act("accept-all");
-		const panel = p.html();
-		expect(panel).toContain('id="batch"');
-		for (const id of ["Q-repo1", "Q-plain", "Q-wide"]) expect(panel).toContain(`data-bsave="${id}"`);
-		expect(panel).toContain('<option value="repo:acme/site" selected>');
-		await p.change({ dataset: { bsave: "Q-repo1" }, checked: true });
-		await p.input({ dataset: { bwording: "Q-repo1" }, value: "Photos lead in acme/site" });
-		await p.change({ dataset: { bscope: "Q-wide" }, value: "everywhere" });
-		await p.change({ dataset: { bsave: "Q-wide" }, checked: true });
-		await p.act("batch-go");
-		expect(
-			readRulings(s.store)
-				.map((r) => [r.decides, r.scope])
-				.sort(),
-		).toEqual([
-			["Photos lead in acme/site", "repo:acme/site"],
-			["Proposed for Q-wide", "everywhere"],
-		]);
-		expect(p.html()).not.toContain('id="batch"');
-		expect((await listed(s)).length).toBe(2);
+		expect(p.html()).not.toContain('role="dialog"');
+		expect(p.html()).toContain('data-act="accept-all" disabled>Accept 0 recommendations');
+		expect(stored(s)).toEqual([]);
 	});
 
-	test("picking a scope never ticks Save: a scope change alone saves no ruling, in the answer box or a batch", async () => {
+	test("picking a scope never ticks Save: a scope change alone saves no ruling", async () => {
 		const s = setup();
 		const p = await realPage((req) => s.app.fetch(req), s.page);
 		await p.change({ id: "scope", value: "everywhere" });
 		await p.act("answer");
-		expect(stored(s)).toEqual([]);
-		await p.act("accept-all");
-		await p.change({ dataset: { bscope: "Q-wide" }, value: "everywhere" });
-		await p.act("batch-go");
 		expect(stored(s)).toEqual([]);
 	});
 
@@ -201,15 +181,5 @@ describe("the full page (the page's own key)", () => {
 			expect(r.status).toBe(400);
 		}
 		expect(readRulings(s.store).map((r) => r.status)).toEqual(["proposed"]);
-	});
-
-	test("Cancel closes the batch review and sends nothing", async () => {
-		const s = setup();
-		const p = await realPage((req) => s.app.fetch(req), s.page);
-		await p.act("accept-all");
-		await p.change({ dataset: { bsave: "Q-plain" }, checked: true });
-		await p.act("batch-cancel");
-		expect(p.html()).not.toContain('id="batch"');
-		expect(stored(s)).toEqual([]);
 	});
 });

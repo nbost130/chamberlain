@@ -13,8 +13,6 @@ const DEFAULT_TAG = { "only-you": "Only you", product: "Review", ruling: "Ruling
 const S = {
 	route: "queue", items: [], ideas: [], reviews: [], inForce: 0, unconfirmed: 0, testMode: false, filter: "all", sideTab: false, sel: 0,
 	pick: {}, note: {}, save: {}, wording: {}, scope: {}, editing: {}, busy: false, total: 0, done: 0,
-	// The batch review open before Accept all: per item, whether to save its ruling, the wording and the scope.
-	batch: undefined,
 	// Items put off until later (the Snoozed section, collapsed until opened), and which item has its snooze choices open.
 	snoozed: [], snoozedOpen: false, panel: {},
 	// Cards waiting in other threads, and the answer in progress on each: its pick, and the server's confirmation once one is asked for.
@@ -25,6 +23,8 @@ const S = {
 	sheet: false, noteOpen: {}, healthOpen: false, pending: undefined,
 	// Held answers already sent and not yet replied to (#257), by item id: their items stay out of every list until the reply.
 	sending: {},
+	// The Reviews tab's repository groups folded shut (#261), by repo ("" is the Other group).
+	rclosed: {},
 };
 const app = document.getElementById("app");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -178,12 +178,11 @@ function reselect(id) {
 	if (k >= 0) S.sel = k;
 }
 // The text field being typed in, if any: which one, for which item, its text and where the cursor is. The text itself is also in S (note,
-// wording, rwording, the batch's wording), so a redraw writes it back; only the custom snooze time lives in the field alone.
+// wording, rwording), so a redraw writes it back; only the custom snooze time lives in the field alone.
 function typingNow() {
 	const el = document.activeElement;
 	if (!el || !(el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type !== "radio" && el.type !== "checkbox"))) return undefined;
-	const bw = el.dataset?.bwording;
-	const sel = el.id ? `#${el.id}` : bw ? `[data-bwording="${bw.replace(/["\\]/g, "\\$&")}"]` : undefined;
+	const sel = el.id ? `#${el.id}` : undefined;
 	return sel && { sel, owner: selectedId(), value: el.value, start: el.selectionStart, end: el.selectionEnd, scroll: el.scrollTop };
 }
 function retype(t) {
@@ -225,10 +224,40 @@ const urgentOf = (i) => i.urgent !== false || i.secret === true || Boolean(i.car
 // An answer held in the page, or sent and not yet replied to (#257), has left the lists: its item comes back only on Undo, or with a refusal.
 const away = (i) => i.id === S.pending?.id || Boolean(S.sending[i.id]);
 const listed = (i) => !away(i);
+// The Reviews tab groups its reviews by repository (#261): alphabetically, those with none last as Other, each group in the server's order.
+// visible() lists them in that order, so J and K, the row numbers and the phone's next item all follow the groups. The group is keyed by the
+// name in lower case, so one repository spelled two ways is one group, shown as its first review spells it (Sol, #261).
+const repoOf = (i) => (typeof i.repo === "string" ? i.repo.toLowerCase() : "");
+function repoGroups(list) {
+	const by = new Map();
+	for (const i of list) { const r = repoOf(i); if (!by.has(r)) by.set(r, []); by.get(r).push(i); }
+	return [...by.entries()].sort(([a], [b]) => Number(a === "") - Number(b === "") || a.localeCompare(b));
+}
 // Something is in flight: an action (S.busy, set and cleared by the action) or a held answer's send (S.sending, by item id). Either holds every
 // control and the page's own reads; neither one's reply clears the other.
 const busy = () => S.busy || Object.keys(S.sending).length > 0;
+// A review in a folded group is out of sight: J and K, the phone's next item, Not now and the settle step pass over it (Sol, #261).
+const folded = (i) => S.sideTab === "reviews" && Boolean(S.rclosed[repoOf(i)]);
+// The place of the first item in sight from `from`, stepping by `step`; `wrap` goes round the end. -1 when there is none.
+function shownFrom(from, step, wrap) {
+	const v = visible(), n = v.length;
+	for (let k = 0; k < n; k++) {
+		const j = wrap ? (((from + step * k) % n) + n) % n : from + step * k;
+		if (j < 0 || j >= n) return -1;
+		if (!folded(v[j])) return j;
+	}
+	return -1;
+}
+// The selected item if it is in sight, else the next one in sight after it (round the end); undefined when every one is folded.
+const shownCurrent = () => visible()[shownFrom(S.sel, 1, true)];
+// After a reload, selects the item in sight at or after the selected place, and draws it on desktop (the phone moves to it); returns it.
+function moveToShown(onItem) {
+	const next = shownCurrent();
+	if (next && next.id !== current()?.id) { reselect(next.id); if (!onItem) render(); }
+	return next;
+}
 const visible = () => {
+	if (S.sideTab === "reviews") return repoGroups(S.reviews.filter(listed)).flatMap(([, rows]) => rows);
 	if (S.sideTab) return S[S.sideTab].filter(listed);
 	const f = (S.filter === "all" ? S.items : S.items.filter((i) => i.kind === S.filter)).filter(listed);
 	// Urgent first, grouped in kind order, then the non-urgent ones (urgent: false) in kind order; the server ranks within each kind.
@@ -272,9 +301,9 @@ function header() {
 function listHtml() {
 	const v = visible();
 	if (!v.length) return `<section class="list" aria-label="Queue"><div class="empty">${S.sideTab === "ideas" ? "No ideas waiting." : S.sideTab === "reviews" ? "No reviews open." : "Nothing waiting on you.<br>New questions from the Steward land here."}</div>${snoozedHtml()}</section>`;
-	let n = 0;
+	// A row's number is its place in visible(), so a folded review group above it does not renumber it.
 	const rowHtml = (i) => {
-		const idx = n++;
+		const idx = v.indexOf(i);
 		const tag = i.tag || DEFAULT_TAG[i.kind];
 		const img = (i.evidence || []).find((e) => e.type === "image");
 		const tagClass = tag.toLowerCase() === "deploy" ? "t-deploy" : tag.toLowerCase() === "secret" || i.secret ? "t-secret" : `c-${i.kind}`;
@@ -291,7 +320,18 @@ function listHtml() {
 		if (!rows.length) return "";
 		return `<div class="group c-${k.kind}"><span class="dot"></span>${urgent ? "" : "NOT URGENT · "}${k.label}</div>` + rows.map(rowHtml).join("");
 	}).join("");
-	return `<section class="list" aria-label="Queue">${groups(true)}${groups(false)}${snoozedHtml()}</section>`;
+	const body = S.sideTab === "reviews" ? reviewGroupsHtml(v, rowHtml) : groups(true) + groups(false);
+	return `<section class="list" aria-label="Queue">${body}${snoozedHtml()}</section>`;
+}
+// One group per repository on the Reviews tab: its heading folds it (the count stays), and its Accept takes that group's batchable reviews
+// through the same review as Accept all.
+function reviewGroupsHtml(v, rowHtml) {
+	return repoGroups(v).map(([repo, rows]) => {
+		const open = !S.rclosed[repo], name = repo ? rows[0].repo : "Other", n = rows.filter((i) => i.batchable).length;
+		const accept = n ? `<button type="button" class="mini rg-accept" data-act="rgroup-accept" data-repo="${esc(repo)}" aria-label="Accept ${n} review${n === 1 ? "" : "s"} in ${esc(name)}" ${busy() ? "disabled" : ""}>Accept ${n}</button>` : "";
+		const head = `<div class="group rg-head c-review"><button type="button" class="rg-toggle" data-act="rgroup-toggle" data-repo="${esc(repo)}" aria-expanded="${open}"><span class="caret" aria-hidden="true">${open ? "▾" : "▸"}</span><span class="rg-name">${esc(name)}</span><span class="rg-count">${rows.length}</span></button>${accept}</div>`;
+		return `<div class="rgroup">${head}${open ? rows.map(rowHtml).join("") : ""}</div>`;
+	}).join("");
 }
 
 // ---- snooze, direction, dismiss ----
@@ -394,7 +434,8 @@ function tapAnswer(k) {
 	S.pending.timer = setTimeout(sendPending, UNDO_MS);
 	S.sheet = false; S.dockOpen = false;
 	if (!current() && visible().length) S.sel = 0; // the last one in order: on to the first still waiting
-	const next = current();
+	const next = shownCurrent();
+	if (next) reselect(next.id);
 	if (next) history.replaceState({}, "", `/item/${next.id}`);
 	else { S.route = "queue"; S.sel = 0; history.replaceState({}, "", "/"); }
 	render();
@@ -628,7 +669,7 @@ function detailHtml() {
 function renderQueue() {
 	const batch = visible().filter((i) => i.batchable).length;
 	app.className = `app ${S.route === "item" ? "on-item" : ""}${S.healthOpen ? " health-open" : ""}`;
-	app.innerHTML = `${header()}<details><summary>${esc(S.health ? `Steward: ${S.health.verdict} · ${S.health.at}${Date.now() - Date.parse(S.health.at) > 2 * 3600_000 ? " · stale" : ""}` : "Steward health: awaiting first measurement")}</summary><pre>${esc(S.health?.report ?? "")}${S.overhead ? esc(`\n\nOverhead (24 h): ${S.overhead.line}${S.overhead.crossed.map((c) => `\nOver threshold: ${c}`).join("")}${S.overhead.open ? `\nInvestigation ${S.overhead.open} is open.` : ""}${S.overhead.unavailable.map((u) => `\nUnavailable: ${u}`).join("")}`) : ""}</pre></details><main class="main">${listHtml()}${detailHtml()}</main>${cardsHtml()}${batchHtml()}
+	app.innerHTML = `${header()}<details><summary>${esc(S.health ? `Steward: ${S.health.verdict} · ${S.health.at}${Date.now() - Date.parse(S.health.at) > 2 * 3600_000 ? " · stale" : ""}` : "Steward health: awaiting first measurement")}</summary><pre>${esc(S.health?.report ?? "")}${S.overhead ? esc(`\n\nOverhead (24 h): ${S.overhead.line}${S.overhead.crossed.map((c) => `\nOver threshold: ${c}`).join("")}${S.overhead.open ? `\nInvestigation ${S.overhead.open} is open.` : ""}${S.overhead.unavailable.map((u) => `\nUnavailable: ${u}`).join("")}`) : ""}</pre></details><main class="main">${listHtml()}${detailHtml()}</main>${cardsHtml()}
 		<footer class="hints"><span><span class="kbd">J</span> <span class="kbd">K</span> move</span><span><span class="kbd">1</span>–<span class="kbd">9</span> choose</span><span><span class="kbd">Enter</span> answer</span><span><span class="kbd">H</span> not now</span><span><span class="kbd">R</span> note</span><span><span class="kbd">S</span> save as ruling</span><span><span class="kbd">Shift</span> <span class="kbd">Enter</span> accept every recommendation</span><span class="right">Only-you items and secrets never batch</span></footer>
 		<footer class="mbar q-mbar"><button type="button" class="btn-primary" data-act="accept-all" ${batch ? "" : "disabled"}>Accept ${batch} recommendation${batch === 1 ? "" : "s"}</button></footer>${heldToastHtml()}`;
 }
@@ -663,7 +704,7 @@ async function mutate(run, { moveOn = true, after } = {}) {
 		if (nav !== navSeq) return;
 		// Desktop draws the item now selected: load() drew the one in the old place, and its Answer must never post for another (Sol, #261).
 		if (after) { reselect(after); if (!onItem) render(); }
-		const next = after === undefined || current()?.id === after ? current() : undefined;
+		const next = after === undefined || current()?.id === after ? moveToShown(onItem) : undefined;
 		if (onItem && moveOn) go(next ? `/item/${next.id}` : "/", true);
 	} catch (e) {
 		finish();
@@ -714,67 +755,35 @@ function snoozeCustom() {
 async function unsnooze(id) {
 	try { await api(`/api/items/${encodeURIComponent(id)}/unsnooze`, {}); toast("Back on the active list."); await load(); } catch (e) { failed(e); }
 }
-// Not now puts the item last, so the item after it (or the first, from the last) is next. With nothing else waiting, a phone goes to the list.
+// Not now puts the item last, so the item in sight after it (or the first, from the last) is next. With nothing else waiting, a phone goes to the list.
 async function notNow() {
 	const i = current();
 	if (!i || busy()) return;
-	const v = visible();
-	const after = (v[S.sel + 1] ?? v.find((x) => x.id !== i.id))?.id;
+	const n = visible()[shownFrom(S.sel + 1, 1, true)];
+	const after = n && n.id !== i.id ? n.id : undefined;
 	await mutate(async () => {
 		await api(`/api/items/${encodeURIComponent(i.id)}/not-now`, {});
 		toast("Moved to the end of the queue.");
 	}, { after: after ?? null });
 }
-// Accept all opens a review first: each item's recommended answer, and for each one that proposes a ruling, the offer to save it with its
-// wording and scope. Nothing is saved unless its box is ticked. Only-you items and secrets never batch.
-function acceptAll() {
-	const items = visible().filter((i) => i.batchable);
+// Accept all answers every listed item that may batch with its recommended answer, at once, with no review step (Nathan, 2026-12-27: "it
+// should just accept them and close them"). Only-you items, secrets and flagged risks never batch (the server's batchable). No ruling is
+// saved: a ruling is offered on an item's own answer. `repo` (a review group's Accept, #261) narrows it to that repository; "" is Other.
+async function acceptAll(repo) {
+	if (busy()) return;
+	const items = visible().filter((i) => i.batchable && (repo === undefined || repoOf(i) === repo));
 	if (!items.length) return;
-	S.batch = { ids: items.map((i) => i.id), save: {}, wording: {}, scope: {} };
-	render();
-	document.getElementById("batch")?.querySelector("button")?.focus();
-}
-// The rows the review shows, which are the ids Accept sends: an item answered in the dock meanwhile (held or in flight) drops out of both.
-const batchItems = () => (S.batch ? S.batch.ids.map((id) => [...S.items, ...S.ideas, ...S.reviews].find((i) => i.id === id)).filter((i) => i && listed(i)) : []);
-function batchRowHtml(i) {
-	const b = S.batch;
-	const pick = i.options[Number.isInteger(i.recommended) ? i.recommended : 0];
-	const wording = b.wording[i.id] ?? i.proposedRuling ?? "";
-	const offer = `<div class="rule"><label><input type="checkbox" data-bsave="${esc(i.id)}" ${b.save[i.id] ? "checked" : ""}> Save as a ruling</label>
-		<textarea rows="2" data-bwording="${esc(i.id)}" aria-label="Ruling wording for ${esc(i.title)}" placeholder="What the ruling decides">${esc(wording)}</textarea>
-		${scopeSelect(`bscope-${i.id}`, b.scope[i.id] ?? i.proposedScope ?? "steward", scopeChoices(i), `data-bscope="${esc(i.id)}"`)}</div>`;
-	return `<li class="brow"><div class="btitle">${inlineHtml(i.title)}</div><div class="bpick">Answer: “${inlineHtml(pick?.label ?? "")}”</div>${offer}</li>`;
-}
-function batchHtml() {
-	const items = batchItems();
-	if (!items.length) return "";
-	return `<div class="batch-back"><section id="batch" class="batch" role="dialog" aria-modal="true" aria-label="Accept recommendations">
-		<h3>Accept ${items.length} recommendation${items.length === 1 ? "" : "s"}</h3>
-		<p class="safe">Each item gets its recommended answer. A ruling is saved only where you tick it, with the scope you pick.</p>
-		<ul class="blist">${items.map(batchRowHtml).join("")}</ul>
-		<div class="btns"><button type="button" class="btn-primary" data-act="batch-go">Accept ${items.length}</button><button type="button" class="btn-sm" data-act="batch-cancel">Cancel</button></div>
-	</section></div>`;
-}
-async function batchGo() {
-	const b = S.batch;
-	if (!b || busy()) return;
-	const items = batchItems();
-	if (!items.length) { S.batch = undefined; render(); return; }
-	const rulings = {};
-	for (const i of items) {
-		if (!b.save[i.id]) continue;
-		rulings[i.id] = { wording: b.wording[i.id] ?? i.proposedRuling ?? "", scope: b.scope[i.id] ?? i.proposedScope ?? "steward" };
-	}
-	S.busy = true;
+	const waiting = items.filter(isWaiting).map((i) => i.id);
+	// It is in flight as an action is: Back waits for its reply (#246).
+	const land = fly();
+	S.busy = true; render();
 	try {
-		const r = await api("/api/accept-all", { ids: items.map((i) => i.id), ...(Object.keys(rulings).length ? { rulings } : {}) });
-		S.done += r.answered.filter((id) => S.items.some((i) => i.id === id)).length;
-		S.batch = undefined;
-		const saved = Object.keys(rulings).filter((id) => r.answered.includes(id)).length;
-		toast(`Accepted ${r.answered.length}.${saved ? ` Saved ${saved} ruling${saved === 1 ? "" : "s"}.` : ""}${r.skipped.length ? ` Left ${r.skipped.length} for you.` : ""}`);
-		S.busy = false;
+		const r = await api("/api/accept-all", { ids: items.map((i) => i.id) });
+		S.done += r.answered.filter((id) => waiting.includes(id)).length;
+		toast(`Accepted ${r.answered.length}${repo === undefined ? "" : ` in ${repo ? items[0].repo : "Other"}`}.${r.skipped.length ? ` Left ${r.skipped.length} for you.` : ""}`);
+		S.busy = false; land();
 		await load();
-	} catch (e) { S.busy = false; failed(e); }
+	} catch (e) { S.busy = false; land(); failed(e); }
 }
 
 // ---- cards waiting in other threads ----
@@ -1026,6 +1035,8 @@ app.addEventListener("click", (ev) => {
 	// A tap on the sheet's backdrop closes it; a tap inside the sheet is the sheet's.
 	if (a0 === "sheet-close") { if (ev.target === t) closeSheet(); return; }
 	if (a0 === "dock-toggle") { toggleDock(); return; }
+	if (a0 === "rgroup-toggle") { const r = t.dataset.repo ?? ""; S.rclosed[r] = !S.rclosed[r]; const s = shownCurrent(); if (s) reselect(s.id); render(); return; }
+	if (a0 === "rgroup-accept") { acceptAll(t.dataset.repo ?? ""); return; }
 	// Back sends a held answer, then waits for every action and answer in flight before the page goes back (#246).
 	if (t.dataset.nav) {
 		sendPendingOnLeave();
@@ -1071,8 +1082,6 @@ app.addEventListener("click", (ev) => {
 	else if (a === "unsnooze") unsnooze(t.dataset.id);
 	else if (a === "not-now") notNow();
 	else if (a === "accept-all") acceptAll();
-	else if (a === "batch-go") batchGo();
-	else if (a === "batch-cancel") { S.batch = undefined; render(); }
 	else if (a === "edit-wording") { const i = current(); S.editing[i.id] = true; render(); document.getElementById("wording")?.focus(); }
 	else if (a === "review-unconfirmed") { S.rfilter = "unconfirmed"; S.rsel = 0; render(); document.getElementById("rw")?.focus(); }
 });
@@ -1087,16 +1096,12 @@ app.addEventListener("change", (ev) => {
 	// Picking a scope never ticks Save: saving a ruling is its own tap.
 	if (ev.target.id === "scope" && i) { S.scope[i.id] = ev.target.value; render(); }
 	if (ev.target.id === "rscope") { const r = rvisible()[S.rsel]; if (r) { S.rscope[r.id] = ev.target.value; render(); } }
-	const b = S.batch, d = ev.target.dataset ?? {};
-	if (b && d.bsave) b.save[d.bsave] = ev.target.checked;
-	if (b && d.bscope) { b.scope[d.bscope] = ev.target.value; render(); }
 });
 app.addEventListener("input", (ev) => {
 	const i = current();
 	if (ev.target.id === "note" && i) S.note[i.id] = ev.target.value;
 	if (ev.target.id === "wording" && i) S.wording[i.id] = ev.target.value;
 	if (ev.target.id === "rw") { const r = rvisible()[S.rsel]; if (r) { S.rwording[r.id] = ev.target.value; paintDraftCopies(r); } }
-	if (S.batch && ev.target.dataset?.bwording) S.batch.wording[ev.target.dataset.bwording] = ev.target.value;
 });
 
 // A control that Enter or Space activates on its own: with one focused those keys are the control's, never the page's shortcut. (An <input>
@@ -1115,12 +1120,6 @@ document.addEventListener("keydown", (ev) => {
 			const k = f.indexOf(el);
 			const to = f[(k + (ev.shiftKey ? -1 : 1) + f.length) % f.length] ?? f[0];
 			if (to) { ev.preventDefault(); to.focus(); }
-		}
-		return;
-	}
-	if (S.batch) {
-		if (ev.key === "Escape" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
-			if (typing) el.blur(); else { S.batch = undefined; render(); }
 		}
 		return;
 	}
@@ -1147,10 +1146,9 @@ document.addEventListener("keydown", (ev) => {
 		return;
 	}
 	const i = current();
-	const n = visible().length;
 	if (k === "Enter" && ev.shiftKey) acceptAll();
-	else if (k === "j" || k === "J") { S.sel = Math.min(n - 1, S.sel + 1); render(); }
-	else if (k === "k" || k === "K") { S.sel = Math.max(0, S.sel - 1); render(); }
+	else if (k === "j" || k === "J") { const j = shownFrom(S.sel + 1, 1, false); if (j >= 0) S.sel = j; render(); }
+	else if (k === "k" || k === "K") { const j = shownFrom(S.sel - 1, -1, false); if (j >= 0) S.sel = j; render(); }
 	else if (/^[1-9]$/.test(k) && i && !i.secret && !i.cardRequest) { const c = Number(k) - 1; if (c < i.options.length) { S.pick[i.id] = c; render(); } }
 	else if (k === "Enter") answerCurrent();
 	else if (k === "h" || k === "H") notNow();
