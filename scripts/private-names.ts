@@ -45,16 +45,18 @@ function readList(file: string, shown: string): string | null {
 	}
 }
 
-/** The names from the variable (newlines or commas), else from the file (one per line, `#` comments), else none. */
+/**
+ * The names from the variable (newlines or commas), else from the file (one per line, `#` comments). The forwarded value counts only
+ * where neither exists, as in the isolated test child, so that a stale one in a shell cannot hide the configured list.
+ */
 export function privateNames(env: Record<string, string | undefined>): string[] {
-	const forwarded = clean((env[FORWARDED_NAMES_ENV] ?? "").split("\n"));
-	if (forwarded.length > 0) return forwarded;
 	const fromEnv = clean((env[PRIVATE_NAMES_ENV] ?? "").split(/[\n,]/));
 	if (fromEnv.length > 0) return fromEnv;
 	const configHome = env.XDG_CONFIG_HOME || (env.HOME ? join(env.HOME, ".config") : "");
 	const shown = `${env.XDG_CONFIG_HOME ? "$XDG_CONFIG_HOME" : "~/.config"}/chamberlain/private-names`;
 	const text = configHome ? readList(join(configHome, "chamberlain", "private-names"), shown) : null;
-	return clean((text ?? "").split("\n").map((line) => line.replace(/#.*/, "")));
+	if (text !== null) return clean(text.split("\n").map((line) => line.replace(/#.*/, "")));
+	return clean((env[FORWARDED_NAMES_ENV] ?? "").split("\n"));
 }
 
 /** One case-insensitive pattern matching any of the names, or null when there are none (an empty pattern would match everything). */

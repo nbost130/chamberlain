@@ -27,7 +27,7 @@ describe("a launch whose outcome is lost is not launched twice", () => {
 			status: "open",
 			threadId: expect.stringContaining("thread-OV-"),
 		});
-		expect(stateOf(r).investigations[0]?.brief).toBeUndefined();
+		expect(stateOf(r).investigations[0]?.brief === undefined).toBe(true);
 	});
 
 	test("the thread was made but its brief never arrived: the reconciliation sends the same brief once, to the same thread", async () => {
@@ -41,7 +41,7 @@ describe("a launch whose outcome is lost is not launched twice", () => {
 		r.restart();
 		await r.tick();
 		expect(r.t3.launched.map((l) => l.seed)).toEqual([seed, seed]);
-		expect(r.t3.launched[1]?.brief).toBe(r.t3.launched[0]?.brief as string);
+		expect(r.t3.launched[1]?.brief === r.t3.launched[0]?.brief).toBe(true);
 		expect(r.t3.threads.size).toBe(1);
 		expect(r.t3.threads.get(seed)?.briefSent).toBe(true);
 		expect(stateOf(r).investigations[0]).toMatchObject({ status: "open" });
@@ -81,7 +81,7 @@ describe("a launch whose outcome is lost is not launched twice", () => {
 		r.t3.refuse = true;
 		await r.tick();
 		expect(stateOf(r).investigations[0]).toMatchObject({ status: "closed", closedBy: "launch-failed" });
-		expect(stateOf(r).investigations[0]?.brief).toBeUndefined();
+		expect(stateOf(r).investigations[0]?.brief === undefined).toBe(true);
 		expect(r.logs.map((l) => l.event)).toEqual(["overhead-checked", "overhead-error"]);
 		expect(r.logs[1]?.fields.error).toEqual(expect.stringContaining("launch selection unavailable; nothing launched"));
 		r.t3.refuse = false;

@@ -18,17 +18,24 @@ const GENERIC = /nbost|treehouse|\/home\/|~\/dev/i;
 const MODELS = /claude-(opus|sonnet|haiku|fable)|\b(opus|sonnet|haiku) ?5/i;
 const PRIVATE = privateNamesPattern(process.env);
 
+/** A source file's lines. A failed read is reported by masked path and code: the runtime's own error names the file in full. */
+function linesOf(f: string): string[] {
+	try {
+		return readFileSync(`${root}${f}`, "utf8").split("\n");
+	} catch (error) {
+		throw new Error(`${maskPrivateNames(f, PRIVATE)} cannot be read (${(error as NodeJS.ErrnoException).code})`);
+	}
+}
+
 /**
  * The place of every source line any of the patterns matches. Places only, with listed names masked: a failure is printed in a
  * public CI log, so no line, pattern or name goes into it.
  */
 function hitsOf(...patterns: RegExp[]): string[] {
 	return files.flatMap((f) =>
-		readFileSync(`${root}${f}`, "utf8")
-			.split("\n")
-			.flatMap((line, i) =>
-				patterns.some((p) => p.test(line.trim())) ? [maskPrivateNames(`${f}:${i + 1}`, PRIVATE)] : [],
-			),
+		linesOf(f).flatMap((line, i) =>
+			patterns.some((p) => p.test(line.trim())) ? [maskPrivateNames(`${f}:${i + 1}`, PRIVATE)] : [],
+		),
 	);
 }
 

@@ -87,6 +87,26 @@ test("the pattern matches any name in any case, and takes each name literally", 
 	expect(["ZED.CORP", "x a(b y", "zedXcorp"].map((s) => pattern.test(s))).toEqual([true, true, false]);
 });
 
+const STALE = { CHAMBERLAIN_PRIVATE_NAMES_FORWARDED: "stale" };
+
+test("a forwarded value is only a fallback: the variable and then the file come first", () => {
+	expect(privateNames({ XDG_CONFIG_HOME: dir, ...STALE })).toEqual(["stale"]);
+	writeFileSync(file, "zedcorp\n");
+	expect(privateNames({ XDG_CONFIG_HOME: dir, ...STALE })).toEqual(["zedcorp"]);
+	expect(privateNames({ XDG_CONFIG_HOME: dir, ...STALE, [PRIVATE_NAMES_ENV]: "quux" })).toEqual(["quux"]);
+});
+
+test("the pre-push hand-off drops an inherited forwarded value", () => {
+	const scratch = scratchGitHome();
+	try {
+		expect(privateNames(testRunEnv({ XDG_CONFIG_HOME: dir, ...STALE }, scratch))).toEqual([]);
+		writeFileSync(file, "zedcorp\n");
+		expect(privateNames(testRunEnv({ XDG_CONFIG_HOME: dir, ...STALE }, scratch))).toEqual(["zedcorp"]);
+	} finally {
+		rmSync(scratch.root, { recursive: true, force: true });
+	}
+});
+
 test("the pre-push test run is handed the list although its HOME is scratch", () => {
 	writeFileSync(file, "zed, corp\nquux\n");
 	const scratch = scratchGitHome();
@@ -109,9 +129,10 @@ test("the test preload hands the developer's file to the tests although it repla
 	const run = Bun.spawnSync({
 		cmd: [process.execPath, "test", probe],
 		cwd: join(import.meta.dir, ".."),
-		env: { PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR ?? "", XDG_CONFIG_HOME: dir },
+		// An inherited forwarded value must not get in the way of the file.
+		env: { PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR ?? "", XDG_CONFIG_HOME: dir, ...STALE },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
-	expect(run.exitCode, run.stderr.toString()).toBe(0);
+	expect(run.exitCode).toBe(0);
 });
