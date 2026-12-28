@@ -157,6 +157,28 @@ function loadSettled(c: Db, liveOutboxIds: Set<number>, transfers: Map<number, T
 	return { ledger, directSettled };
 }
 
+function expandDownwardSettled(
+	settled: Set<number>,
+	splitGroupsByOrig: Map<number, string[][]>,
+	envByItemId: Map<string, number>,
+	ancestorsOf: Map<number, number[]>,
+): void {
+	const groupDone = (group: string[]) =>
+		group.every((itemId) => {
+			const envId = envByItemId.get(itemId);
+			return envId !== undefined && settled.has(envId);
+		});
+	let changed = splitGroupsByOrig.size > 0;
+	while (changed) {
+		changed = false;
+		for (const [origId, groups] of splitGroupsByOrig) {
+			if (settled.has(origId) || !groups.some(groupDone)) continue;
+			for (const id of reachable([origId], ancestorsOf)) settled.add(id);
+			changed = true;
+		}
+	}
+}
+
 function loadPruneGraph(c: Db): PruneGraph {
 	const { liveOutboxIds, membersByOutboxId } = loadOutboxMaps(c);
 	const { transfers, openKeep, transferRootByItemId, envByItemId, splitGroupsByOrig, descendantsOf, ancestorsOf } =
@@ -171,6 +193,9 @@ function loadPruneGraph(c: Db): PruneGraph {
 			 WHERE i.state != 'resolved'`,
 		)
 		.map((r) => r.outbox_id as number);
+	const hopSettled = reachable(directSettled, ancestorsOf);
+	expandDownwardSettled(hopSettled, splitGroupsByOrig, envByItemId, ancestorsOf);
+	for (const id of reachable(openKeep, descendantsOf)) if (hopSettled.has(id)) openKeep.add(id);
 	return {
 		liveOutboxIds,
 		membersByOutboxId,
@@ -180,7 +205,7 @@ function loadPruneGraph(c: Db): PruneGraph {
 		openKeep,
 		keepHop: reachable(claimSeeds, descendantsOf),
 		ledger,
-		hopSettled: reachable(directSettled, ancestorsOf),
+		hopSettled,
 	};
 }
 
@@ -254,7 +279,7 @@ function deleteOutboxIds(c: Db, ids: number[]): number {
 /**
  * Prunes terminal outbox rows finished before `before`, matching `isDischarged` in steward-discharge.ts verbatim.
  * Steward-lane delivered rows prune only when discharged (or directly `origin = 'unrecoverable'`); unledgered never.
- * Desk/cancelled rows prune unless kept by an unresolved claim (or its descendant proof envelopes) or an open transfer root/envelope.
+ * Desk/cancelled rows prune unless kept by an unresolved claim (or its descendant proof envelopes) or an open transfer (and its downward proof descendants).
  */
 export function pruneWakes(c: Db, before: number): number {
 	return c.tx(() => {

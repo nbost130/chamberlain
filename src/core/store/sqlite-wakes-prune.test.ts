@@ -1,6 +1,7 @@
 /** Targeted tests for the in-transaction TypeScript graph walk in `pruneWakes`. */
 import { describe, expect, test } from "bun:test";
 import { useStewardSwitchFixtures } from "../../testing/steward-switch-fixtures.ts";
+import { composeWake } from "../decide/hold.ts";
 import { isDischarged } from "../steward/steward-discharge.ts";
 import { transferPass } from "../steward/steward-transfer.ts";
 import { openDatabase, queries } from "./database.ts";
@@ -179,5 +180,78 @@ describe("pruneWakes graph walk invariants", () => {
 		expect(pruneWakes(spy, T0 + HOUR)).toBe(0);
 		expect(transferItemRowsLoaded).toBe(1);
 		db.close();
+	});
+
+	test("split transfer keeps receipted descendant proof across prune until late sibling closes g1", () => {
+		const { s, switchTo } = switchWorld(T0);
+		// Build a ~23.8KB ordinary digest on g1 so g1 -> g2 splits it into two transfer parts.
+		s.wakes.hold({
+			deliveryId: "split-prune-1",
+			message: `PART-1\n${"a".repeat(11_692)}`,
+			queuedAt: T0,
+			kind: "turn_ended",
+			thread: "th-1",
+		});
+		s.wakes.hold({
+			deliveryId: "split-prune-2",
+			message: `PART-2\n${"b".repeat(11_692)}`,
+			queuedAt: T0 + 1,
+			kind: "turn_ended",
+			thread: "th-2",
+		});
+		const orig = s.wakes.compose(T0, (held) => ({ ...composeWake(held, T0), kind: "digest" }), null)!;
+		s.wakes.finish(orig.id, "delivered", T0);
+		s.steward.insertLedger({ outboxId: orig.id, gen: 1, origin: "live" });
+
+		const deliverHeld = (deliveryId: string, gen: number, at: number) => {
+			const row = s.wakes.compose(
+				at,
+				(held) => composeWake([held.find((h) => h.deliveryId === deliveryId)!], at),
+				null,
+			)!;
+			s.wakes.finish(row.id, "delivered", at);
+			s.steward.insertLedger({ outboxId: row.id, gen, origin: "live" });
+			return row;
+		};
+		const receipt = (outboxId: number, thread: string, at: number) =>
+			s.steward.insertReceipt({ outboxId, kind: "t3-run", runId: `run-${outboxId}`, thread, recordedAt: at });
+
+		// Switch g1 -> g2: orig splits into two parts; deliver part 2 on g2 while part 1 stays outstanding.
+		switchTo("g2", T0 + HOUR);
+		transferPass(s, T0 + HOUR);
+		const parts = s.steward.transferItemsForOrig(1, orig.id);
+		expect(parts).toHaveLength(2);
+		const [part1Item, part2Item] = parts as [(typeof parts)[0], (typeof parts)[0]];
+		const part2 = deliverHeld(part2Item.itemId, 2, T0 + HOUR + 1);
+
+		// Switch g2 -> g3: part 2 is replayed on g3, receipted, and g2 closes while part 1 is still unreceipted.
+		switchTo("g3", T0 + 2 * HOUR);
+		transferPass(s, T0 + 2 * HOUR);
+		const part2ReplayItem = s.steward.transferItemForOrig(2, part2.id)!;
+		const part2G3 = deliverHeld(part2ReplayItem.itemId, 3, T0 + 2 * HOUR + 1);
+		const part1 = deliverHeld(part1Item.itemId, 3, T0 + 2 * HOUR + 2);
+		receipt(part2G3.id, "g3", T0 + 2 * HOUR + 3);
+		transferPass(s, T0 + 2 * HOUR + 4);
+		expect(s.steward.transfer(2)?.closedAt).toBeDefined();
+		expect(s.steward.transfer(1)?.closedAt).toBeUndefined();
+		expect(isDischarged(s, part2.id)).toBe(true);
+		expect(isDischarged(s, orig.id)).toBe(false);
+
+		// Prune while part 1 is still outstanding: must keep part 2's g3 receipt proof so isDischarged(part2) stays true.
+		s.wakes.prune(T0 + 48 * HOUR);
+		expect(s.wakes.byId(part2G3.id)).toBeDefined();
+		expect(isDischarged(s, part2.id)).toBe(true);
+		expect(isDischarged(s, orig.id)).toBe(false);
+
+		// Late sibling receipt on part 1 discharges orig and closes g1; subsequent prune cleans up all four rows.
+		receipt(part1.id, "g3", T0 + 49 * HOUR);
+		transferPass(s, T0 + 49 * HOUR + 1);
+		expect(isDischarged(s, orig.id)).toBe(true);
+		expect(s.steward.transfer(1)?.closedAt).toBeDefined();
+		s.wakes.prune(T0 + 96 * HOUR);
+		expect(s.wakes.byId(orig.id)).toBeUndefined();
+		expect(s.wakes.byId(part1.id)).toBeUndefined();
+		expect(s.wakes.byId(part2.id)).toBeUndefined();
+		expect(s.wakes.byId(part2G3.id)).toBeUndefined();
 	});
 });
