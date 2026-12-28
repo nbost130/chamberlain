@@ -42,7 +42,7 @@ describe("the Reviews tab, grouped by repository", () => {
 			"3 Review Q-r4",
 			"4 Review Q-r3",
 		]);
-		expect(p.html()).toContain('<span class="rg-name">nbost130/chamberlain</span><span class="rg-n">2</span>');
+		expect(p.html()).toContain('<span class="rg-name">nbost130/chamberlain</span><span class="rg-count">2</span>');
 	});
 
 	test("a group's Accept counts only its batchable reviews; a group with none has no Accept", async () => {
@@ -60,7 +60,7 @@ describe("the Reviews tab, grouped by repository", () => {
 		await p.tap({ act: "rgroup-toggle", repo: "nbost130/chamberlain" });
 		expect(head(p.html(), "nbost130/chamberlain")).toBe("false");
 		expect(rows(p.html())).toEqual(["0 Review Q-r2", "1 Review Q-r5", "4 Review Q-r3"]);
-		expect(p.html()).toContain('<span class="rg-name">nbost130/chamberlain</span><span class="rg-n">2</span>');
+		expect(p.html()).toContain('<span class="rg-name">nbost130/chamberlain</span><span class="rg-count">2</span>');
 		expect(p.html()).toContain('data-act="rgroup-accept" data-repo="nbost130/chamberlain"');
 		await p.tap({ act: "rgroup-toggle", repo: "" });
 		expect(rows(p.html())).toEqual(["0 Review Q-r2", "1 Review Q-r5"]);
@@ -71,7 +71,7 @@ describe("the Reviews tab, grouped by repository", () => {
 
 	test("a group's Accept sends that group's batchable reviews at once, with no review step", async () => {
 		const p = await onReviews();
-		await p.tap({ act: "rgroup-accept", repo: "Chamber-Hero/memberhero" });
+		await p.tap({ act: "rgroup-accept", repo: "chamber-hero/memberhero" });
 		expect(p.html()).not.toContain('role="dialog"');
 		expect(p.toast.textContent).toBe("Accepted 1 in Chamber-Hero/memberhero.");
 		expect(p.calls.filter((c) => c.path === "/api/accept-all").map((c) => c.body.ids)).toEqual([["Q-r2"]]);

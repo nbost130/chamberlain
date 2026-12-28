@@ -202,8 +202,9 @@ const urgentOf = (i) => i.urgent !== false || i.secret === true || Boolean(i.car
 const away = (i) => i.id === S.pending?.id || Boolean(S.sending[i.id]);
 const listed = (i) => !away(i);
 // The Reviews tab groups its reviews by repository (#261): alphabetically, those with none last as Other, each group in the server's order.
-// visible() lists them in that order, so J and K, the row numbers and the phone's next item all follow the groups.
-const repoOf = (i) => (typeof i.repo === "string" ? i.repo : "");
+// visible() lists them in that order, so J and K, the row numbers and the phone's next item all follow the groups. The group is keyed by the
+// name in lower case, so one repository spelled two ways is one group, shown as its first review spells it (Sol, #261).
+const repoOf = (i) => (typeof i.repo === "string" ? i.repo.toLowerCase() : "");
 function repoGroups(list) {
 	const by = new Map();
 	for (const i of list) { const r = repoOf(i); if (!by.has(r)) by.set(r, []); by.get(r).push(i); }
@@ -212,6 +213,26 @@ function repoGroups(list) {
 // Something is in flight: an action (S.busy, set and cleared by the action) or a held answer's send (S.sending, by item id). Either holds every
 // control and the page's own reads; neither one's reply clears the other.
 const busy = () => S.busy || Object.keys(S.sending).length > 0;
+// A review in a folded group is out of sight: J and K, the phone's next item, Not now and the settle step pass over it (Sol, #261).
+const folded = (i) => S.sideTab === "reviews" && Boolean(S.rclosed[repoOf(i)]);
+// The place of the first item in sight from `from`, stepping by `step`; `wrap` goes round the end. -1 when there is none.
+function shownFrom(from, step, wrap) {
+	const v = visible(), n = v.length;
+	for (let k = 0; k < n; k++) {
+		const j = wrap ? (((from + step * k) % n) + n) % n : from + step * k;
+		if (j < 0 || j >= n) return -1;
+		if (!folded(v[j])) return j;
+	}
+	return -1;
+}
+// The selected item if it is in sight, else the next one in sight after it (round the end); undefined when every one is folded.
+const shownCurrent = () => visible()[shownFrom(S.sel, 1, true)];
+// After a reload, selects the item in sight at or after the selected place, and draws it on desktop (the phone moves to it); returns it.
+function moveToShown(onItem) {
+	const next = shownCurrent();
+	if (next && next.id !== current()?.id) { reselect(next.id); if (!onItem) render(); }
+	return next;
+}
 const visible = () => {
 	if (S.sideTab === "reviews") return repoGroups(S.reviews.filter(listed)).flatMap(([, rows]) => rows);
 	if (S.sideTab) return S[S.sideTab].filter(listed);
@@ -283,9 +304,9 @@ function listHtml() {
 // through the same review as Accept all.
 function reviewGroupsHtml(v, rowHtml) {
 	return repoGroups(v).map(([repo, rows]) => {
-		const open = !S.rclosed[repo], name = repo || "Other", n = rows.filter((i) => i.batchable).length;
+		const open = !S.rclosed[repo], name = repo ? rows[0].repo : "Other", n = rows.filter((i) => i.batchable).length;
 		const accept = n ? `<button type="button" class="mini rg-accept" data-act="rgroup-accept" data-repo="${esc(repo)}" aria-label="Accept ${n} review${n === 1 ? "" : "s"} in ${esc(name)}" ${busy() ? "disabled" : ""}>Accept ${n}</button>` : "";
-		const head = `<div class="group rg-head c-review"><button type="button" class="rg-toggle" data-act="rgroup-toggle" data-repo="${esc(repo)}" aria-expanded="${open}"><span class="caret" aria-hidden="true">${open ? "▾" : "▸"}</span><span class="rg-name">${esc(name)}</span><span class="rg-n">${rows.length}</span></button>${accept}</div>`;
+		const head = `<div class="group rg-head c-review"><button type="button" class="rg-toggle" data-act="rgroup-toggle" data-repo="${esc(repo)}" aria-expanded="${open}"><span class="caret" aria-hidden="true">${open ? "▾" : "▸"}</span><span class="rg-name">${esc(name)}</span><span class="rg-count">${rows.length}</span></button>${accept}</div>`;
 		return `<div class="rgroup">${head}${open ? rows.map(rowHtml).join("") : ""}</div>`;
 	}).join("");
 }
@@ -390,7 +411,8 @@ function tapAnswer(k) {
 	S.pending.timer = setTimeout(sendPending, UNDO_MS);
 	S.sheet = false; S.dockOpen = false;
 	if (!current() && visible().length) S.sel = 0; // the last one in order: on to the first still waiting
-	const next = current();
+	const next = shownCurrent();
+	if (next) reselect(next.id);
 	if (next) history.replaceState({}, "", `/item/${next.id}`);
 	else { S.route = "queue"; S.sel = 0; history.replaceState({}, "", "/"); }
 	render();
@@ -650,7 +672,7 @@ async function answerItem(i, choice, moveOn) {
 		const onItem = S.route === "item";
 		S.busy = false;
 		await load();
-		const next = current();
+		const next = moveToShown(onItem);
 		if (onItem && moveOn) go(next ? `/item/${next.id}` : "/", true);
 	} catch (e) { S.busy = false; failed(e); }
 }
@@ -661,7 +683,7 @@ async function afterSettle(onItem, after) {
 	await load();
 	// Desktop draws the item now selected: load() drew the one in the old place, and its Answer must never post for another (Sol, #261).
 	if (after) { reselect(after); if (!onItem) render(); }
-	const next = after === undefined || current()?.id === after ? current() : undefined;
+	const next = after === undefined || current()?.id === after ? moveToShown(onItem) : undefined;
 	if (onItem) go(next ? `/item/${next.id}` : "/", true);
 }
 // Direction sends the note with no option chosen, so the note is required. Dismiss sends it if there is one. Neither is an answer to the question.
@@ -703,12 +725,12 @@ function snoozeCustom() {
 async function unsnooze(id) {
 	try { await api(`/api/items/${encodeURIComponent(id)}/unsnooze`, {}); toast("Back on the active list."); await load(); } catch (e) { failed(e); }
 }
-// Not now puts the item last, so the item after it (or the first, from the last) is next. With nothing else waiting, a phone goes to the list.
+// Not now puts the item last, so the item in sight after it (or the first, from the last) is next. With nothing else waiting, a phone goes to the list.
 async function notNow() {
 	const i = current();
 	if (!i || busy()) return;
-	const v = visible();
-	const after = (v[S.sel + 1] ?? v.find((x) => x.id !== i.id))?.id;
+	const n = visible()[shownFrom(S.sel + 1, 1, true)];
+	const after = n && n.id !== i.id ? n.id : undefined;
 	S.busy = true; render();
 	try {
 		await api(`/api/items/${encodeURIComponent(i.id)}/not-now`, {});
@@ -728,7 +750,7 @@ async function acceptAll(repo) {
 	try {
 		const r = await api("/api/accept-all", { ids: items.map((i) => i.id) });
 		S.done += r.answered.filter((id) => waiting.includes(id)).length;
-		toast(`Accepted ${r.answered.length}${repo === undefined ? "" : ` in ${repo || "Other"}`}.${r.skipped.length ? ` Left ${r.skipped.length} for you.` : ""}`);
+		toast(`Accepted ${r.answered.length}${repo === undefined ? "" : ` in ${repo ? items[0].repo : "Other"}`}.${r.skipped.length ? ` Left ${r.skipped.length} for you.` : ""}`);
 		S.busy = false;
 		await load();
 	} catch (e) { S.busy = false; failed(e); }
@@ -976,7 +998,7 @@ app.addEventListener("click", (ev) => {
 	// A tap on the sheet's backdrop closes it; a tap inside the sheet is the sheet's.
 	if (a0 === "sheet-close") { if (ev.target === t) closeSheet(); return; }
 	if (a0 === "dock-toggle") { toggleDock(); return; }
-	if (a0 === "rgroup-toggle") { const r = t.dataset.repo ?? ""; S.rclosed[r] = !S.rclosed[r]; render(); return; }
+	if (a0 === "rgroup-toggle") { const r = t.dataset.repo ?? ""; S.rclosed[r] = !S.rclosed[r]; const s = shownCurrent(); if (s) reselect(s.id); render(); return; }
 	if (a0 === "rgroup-accept") { acceptAll(t.dataset.repo ?? ""); return; }
 	if (t.dataset.tap !== undefined) { tapAnswer(Number(t.dataset.tap)); return; }
 	if (a0 === "more") { if (sheetOpen()) closeSheet(); else openSheet(t); return; }
@@ -1072,10 +1094,9 @@ document.addEventListener("keydown", (ev) => {
 		return;
 	}
 	const i = current();
-	const n = visible().length;
 	if (k === "Enter" && ev.shiftKey) acceptAll();
-	else if (k === "j" || k === "J") { S.sel = Math.min(n - 1, S.sel + 1); render(); }
-	else if (k === "k" || k === "K") { S.sel = Math.max(0, S.sel - 1); render(); }
+	else if (k === "j" || k === "J") { const j = shownFrom(S.sel + 1, 1, false); if (j >= 0) S.sel = j; render(); }
+	else if (k === "k" || k === "K") { const j = shownFrom(S.sel - 1, -1, false); if (j >= 0) S.sel = j; render(); }
 	else if (/^[1-9]$/.test(k) && i && !i.secret && !i.cardRequest) { const c = Number(k) - 1; if (c < i.options.length) { S.pick[i.id] = c; render(); } }
 	else if (k === "Enter") answerCurrent();
 	else if (k === "h" || k === "H") notNow();

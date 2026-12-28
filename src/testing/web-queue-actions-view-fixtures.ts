@@ -38,6 +38,7 @@ export async function page(
 ) {
 	const now = o.now ?? NOW;
 	const listeners: Record<string, (ev: any) => unknown> = {};
+	const docListeners: Record<string, (ev: any) => unknown> = {};
 	const app: any = {
 		innerHTML: "",
 		className: "",
@@ -59,7 +60,9 @@ export async function page(
 	const document = {
 		getElementById: (id: string) =>
 			id === "app" ? app : id === "toast" ? toast : id === "snooze-custom" ? custom : id === "note" ? note : null,
-		addEventListener() {},
+		addEventListener: (t: string, f: (ev: any) => unknown) => {
+			docListeners[t] = f;
+		},
 		querySelector: () => null,
 		activeElement: null,
 	};
@@ -115,6 +118,11 @@ export async function page(
 		await listeners.click({ target: { closest: () => ({ dataset }) } });
 		await settle();
 	};
+	/** A key pressed with nothing focused (the page's shortcuts listen on the document). */
+	const key = async (k: string) => {
+		await docListeners.keydown?.({ key: k, preventDefault: noop });
+		await settle();
+	};
 	const type = async (id: string, value: string) => {
 		await listeners.input({ target: { id, value } });
 	};
@@ -126,6 +134,7 @@ export async function page(
 		calls,
 		went,
 		tap,
+		key,
 		type,
 		settle,
 		timers,
