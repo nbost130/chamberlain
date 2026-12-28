@@ -161,6 +161,12 @@ describe("the operator's own command shapes and gatherer", () => {
 	test("a value with a `$` in it is not a replacement pattern", () => {
 		expect(renderDeskPrompt(template, { ...base, gatherer: "a$&b" })).toContain("`a$&b`");
 	});
+	test("keeps substitutions written literally in a configured morning command", () => {
+		const command = "printf '{{readTools}} {{hookKind}} {{gatherStep}}'";
+		const out = renderDeskPrompt(template, { ...base, morning: { commands: [command] } });
+		expect(out).toContain(command);
+		expect(morningPattern(command).test(command)).toBe(true);
+	});
 	test("they parse from alert-desk.json, and a malformed shape or gatherer is left out whole, with a warning", () => {
 		const warned: string[] = [];
 		const o = parseOperator(

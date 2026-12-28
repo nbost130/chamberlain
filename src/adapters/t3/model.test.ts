@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
+import { handoffWake } from "../../core/messages.ts";
+import { handoffDeliveryId } from "../../core/steward/steward-health.ts";
 import { modelServer } from "../../testing/model-server.ts";
+import { t3HandoffInstruction } from "./brief.ts";
 import { guardDesk } from "./desk-policy.ts";
+import { withHandoffWording } from "./fresh-send.ts";
 import { configuredPing, configureThread } from "./model.ts";
 import { modelWake } from "./model-wake.ts";
 
@@ -124,6 +128,42 @@ test("wake preflight failure sends nothing and recovers after an operator select
 	expect(await wake.prepare!(undefined, url)).toEqual({ ok: true });
 	await wake.send("id", "message");
 	expect(calls).toBe(1);
+});
+
+test("hand-off wording follows the prepared provider for webhooks and new fresh commands", async () => {
+	const s = setup();
+	const url = `${s.config.servers[0]!.origin}/wake`;
+	s.bindWake(url, "steward-id");
+	let delivered = "";
+	const transport = modelWake(
+		{
+			ready: () => true,
+			render: (text) => text,
+			send: async (_id, text) => {
+				delivered = text;
+				return { ok: true };
+			},
+		},
+		s.conf,
+		"steward",
+	);
+	const wake = withHandoffWording(transport, transport.preparedDriver);
+	const id = handoffDeliveryId("session");
+	const neutral = handoffWake(t3HandoffInstruction(undefined), "report");
+	const claude = handoffWake(t3HandoffInstruction("claudeAgent"), "report");
+	expect(Buffer.byteLength(neutral)).toBe(Buffer.byteLength(claude));
+	expect(await wake.prepare?.(undefined, url, id)).toEqual({ ok: true });
+	await wake.send(id, neutral);
+	expect(delivered).toBe(claude);
+	expect(wake.render?.(neutral, id)).toBe(claude);
+
+	s.state.driver = "codex";
+	expect(await wake.prepare?.(undefined, url, id)).toEqual({ ok: true });
+	await wake.send(id, claude);
+	expect(delivered).toBe(neutral);
+	expect(wake.render?.(claude, id)).toBe(neutral);
+	await wake.send(id, claude, { command: { seed: id } });
+	expect(delivered).toBe(claude);
 });
 
 test("a desk run by a gatherer has no model to select: its wake needs its webhook, its driver and its hook proven", async () => {

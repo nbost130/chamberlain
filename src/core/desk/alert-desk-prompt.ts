@@ -158,21 +158,26 @@ function morningSourcesText(m: MorningSources): string {
  * way the sweep prompt is (sweep.ts `renderSweepPrompt`).
  */
 export function renderDeskPrompt(template: string, v: DeskPromptVars): string {
+	const slots: Record<string, string> = {
+		hookKind: v.notes?.hookKind ?? "tool-call hook",
+		readTools: toolNames(v.notes?.readTools ?? ["file-reading", "search"]),
+		principalName: v.principalName,
+		serverName: v.serverName,
+		allowlistHook: v.allowlistHook,
+		askCommand: v.askCommand,
+		morningSources: morningSourcesText(v.morning),
+		gatherStep: gatherStepText(v.gatherer, v.notes),
+		toolList: toolListText(v.gatherer, v.notes),
+	};
 	return (
 		template
 			.replace(/<!--[\s\S]*?-->\s*/g, "")
 			.trim()
-			.replaceAll("{{principalName}}", v.principalName)
-			.replaceAll("{{serverName}}", v.serverName)
-			.replaceAll("{{allowlistHook}}", v.allowlistHook)
-			.replaceAll("{{askCommand}}", v.askCommand)
-			.replaceAll("{{morningSources}}", morningSourcesText(v.morning))
-			.replaceAll("{{gatherStep}}", () => gatherStepText(v.gatherer, v.notes))
-			.replaceAll("{{toolList}}", () => toolListText(v.gatherer, v.notes))
-			.replaceAll("{{hookKind}}", () => v.notes?.hookKind ?? "tool-call hook")
-			.replaceAll("{{readTools}}", () => toolNames(v.notes?.readTools ?? ["file-reading", "search"]))
-			// The operator's own command shapes are bullets in the list of what may run: with none, the line goes, so no blank line splits the list.
-			.replace(/\n\{\{operatorCommands\}\}(?=\n)/, () => operatorCommandsText(v.shapes ?? {}))
+			// Substitute once so placeholders inside operator commands stay literal. Omit an empty command-shapes line.
+			.replace(/\n\{\{operatorCommands\}\}(?=\n)|\{\{(\w+)\}\}/g, (match, key: string | undefined) => {
+				if (key === undefined) return operatorCommandsText(v.shapes ?? {});
+				return Object.hasOwn(slots, key) ? slots[key] : match;
+			})
 	);
 }
 

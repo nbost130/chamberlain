@@ -132,7 +132,7 @@ describe("the new Steward's first message names commands that exist in the build
 	});
 	test("from a checkout, it says `bun <checkout>/src/...`", () => {
 		const out = renderStartPrompt(template, { conf: "/c", compiled: false, repo: "/opt/chamberlain" });
-		expect(out).toContain("`bun /opt/chamberlain/src/brief.ts steward --mode live`");
+		expect(out).toContain("`bun /opt/chamberlain/src/brief.ts steward --mode live --thread <your thread id>`");
 		expect(out).toContain("steward-cli.ts prepare <your thread id> --live`");
 		expect(out).toContain("steward-cli.ts publish-ref <id> wake");
 		expect(out).toContain("steward-cli.ts switch <id> --live`");

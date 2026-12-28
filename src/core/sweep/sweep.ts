@@ -96,14 +96,14 @@ export function renderStartPrompt(
 	if (o.mode === "test") {
 		return [
 			"You are a TEST Steward. Do not run prepare or switch. Do not touch live secrets.",
-			`Run \`${cmd("brief")} steward --mode test\` and read it. Probe titles start with SANDBOX.`,
+			`Run \`${cmd("brief")} steward --mode test --thread <your thread id>\` and read it. Probe titles start with SANDBOX.`,
 			"Your reply is under five lines. No action on any other thread.",
 		].join("\n");
 	}
 	return template
 		.replace(/<!--[\s\S]*?-->\s*/g, "")
 		.trim()
-		.replaceAll("{{briefSteward}}", () => `${cmd("brief")} steward --mode live`)
+		.replaceAll("{{briefSteward}}", () => `${cmd("brief")} steward --mode live --thread <your thread id>`)
 		.replaceAll("{{briefWake}}", () => `${cmd("brief")} wake-prompt`)
 		.replaceAll("{{switchSteward}}", () => cmd("steward"))
 		.replaceAll("{{conf}}", () => o.conf);

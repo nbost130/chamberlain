@@ -9,8 +9,32 @@
  * command is unanswered the adapter does not use this at all: the Steward's wake is the bare webhook (index.ts).
  */
 import type { WakeResult, WakeSendOptions, WakeTransport } from "../../core/delivery/deliver.ts";
+import { handoffWake } from "../../core/messages.ts";
+import { handoffDeliveryId } from "../../core/steward/steward-health.ts";
+import { t3HandoffInstruction } from "./brief.ts";
 import type { CommandAnswer } from "./rejection.ts";
 import { renderWakePrompt } from "./wake-render.ts";
+
+// Keep the queued and rendered lines the same length so fitting a wake still accounts for every byte.
+const neutralHandoff = handoffWake(t3HandoffInstruction(undefined), "");
+const claudeHandoff = handoffWake(t3HandoffInstruction("claudeAgent"), "");
+
+/** Render after model preflight, and preserve the exact text of a fresh command once the relay freezes it. */
+export function withHandoffWording(wake: WakeTransport, driver: (id: string) => string | undefined): WakeTransport {
+	const send = wake.send.bind(wake);
+	const render = wake.render?.bind(wake);
+	const worded = (message: string, id: string) => {
+		if (!id.startsWith(handoffDeliveryId(""))) return message;
+		return driver(id) === "claudeAgent"
+			? message.replaceAll(neutralHandoff, claudeHandoff)
+			: message.replaceAll(claudeHandoff, neutralHandoff);
+	};
+	return Object.assign(wake, {
+		send: (id: string, message: string, opts?: WakeSendOptions) =>
+			send(id, opts?.command ? message : worded(message, id), opts),
+		...(render ? { render: (message: string, id: string) => render(worded(message, id), id) } : {}),
+	});
+}
 
 export type CommandWakeDeps = {
 	/** The docs/steward-wake-prompt.md template, read fresh. Empty: nothing can be rendered, and the wake goes by webhook. */

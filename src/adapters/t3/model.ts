@@ -113,18 +113,14 @@ function matches(p: Projection, c: ThreadModel): boolean {
 	);
 }
 
-async function applyThreadModel(
-	rpc: Client,
-	threadId: string,
-	configured: ThreadModel,
-	desk: boolean,
-): Promise<ThreadModel> {
+async function applyThreadModel(rpc: Client, threadId: string, configured: ThreadModel, desk: boolean) {
 	const request = (method: string, params: unknown) => within(rpc.request(method, params), 15_000, "model selection");
 	const read = async () => (await request("orchestration.getThreadProjection", { threadId })) as Projection;
 	const catalog = await readModelCatalog(rpc);
 	const before = await read();
 	const c = resolveThreadModel(configured, catalog, desk, before.thread?.projectId);
-	if (matches(before, c)) return c;
+	const selected = { model: c, driver: catalog.providers.find((p) => p.instanceId === c.instanceId)?.driver };
+	if (matches(before, c)) return selected;
 	if (activeRunOf(before.runs))
 		throw new ModelPreparationError("busy", "thread is busy; model switch deferred until it is idle");
 	await request("orchestration.dispatchCommand", {
@@ -138,7 +134,7 @@ async function applyThreadModel(
 		},
 	});
 	if (!matches(await read(), c)) throw Error("thread model selection was not confirmed");
-	return c;
+	return selected;
 }
 
 /** A configured server uses only its existing operate-token grant; no new credential store. */
@@ -201,22 +197,22 @@ export async function configureThread(conf: string, role: ThreadKey, targetThrea
 	if (!id) throw new ModelPreparationError("config", `threads.${role}: no thread configured`);
 	const { origin, token, operateTokenFile } = modelConnection(conf, configured.server);
 	const rpc = await openWithin(connect, origin, token, 15_000);
-	let c: ThreadModel;
 	try {
 		if (targetUrl !== undefined) await verifyWebhook(rpc, origin, id, targetUrl);
-		c = await applyThreadModel(rpc, id, configured, role === "desk");
+		const { model: c, driver } = await applyThreadModel(rpc, id, configured, role === "desk");
+		return {
+			threadId: id,
+			driver,
+			modelSelection: {
+				instanceId: c.instanceId,
+				model: c.model,
+				options: Object.entries(c.options).map(([id, value]) => ({ id, value })),
+			},
+			server: { name: c.server, origin, operateTokenFile, tokenFile: operateTokenFile },
+		};
 	} finally {
 		rpc.ws.close();
 	}
-	return {
-		threadId: id,
-		modelSelection: {
-			instanceId: c.instanceId,
-			model: c.model,
-			options: Object.entries(c.options).map(([id, value]) => ({ id, value })),
-		},
-		server: { name: c.server, origin, operateTokenFile, tokenFile: operateTokenFile },
-	};
 }
 
 /** Selection and sending use the same configured server, not whichever CLI is local. */

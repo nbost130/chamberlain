@@ -2,8 +2,8 @@ import { Database } from "bun:sqlite";
 import type { ContextReading, StewardProbe } from "../../core/adapter/adapter-inspect.ts";
 import { nativeContext } from "./context-native.ts";
 
-const ACTIVE = `select t.active_provider_thread_id as session,
-	coalesce(json_extract(p.payload_json, '$.driver'), json_extract(p.payload_json, '$.nativeThreadRef.driver')) as driver,
+const ACTIVE = `select t.active_provider_thread_id as session, json_extract(p.payload_json, '$.driver') as driver,
+	json_extract(p.payload_json, '$.nativeThreadRef.driver') as nativeDriver,
 	json_extract(p.payload_json, '$.providerInstanceId') as instance,
 	json_extract(p.payload_json, '$.nativeThreadRef.nativeId') as conversation
 	from orchestration_v2_projection_threads t
@@ -40,7 +40,13 @@ type Turn = {
 	nativeDriver: string | null;
 	nativeId: string | null;
 };
-type Active = { session: string; driver: string | null; instance: string | null; conversation: string | null };
+type Active = {
+	session: string;
+	driver: string | null;
+	nativeDriver: string | null;
+	instance: string | null;
+	conversation: string | null;
+};
 const activeProvider = (db: Database, thread: string) => db.query<Active, [string]>(ACTIVE).get(thread);
 
 /** The current provider's driver, when the local projection can identify it. */
@@ -48,7 +54,8 @@ export function activeDriver(dbPath: string, thread: string | undefined): string
 	if (!thread) return undefined;
 	try {
 		using db = new Database(dbPath, { readonly: true });
-		return activeProvider(db, thread)?.driver ?? undefined;
+		const active = activeProvider(db, thread);
+		return active?.driver ?? active?.nativeDriver ?? undefined;
 	} catch {
 		return undefined;
 	}

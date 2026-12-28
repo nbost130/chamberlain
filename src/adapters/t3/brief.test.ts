@@ -1,14 +1,15 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { chmodSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { renderDeskPrompt } from "../../core/desk/alert-desk-prompt.ts";
 import { stewardBrief } from "../../core/steward/brief.ts";
+import { measure } from "../../core/steward/steward-health.ts";
 import { healthTicker } from "../../core/steward/steward-health-ticker.ts";
-import { degraded, session } from "../../testing/core-steward-health-fixtures.ts";
+import { assistant, degraded, row, session } from "../../testing/core-steward-health-fixtures.ts";
 import { memStore } from "../../testing/store.ts";
 import { provider, t3Db } from "../../testing/t3-context-fixture.ts";
-import { t3Brief, t3DeskPrompt, t3HandoffInstruction } from "./brief.ts";
+import { isT3HandoffPrompt, t3Brief, t3DeskPrompt, t3HandoffInstruction } from "./brief.ts";
 import { activeDriver } from "./context.ts";
 
 const repo = "fixture";
@@ -93,6 +94,45 @@ test("T3 uses the active provider's wording after a switch and when the provider
 		}
 	} finally {
 		rmSync(dirname(path), { recursive: true, force: true });
+	}
+});
+
+test("the new Steward's brief uses its thread while the preceding Steward is still registered", async () => {
+	const path = t3Db();
+	const dir = dirname(path);
+	try {
+		using db = new Database(path);
+		provider(db, "incoming-provider", "codex");
+		db.run("insert into orchestration_v2_projection_threads values ('incoming', 'incoming-provider')");
+		const config = `${dir}/config.json`;
+		await Bun.write(config, JSON.stringify({ threads: { steward: "th" } }));
+		chmodSync(config, 0o600);
+		const run = async (...args: string[]) => {
+			const proc = Bun.spawn(
+				[process.execPath, new URL("../../brief.ts", import.meta.url).pathname, "steward", ...args],
+				{
+					env: { ...process.env, CHAMBERLAIN_CONF: dir, CHAMBERLAIN_STATE: dir, CHAMBERLAIN_T3_STATE_DB: path },
+					stdout: "pipe",
+					stderr: "inherit",
+				},
+			);
+			const output = await new Response(proc.stdout).text();
+			expect(await proc.exited).toBe(0);
+			return output;
+		};
+		expect(await run()).toContain("AskUserQuestion");
+		expect(await run("--thread", "incoming")).not.toContain("AskUserQuestion");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("legacy T3 hand-off spellings still exempt reads of the Steward's transcript", async () => {
+	for (const content of ["/steward-handoff", "Run steward-handoff now"]) {
+		const read = { type: "tool_use", id: "read", name: "Read", input: { file_path: `state/${session}.jsonl` } };
+		const lines = [row({ type: "user", message: { content } }), assistant(2000, [read])];
+		expect((await measure(lines, session)).selfReads).toBe(1);
+		expect((await measure(lines, session, Date.now(), { isHandoffPrompt: isT3HandoffPrompt })).selfReads).toBe(0);
 	}
 });
 

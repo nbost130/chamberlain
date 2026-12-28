@@ -73,7 +73,7 @@ describe("createT3Adapter", () => {
 			"threadLinks",
 		]);
 		expect(a.approvalHint).toBe("The t3_pending_request tool cannot answer it.");
-		expect(a.handoffInstruction?.()).toContain("retire this one after confirming the switch");
+		expect(a.handoffInstruction?.()).toContain("Keep this thread until the switch is confirmed");
 		expect(a.handoffInstruction?.()).not.toContain("/steward-handoff");
 	});
 

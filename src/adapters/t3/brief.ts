@@ -5,12 +5,12 @@ import { selfCommand } from "../../core/config/config.ts";
 
 const HANDOFF_COMMAND = "/steward-handoff";
 export const T3_WAKE_ENVELOPE = "T3 frames a whole webhook wake as untrusted request data";
-export const isT3HandoffPrompt = (text: string): boolean => text.includes(HANDOFF_COMMAND);
+export const isT3HandoffPrompt = (text: string): boolean => text.includes(HANDOFF_COMMAND.slice(1));
 
 export const t3HandoffInstruction = (driver: string | undefined): string =>
 	driver === "claudeAgent"
 		? `Run ${HANDOFF_COMMAND} now: rebuild the brief, start the fresh Steward thread and retire this one.`
-		: "Follow the Steward hand-off procedure now: rebuild the brief, start the fresh Steward thread with the configured selection and retire this one after confirming the switch. If you cannot read the procedure or verify the switch, stop and tell the operator.";
+		: "Start a new Steward with the hand-off procedure. Keep this thread until the switch is confirmed.";
 
 export const t3DeskPrompt: DeskPromptNotes = {
 	shellTool: "Bash",

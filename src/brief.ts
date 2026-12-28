@@ -1,5 +1,5 @@
 /**
- * Prints the Steward's hand-off: `bun src/brief.ts steward [--predecessor <threadId>] [--mode test|live]`. The text is built by
+ * Prints the Steward's hand-off: `bun src/brief.ts steward [--thread <threadId>] [--predecessor <threadId>] [--mode test|live]`. The text is built by
  * src/core/steward/brief.ts; the sentences about the backend come from the adapter that serves the Steward's own server, and the operator's
  * brief fragments (`<config>/brief.d/*.md`) are appended last.
  *
@@ -50,7 +50,7 @@ export function main(argv: string[] = process.argv.slice(2)) {
 	const sub = selfCommand("brief");
 	if (!["steward", "desk", "start", "wake-prompt"].includes(argv[0] ?? "")) {
 		console.error(
-			`usage: ${sub} steward [--predecessor <threadId>] [--mode test|live] | ${sub} desk | ${sub} start | ${sub} wake-prompt`,
+			`usage: ${sub} steward [--thread <threadId>] [--predecessor <threadId>] [--mode test|live] | ${sub} desk | ${sub} start | ${sub} wake-prompt`,
 		);
 		process.exit(2);
 	}
@@ -86,7 +86,7 @@ export function main(argv: string[] = process.argv.slice(2)) {
 			predecessor: flag("--predecessor"),
 			notes: adapterEntry(home.adapter).brief?.({
 				repo: REPO,
-				stewardThread: store.steward.current()?.thread ?? thread(CONF, "steward"),
+				stewardThread: flag("--thread") ?? store.steward.current()?.thread ?? thread(CONF, "steward"),
 			}),
 			fragments: loadBriefFragments(CONF),
 		}),

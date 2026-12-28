@@ -25,23 +25,32 @@ async function prepareOrThrow(
 	{ conf, role, checks }: { conf: string; role: ThreadKey; checks: Checks },
 	threadId: string | undefined,
 	target: string,
-): Promise<PrepareResult> {
+): Promise<PrepareResult & { driver?: string }> {
 	const desk = threadId ?? thread(conf, "desk");
+	let driver: string | undefined;
 	if (role === "desk" && deskHasGatherer(conf)) await verifyDeskDriver(conf, desk, target);
 	else {
 		const selected = await configureThread(conf, role, threadId, target);
 		if (checks.canCompact && !checks.canCompact(selected.threadId)) return preparationFailed("unsupported");
+		driver = selected.driver;
 	}
 	if (role === "desk" && !(checks.hooked?.(desk) ?? false)) return preparationFailed("policy");
-	return { ok: true };
+	return { ok: true, driver };
 }
 
-export function modelWake(wake: WakeTransport, conf: string, role: ThreadKey, checks: Checks = {}): WakeTransport {
+export function modelWake(wake: WakeTransport, conf: string, role: ThreadKey, checks: Checks = {}) {
+	// The relay serializes preparation, rendering and sending. Associate the selection with the row it prepared.
+	let prepared: { id: string; driver?: string } | undefined;
 	return Object.assign(wake, {
-		prepare: async (threadId?: string, target?: string): Promise<PrepareResult> => {
+		preparedDriver: (id: string) => (prepared?.id === id ? prepared.driver : undefined),
+		prepare: async (threadId?: string, target?: string, deliveryId?: string): Promise<PrepareResult> => {
+			prepared = undefined;
 			if (!target) return preparationFailed("config");
 			try {
-				return await prepareOrThrow({ conf, role, checks }, threadId, target);
+				const result = await prepareOrThrow({ conf, role, checks }, threadId, target);
+				if (!result.ok) return result;
+				if (deliveryId) prepared = { id: deliveryId, driver: result.driver };
+				return { ok: true };
 			} catch (error) {
 				const failure = preflightFailure(error);
 				// The compact relay treats an unsupported operation as a hand-off. An invalid
