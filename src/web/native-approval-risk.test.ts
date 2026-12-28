@@ -19,7 +19,7 @@ const approval = (prompt?: string) => ({
 	label: prompt,
 });
 
-test("mirrors and held pointers share an assessment, and the pointer never carries the command", () => {
+test("mirrors and held pointers share an assessment, and the pointer never carries the command", async () => {
 	const command = "rm -rf synthetic-build";
 	const native = approval(command);
 	const mirror = cardView({} as AppDeps, cardsFrom(scope, [native])[0]!);
@@ -33,6 +33,10 @@ test("mirrors and held pointers share an assessment, and the pointer never carri
 	expect(JSON.stringify(pointer)).not.toContain(command);
 	expect(JSON.stringify(held.question)).not.toContain(command);
 	expect(mirror.command).toBe(command);
+	const pointerPage = await webPage({ items: [pointer] }, `/item/${pointer.id}`);
+	expect(pointerPage).toContain("RISK FROM THE APPROVAL REQUEST");
+	expect(pointerPage).toContain("RECOMMENDATION");
+	expect(pointerPage).not.toContain(command);
 });
 
 test("missing command evidence is explicit and appears on the full and inline mirrored cards", async () => {
