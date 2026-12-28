@@ -5,12 +5,19 @@
  */
 import { crashPoint } from "../crash.ts";
 import { composeWake, memberHash } from "../decide/hold.ts";
-import { composeDigestBatch } from "../decide/hold-digest-batch.ts";
+import { composeDigestBatch, TRANSFER_WRAP_RESERVE_BYTES } from "../decide/hold-digest-batch.ts";
 import type { Store } from "../store/store.ts";
 import type { HeldItem, OutboxRow, RightsStamp } from "../store/store-wakes.ts";
 import { isDischarged } from "./steward-discharge.ts";
-import { transferMessage } from "./steward-header.ts";
+import { stripTransferHeader, type TransferHeaderInput, transferMessage } from "./steward-header.ts";
+import {
+	findOversizedExisting,
+	remediateOversizedExisting,
+	splitOversizedParts,
+	type TransferRootInfo,
+} from "./steward-transfer-remediate.ts";
 import { DEFAULT_TRANSFER_MAX_AGE_MS, expireTransferSet, transferSet } from "./steward-transfer-set.ts";
+import { type SplitPart, transferMemberRoots } from "./steward-transfer-split.ts";
 import {
 	exceedsEncodedCap,
 	type StewardTransfer,
@@ -23,67 +30,121 @@ export const transferItemId = (origId: number, fromGen: number) => `transfer:${o
 /** Pointer-class stamp so transfer items wait on current decision rights. */
 const pointerStamp = (): RightsStamp[] => [{ hash: "" }];
 
-function rootIdOf(store: Store, rowId: number): { rootOutboxId: number; rootDeliveryId: string } {
-	const row = store.wakes.rows("all").find((r) => r.id === rowId);
-	const deliveryId = row?.deliveryId ?? String(rowId);
-	// Preserve the original root across re-transfers so a descendant receipt closes ancestors (M1 / J2 / J3).
-	const prior = row ? store.steward.transferItem(deliveryId) : undefined;
+type HoldTransferOpts = { fromGen: number; origOutboxId: number; adoption?: boolean; fromThread?: string };
+
+function rootOf(store: Store, orig: OutboxRow): TransferRootInfo {
+	// Preserve the original root across re-transfers so a descendant receipt closes ancestors (M1 / J2 / J3),
+	// and re-wrap the root payload once rather than stacking headers across repeated switches.
+	// A split part carries only a subset of its original digest: keep its own body (stripped of its prior
+	// transfer header) and track its own outbox id as root so partial receipts never discharge sibling parts.
+	const prior = store.steward.transferItem(orig.deliveryId);
 	if (prior) {
-		const root = store.wakes.rows("all").find((r) => r.id === prior.rootOutboxId);
-		return {
-			rootOutboxId: prior.rootOutboxId,
-			rootDeliveryId: root?.deliveryId ?? String(prior.rootOutboxId),
-		};
+		const root = store.wakes.byId(prior.rootOutboxId);
+		const rootDeliveryId = root?.deliveryId ?? String(prior.rootOutboxId);
+		if (store.steward.transferItemsForOrig(prior.fromGen, prior.origOutboxId).length > 1)
+			return { rootOutboxId: orig.id, rootDeliveryId, payload: orig, stripHeader: true };
+		const payload = root ?? orig;
+		const stripHeader = store.steward.transferItem(payload.deliveryId) !== undefined;
+		return { rootOutboxId: prior.rootOutboxId, rootDeliveryId, payload, stripHeader };
 	}
-	return { rootOutboxId: rowId, rootDeliveryId: deliveryId };
+	return { rootOutboxId: orig.id, rootDeliveryId: orig.deliveryId, payload: orig, stripHeader: false };
 }
 
-/** Create one transfer item + hold it, in one transaction. Idempotent. */
-export function holdTransferItem(
+function writeTransferParts(
 	store: Store,
-	o: { fromGen: number; origOutboxId: number; adoption?: boolean; fromThread?: string },
-	now = Date.now(),
+	meta: { fromGen: number; origOutboxId: number; rootOutboxId: number },
+	parts: readonly SplitPart[],
+	now: number,
 ): string | undefined {
-	const existing = store.steward.transferItemForOrig(o.fromGen, o.origOutboxId);
-	if (existing) return existing.itemId;
-	const orig = store.wakes.rows("all").find((r) => r.id === o.origOutboxId);
-	if (!orig) return undefined;
-	const { rootOutboxId, rootDeliveryId } = rootIdOf(store, o.origOutboxId);
-	const itemId = transferItemId(o.origOutboxId, o.fromGen);
-	const message = transferMessage(
-		{
-			rootId: rootDeliveryId,
-			fromGen: o.fromGen,
-			fromThread: o.fromThread,
-			createdAt: orig.createdAt,
-			adoption: o.adoption ?? o.fromGen === 0,
-		},
-		orig.message,
-	);
+	const first = parts[0];
+	if (!first) return undefined;
 	return store.tx(() => {
-		store.steward.insertTransferItem({
-			itemId,
-			fromGen: o.fromGen,
-			origOutboxId: o.origOutboxId,
-			rootOutboxId,
-		});
-		crashPoint("transfer-item-held");
-		if (!store.wakes.known(itemId)) {
-			store.wakes.hold({
-				deliveryId: itemId,
-				message,
-				queuedAt: now,
-				kind: "transfer",
-				rights: pointerStamp(),
+		for (const part of parts) {
+			store.steward.insertTransferItem({
+				itemId: part.itemId,
+				fromGen: meta.fromGen,
+				origOutboxId: meta.origOutboxId,
+				rootOutboxId: meta.rootOutboxId,
 			});
+			crashPoint("transfer-item-held");
+			if (!store.wakes.known(part.itemId)) {
+				store.wakes.hold({
+					deliveryId: part.itemId,
+					message: part.message,
+					queuedAt: now,
+					kind: "transfer",
+					rights: pointerStamp(),
+				});
+			}
 		}
-		return itemId;
+		return first.itemId;
 	});
+}
+
+function holdMemberRoots(store: Store, o: HoldTransferOpts, roots: readonly number[], now: number): string | undefined {
+	let first: string | undefined;
+	for (const memberRootId of roots) {
+		if (memberRootId === o.origOutboxId || isDischarged(store, memberRootId)) continue;
+		const heldId = holdTransferItem(store, { ...o, origOutboxId: memberRootId }, now);
+		first ??= heldId;
+	}
+	return first;
+}
+
+/** Create transfer item(s) + hold them, in one transaction. Splits oversized payloads under the 24KB bound. Idempotent. */
+export function holdTransferItem(store: Store, o: HoldTransferOpts, now = Date.now()): string | undefined {
+	const existing = store.steward.transferItemsForOrig(o.fromGen, o.origOutboxId);
+	if (existing.length) {
+		const oversized = findOversizedExisting(store, existing);
+		if (!oversized.length) return existing[0]?.itemId;
+		return remediateOversizedExisting(
+			store,
+			{
+				...o,
+				now,
+				rootOf: (orig) => rootOf(store, orig),
+				writeParts: (rootOutboxId, parts) =>
+					writeTransferParts(store, { fromGen: o.fromGen, origOutboxId: o.origOutboxId, rootOutboxId }, parts, now),
+				holdMemberRoots: (roots) => holdMemberRoots(store, o, roots, now),
+			},
+			existing,
+			oversized,
+		);
+	}
+	const orig = store.wakes.byId(o.origOutboxId);
+	if (!orig) return undefined;
+	const { rootOutboxId, rootDeliveryId, payload, stripHeader } = rootOf(store, orig);
+	const header: TransferHeaderInput = {
+		rootId: rootDeliveryId,
+		fromGen: o.fromGen,
+		fromThread: o.fromThread,
+		createdAt: payload.createdAt,
+		adoption: o.adoption ?? o.fromGen === 0,
+	};
+	const itemId = transferItemId(o.origOutboxId, o.fromGen);
+	const body = stripHeader ? stripTransferHeader(payload.message) : payload.message;
+	const message = transferMessage(header, body);
+	if (exceedsEncodedCap(message, itemId)) {
+		const memberRoots = transferMemberRoots(store, payload);
+		if (memberRoots) return holdMemberRoots(store, o, memberRoots, now);
+		const parts = splitOversizedParts(payload, body, { origId: o.origOutboxId, header, fromGen: o.fromGen });
+		if (parts?.length)
+			return writeTransferParts(store, { fromGen: o.fromGen, origOutboxId: o.origOutboxId, rootOutboxId }, parts, now);
+	}
+	return writeTransferParts(
+		store,
+		{ fromGen: o.fromGen, origOutboxId: o.origOutboxId, rootOutboxId },
+		[{ itemId, message }],
+		now,
+	);
 }
 
 /**
  * Compose held transfer items into one digest, capping count and UTF-8 encoded size of the
- * final send message (composeWake body + delivery-id trailer). An item that alone exceeds the
+ * final send message (composeWake body + delivery-id trailer). Multi-item transfer digests leave
+ * TRANSFER_WRAP_RESERVE_BYTES under the bound so a subsequent Steward switch before acknowledgment
+ * can still wrap the digest within the replay cap; a solo item uses the full cap (matching
+ * isOversizedTransfer) so nothing that fits alone is left held. An item that alone exceeds the
  * byte cap is never admitted (R2); callers dead-letter it. Overflow that would break the bound stays held.
  */
 export function composeTransferBatch(
@@ -98,7 +159,8 @@ export function composeTransferBatch(
 	for (const item of transfers) {
 		const next = [...batch, item];
 		const trial = composeWake(next, now);
-		if (exceedsEncodedCap(trial.message, trial.deliveryId, maxBytes) || next.length > maxItems) {
+		const cap = next.length > 1 ? maxBytes - TRANSFER_WRAP_RESERVE_BYTES : maxBytes;
+		if (exceedsEncodedCap(trial.message, trial.deliveryId, cap) || next.length > maxItems) {
 			if (batch.length === 0) continue; // refuse oversized solo — never send
 			break;
 		}

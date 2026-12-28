@@ -747,6 +747,26 @@ ALTER TABLE items ADD COLUMN shadow_last_reported_at INTEGER;
 ALTER TABLE steward_deliveries ADD COLUMN expired_at INTEGER;
 `,
 	},
+	{
+		version: 26,
+		name: "allow split transfer items per original digest",
+		sql: `
+-- #219. A pre-existing unacknowledged multi-item digest near the 24,000-byte replay bound cannot be wrapped whole with a transfer header,
+-- so it splits into several transfer_items rows sharing (from_gen, orig_outbox_id). SQLite cannot drop a UNIQUE constraint in place, so
+-- rebuild transfer_items with a non-unique index on (from_gen, orig_outbox_id).
+CREATE TABLE transfer_items_v26 (
+	item_id TEXT PRIMARY KEY,
+	from_gen INTEGER NOT NULL,
+	orig_outbox_id INTEGER NOT NULL,
+	root_outbox_id INTEGER NOT NULL
+);
+INSERT INTO transfer_items_v26 (item_id, from_gen, orig_outbox_id, root_outbox_id)
+SELECT item_id, from_gen, orig_outbox_id, root_outbox_id FROM transfer_items;
+DROP TABLE transfer_items;
+ALTER TABLE transfer_items_v26 RENAME TO transfer_items;
+CREATE INDEX idx_transfer_items_from_orig ON transfer_items (from_gen, orig_outbox_id);
+`,
+	},
 ];
 const lastMigration = MIGRATIONS.at(-1);
 if (!lastMigration) throw Error("MIGRATIONS lists no migration");
