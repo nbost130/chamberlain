@@ -1,9 +1,11 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { useCoreEngineFixtures } from "../../testing/core-engine-fixtures.ts";
 import { createFakeAdapter } from "../../testing/fake-adapter.ts";
-import { readHealth } from "../steward/steward-health.ts";
+import type { StewardProbe } from "../adapter/adapter-inspect.ts";
+import { parseContextGuard } from "../config/context-guard.ts";
+import { guardedHealth, readHealth } from "../steward/steward-health.ts";
 import { createEngine } from "./engine.ts";
-import { COMPACT_STATE_KEY } from "./engine-steward.ts";
+import { COMPACT_STATE_KEY, type CompactState } from "./engine-steward.ts";
 
 const { rig } = useCoreEngineFixtures(createEngine);
 const STEWARD = "steward-test";
@@ -11,6 +13,78 @@ const NOW = Date.parse("2030-01-01T12:00:00.000Z");
 const AT = new Date(NOW).toISOString();
 const MIN = 60_000;
 afterEach(() => setSystemTime());
+
+function running(turn: number, tokens: number, compactions = 0): StewardProbe {
+	return {
+		readable: true,
+		contextSession: "active-session",
+		contextPending: true,
+		contextTurn: turn,
+		completedTurn: turn > 1 ? turn - 1 : undefined,
+		previousCompletedTurn: turn > 2 ? turn - 2 : undefined,
+		partialContextHistory: turn > 1 ? true : undefined,
+		context: { tokens, source: "fixture", at: AT, beforeTurnEffects: true, midTurn: true },
+		unknownTurns: turn > 1 ? [turn - 1] : undefined,
+		compactions,
+		retryLostCompact: false,
+	};
+}
+
+test("back-to-back running turns queue one compaction at the first exact sample over the line", async () => {
+	setSystemTime(NOW);
+	const adapter = createFakeAdapter({ capabilities: ["stewardProbe", "compact", "handoffInstruction"] });
+	const r = rig({
+		adapter,
+		steward: STEWARD,
+		housekeeping: true,
+		compactAt: 130_000,
+		config: { contextGuard: { unknownTurns: 1, handoffTurns: 4 } },
+	});
+	adapter.probe = running(1, 125_000);
+	await r.engine.tick();
+	adapter.probe = running(2, 125_000);
+	await r.engine.tick();
+	expect(adapter.compactions).toHaveLength(0);
+	setSystemTime(NOW + MIN);
+	adapter.probe = running(3, 150_000);
+	await r.engine.tick();
+	expect(adapter.compactions).toHaveLength(1);
+	const queued = r.store.state.get<CompactState>(COMPACT_STATE_KEY);
+	expect(queued).toMatchObject({ used: 150_000, cleared: false });
+	const health = await guardedHealth({ probe: adapter.probe, policy: parseContextGuard(undefined, 130_000) });
+	expect(health).toMatchObject({ contextMidTurn: true, verdict: "COMPACT" });
+	expect(health.report).toContain("sampled 60s ago during the running turn");
+
+	setSystemTime(NOW + 32 * MIN);
+	// No completion has been recorded for the accepted command. Even after it ages,
+	// the live request cannot mark it lost or queue a replacement.
+	adapter.probe = running(4, 155_000);
+	await r.engine.tick();
+	expect(r.store.state.get(COMPACT_STATE_KEY)).toEqual(queued);
+	// A request after the command ran still cannot determine whether it worked.
+	adapter.probe = { ...running(5, 90_000, 1), compactionTurn: 4 };
+	await r.engine.tick();
+	adapter.probe = { ...running(5, 155_000, 1), compactionTurn: 4 };
+	await r.engine.tick();
+	expect(r.store.state.get(COMPACT_STATE_KEY)).toEqual(queued);
+	expect(adapter.compactions).toHaveLength(1);
+	expect(r.events.filter((e) => e.event === "alarm" && e.key === `context-unknown:${STEWARD}`)).toHaveLength(0);
+	expect(r.store.wakes.find("steward-handoff:active-session")).toBeUndefined();
+});
+
+test("an over-limit running sample hands off when the provider cannot compact", async () => {
+	const adapter = createFakeAdapter({ capabilities: ["stewardProbe", "compact", "handoffInstruction"] });
+	const r = rig({ adapter, steward: STEWARD, housekeeping: true, compactAt: 130_000 });
+	adapter.probe = { ...running(2, 125_000), canCompact: false };
+	await r.engine.tick();
+	expect(r.store.wakes.find("steward-handoff:active-session")).toBeUndefined();
+
+	adapter.probe = { ...running(2, 150_000), canCompact: false };
+	await r.engine.tick();
+	expect(adapter.compactions).toHaveLength(0);
+	expect(readHealth(r.store)?.report).toContain("cannot compact");
+	expect(r.store.wakes.find("steward-handoff:active-session")).toBeDefined();
+});
 
 test.each([
 	[365_000, 65_000],
@@ -89,23 +163,18 @@ test("a low running sample after a completed compaction does not persist a failu
 	expect(r.store.wakes.find("steward-handoff:session")).toBeUndefined();
 });
 
-test("completed unknown turns still alarm when every poll finds the next turn running", async () => {
-	const adapter = createFakeAdapter({ capabilities: ["stewardProbe"] });
-	const r = rig({ adapter, steward: STEWARD, housekeeping: true });
-	for (let completed = 1; completed <= 29; completed++) {
+test("completed unknown turns still alarm and hand off when every poll finds the next turn running", async () => {
+	const adapter = createFakeAdapter({ capabilities: ["stewardProbe", "handoffInstruction"] });
+	const r = rig({ adapter, steward: STEWARD, housekeeping: true, config: { contextGuard: { handoffTurns: 4 } } });
+	for (let completed = 1; completed <= 5; completed++) {
 		adapter.probe = {
-			readable: true,
-			contextSession: "session",
-			contextPending: true,
-			contextTurn: completed + 1,
-			completedTurn: completed,
-			previousCompletedTurn: completed - 1,
+			...running(completed + 1, 125_000),
 			context: { unknown: "running" },
-			unknownTurns: Array.from({ length: completed }, (_, i) => completed - i),
 		};
 		await r.engine.tick();
 		const alarms = r.events.filter((e) => e.event === "alarm" && String(e.key).startsWith("context-unknown:"));
 		expect(alarms).toHaveLength(completed < 3 ? 0 : 1);
+		expect(Boolean(r.store.wakes.find("steward-handoff:active-session"))).toBe(completed >= 4);
 	}
 });
 

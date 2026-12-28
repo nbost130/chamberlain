@@ -123,13 +123,17 @@ function measure(data: Uint8Array) {
 export function nativeContext(base: string, instance: string, conversation: string, since: number) {
 	try {
 		const path = conversationDb(base, instance, conversation);
-		if (!path || !Number.isFinite(since) || lastWrite(path) < since) return undefined;
+		if (!path || !Number.isFinite(since)) return undefined;
+		const written = lastWrite(path);
+		if (written < since) return undefined;
 		const db = new Database(path, { readonly: true });
 		try {
 			const row = db
 				.query("select case when length(data) <= ? then data end as data from gen_metadata order by idx desc limit 1")
 				.get(MAX_METADATA_BYTES) as { data: unknown } | null;
-			return row?.data instanceof Uint8Array ? measure(row.data) : undefined;
+			if (!(row?.data instanceof Uint8Array) || lastWrite(path) !== written) return undefined;
+			const reading = measure(row.data);
+			return reading && { ...reading, writtenAt: new Date(written).toISOString() };
 		} finally {
 			db.close();
 		}

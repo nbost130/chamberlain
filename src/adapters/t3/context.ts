@@ -68,9 +68,15 @@ function projection(turn: Turn): ContextReading | undefined {
 }
 
 function newestContext(turn: Turn, active: Active, base: string): ContextReading {
+	const { driver, instance, conversation } = active;
+	if (driver === "antigravity" && turn.status === "running" && !turn.completed) {
+		const native = instance && conversation && nativeContext(base, instance, conversation, timestamp(turn.started));
+		if (!native) return { unknown: "running turn has no fresh native context measurement" };
+		const { writtenAt, ...size } = native;
+		return { ...size, at: writtenAt, source: "native request", beforeTurnEffects: true, midTurn: true };
+	}
 	const direct = projection(turn);
 	if (direct) return direct;
-	const { driver, instance, conversation } = active;
 	if (driver !== "antigravity") return { unknown: "newest turn has no valid context measurement" };
 	const at = turn.completed;
 	if (
@@ -85,7 +91,7 @@ function newestContext(turn: Turn, active: Active, base: string): ContextReading
 		return { unknown: "newest turn has no completed native conversation reference" };
 	const native = nativeContext(base, instance, conversation, timestamp(turn.started));
 	return native
-		? { ...native, at, source: "native request", beforeTurnEffects: true }
+		? { tokens: native.tokens, window: native.window, at, source: "native request", beforeTurnEffects: true }
 		: { unknown: "native context unavailable" };
 }
 
@@ -145,7 +151,7 @@ function readSnapshot(db: Database, thread: string, base: string, limit: number)
 		canCompact: compactUnsupported(db, thread, session) ?? compactCapability(driver),
 		retryLostCompact: driver === "claudeAgent",
 		...completion(turns, driver),
-		...("tokens" in context ? { contextTokens: context.tokens } : {}),
+		...("tokens" in context && !context.midTurn ? { contextTokens: context.tokens } : {}),
 	};
 }
 

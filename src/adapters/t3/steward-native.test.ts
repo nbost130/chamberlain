@@ -60,8 +60,39 @@ function nativeFixture(nativeId = `${CONVERSATION}:turn:1`, instance = INSTANCE)
 	native.run("create table gen_metadata (idx integer primary key, data blob, size integer)");
 	const add = (idx: number, data: Uint8Array) =>
 		native.run("insert into gen_metadata values (?, ?, ?)", [idx, data, data.length]);
-	return { native, nativePath, add, probe: () => t3Probe(path, "th", Date.now(), { base }) };
+	return { path, native, nativePath, add, probe: () => t3Probe(path, "th", Date.now(), { base }) };
 }
+
+test("a running Antigravity turn reads the newest fresh request without a completed native reference", () => {
+	const fixture = nativeFixture();
+	const db = new Database(fixture.path);
+	try {
+		fixture.add(1, metadata({ cached: field(5, 50_000) }));
+		turn(db, "primary", 2, { payload: {}, complete: false });
+		const started = new Date(Date.now() - 100).toISOString();
+		db.run("update orchestration_v2_projection_provider_turns set started_at = ? where ordinal = 2", [started]);
+		const older = (Date.parse(started) - 1000) / 1000;
+		utimesSync(fixture.nativePath, older, older);
+		utimesSync(`${fixture.nativePath}-wal`, older, older);
+		expect(fixture.probe().context).toHaveProperty("unknown");
+
+		fixture.add(2, metadata({ tokens: 360_000, input: 350_000, cached: [] }));
+		const probe = fixture.probe();
+		const reading = probe.context;
+		expect(reading && "at" in reading && Date.parse(reading.at)).toBeGreaterThanOrEqual(Date.parse(started));
+		expect(probe).toMatchObject({
+			contextPending: true,
+			contextTurn: 2,
+			completedTurn: 1,
+			unknownTurns: [1],
+			context: { tokens: 360_000, midTurn: true, source: "native request" },
+		});
+		expect(probe.contextTokens).toBeUndefined();
+	} finally {
+		db.close();
+		fixture.native.close();
+	}
+});
 
 test("the native reader reads the newest request in WAL and accepts a real shrink", () => {
 	const fixture = nativeFixture();

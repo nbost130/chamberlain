@@ -23,6 +23,7 @@ export type Health = {
 	peakTokens?: number;
 	usageAt?: string;
 	contextPending?: boolean;
+	contextMidTurn?: true;
 	/** The session's newest completed turn when it was measured; absent when none had completed, so there was nothing to count. */
 	completedTurn?: number;
 	readingCoverage?: { self: boolean; threads: boolean };
@@ -70,7 +71,7 @@ function verdictOf(h: Health, compactAt: number): Health["verdict"] {
 	// ordinary Steward passes it within hours, so it would hand off one after another.
 	const acts = (e: string) => e !== "context" && (e !== "rereading" || h.readingCoverage?.self !== false);
 	if (elevated.some(acts)) return "HAND OFF";
-	if (!h.contextPending && tokens !== undefined && tokens > compactAt) return "COMPACT";
+	if ((!h.contextPending || h.contextMidTurn) && tokens !== undefined && tokens > compactAt) return "COMPACT";
 	return tokens === undefined || elevated.length || unknown.length ? "WATCH" : "OK";
 }
 
@@ -131,6 +132,13 @@ const acrossSessions = (h: Health) => ((h.replySessions ?? 0) > 1 ? ` across ${h
 const measuredSession = (h: Health) =>
 	h.session ? [`Measured session: ${h.session}${h.sessionStart ? `, began ${h.sessionStart}` : ""}`] : [];
 
+function contextSampleTiming(h: Health): string {
+	const age = Date.parse(h.at) - Date.parse(h.usageAt ?? "");
+	const sampled = Number.isFinite(age) ? `; sampled ${Math.max(0, Math.floor(age / 1000))}s ago` : "";
+	if (h.contextMidTurn) return `${sampled || "; sampled"} during the running turn`;
+	return h.contextPending ? `${sampled}; turn in progress` : sampled;
+}
+
 export function formatHealth(h: Health): string {
 	const { watchAt, compactAt } = h.limits ?? effectiveLimits(parseContextGuard(undefined));
 	const window = h.window === undefined ? "" : ` of ${h.window}`;
@@ -138,7 +146,7 @@ export function formatHealth(h: Health): string {
 	const threads = h.readingCoverage?.threads === false ? "not measured" : h.threadRereads;
 	return [
 		`Steward health: ${h.verdict} (${h.at})`,
-		`Context: ${h.tokens ?? "unknown"}${window} tokens; watch >=${watchAt}, compact >${compactAt}; peak ${h.peakTokens ?? "unknown"}${h.source ? `; source: ${h.source}` : ""}${h.contextPending ? "; turn in progress" : ""}`,
+		`Context: ${h.tokens ?? "unknown"}${window} tokens; watch >=${watchAt}, compact >${compactAt}; peak ${h.peakTokens ?? "unknown"}${h.source ? `; source: ${h.source}` : ""}${contextSampleTiming(h)}`,
 		...(h.verdict === "COMPACT" ? [`Compaction needed: context is past ${compactAt} tokens.`] : []),
 		`Format: ${h.breaks}/${h.replies} recent replies broke${acrossSessions(h)}; threshold >=${HEALTH_CONFIG.formatBreaks} in last ${HEALTH_CONFIG.replies}`,
 		`Rereading: ${self} self-transcript reads (>=${HEALTH_CONFIG.selfReads}); ${threads} repeat thread reads (>=${HEALTH_CONFIG.threadRereads}, ${HEALTH_CONFIG.windowMs / 60000}m window)`,
@@ -210,13 +218,16 @@ async function measuredHealth(meter: StewardMeterRead, find?: () => Promise<Tran
 	return h;
 }
 
+function displayReading(probe: StewardProbe | undefined, priorContext: StewardProbe["lastMeasuredContext"]) {
+	const context = probe?.context;
+	if (!probe?.contextPending || !context || !("unknown" in context)) return context;
+	const [previous] = [probe.lastMeasuredContext, priorContext].sort((a, b) => (b?.at ?? "").localeCompare(a?.at ?? ""));
+	return previous ?? context;
+}
+
 function applyReading(h: Health, probe: StewardProbe | undefined, priorContext?: StewardProbe["lastMeasuredContext"]) {
 	h.contextPending = probe?.contextPending;
-	const previous = [probe?.lastMeasuredContext, priorContext].sort((a, b) =>
-		(b?.at ?? "").localeCompare(a?.at ?? ""),
-	)[0];
-	const reading =
-		h.contextPending && probe?.context && "unknown" in probe.context ? (previous ?? probe.context) : probe?.context;
+	const reading = displayReading(probe, priorContext);
 	if (reading || probe?.contextTokens !== undefined) {
 		h.unknown = h.unknown.filter((signal) => signal !== "context usage unavailable");
 		h.tokens = reading ? undefined : probe?.contextTokens;
@@ -227,6 +238,7 @@ function applyReading(h: Health, probe: StewardProbe | undefined, priorContext?:
 		h.usageAt = reading.at;
 		h.window = reading.window;
 		h.source = reading.source;
+		h.contextMidTurn = h.contextPending && reading === probe?.context ? reading.midTurn : undefined;
 	}
 	if (h.tokens === undefined && !h.contextPending && !h.unknown.includes("context usage unavailable"))
 		h.unknown.push(reading && "unknown" in reading ? reading.unknown : "context usage unavailable");
