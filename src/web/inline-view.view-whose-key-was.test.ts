@@ -57,15 +57,15 @@ describe("links out of the view", () => {
 	test("a question asked with chamberlain ask links to its thread too", async () => {
 		const q = {
 			...item("x"),
-			server: "mithrandir",
+			server: "build-host",
 			threadId: "t1",
 			link: "t3-thread://v2/env-home/t1",
-			open: "/open/mithrandir/t1",
+			open: "/open/build-host/t1",
 		};
 		const dq = run(() => ({ items: [q] }), { src: SRC });
 		await settle();
 		expect(anchors(dq)).toEqual([
-			{ text: "Open the thread", href: "http://queue.test/open/mithrandir/t1?k=KEY", target: "_blank" },
+			{ text: "Open the thread", href: "http://queue.test/open/build-host/t1?k=KEY", target: "_blank" },
 		]);
 	});
 	test("a secret or a card pointer, answered in its thread, links to that thread and can be snoozed or dismissed in place", async () => {
@@ -105,7 +105,7 @@ describe("the thread link inside T3's phone app", () => {
 	const framed = () => ({ parent: {} });
 	const anchors = (dq: El) =>
 		dq.all((e) => e.tag === "a").map((a) => ({ text: a.textContent, href: a.href, target: a.target }));
-	const q = { ...item("x"), server: "mithrandir", threadId: "t1", open: "/open/mithrandir/t1", app: APP };
+	const q = { ...item("x"), server: "build-host", threadId: "t1", open: "/open/build-host/t1", app: APP };
 	test("at the top of T3's web view, a question's thread link is the app link itself, opened in place (no new window)", async () => {
 		const dq = run(() => ({ items: [q] }), { src: SRC, window: top() });
 		await settle();
@@ -134,7 +134,7 @@ describe("the thread link inside T3's phone app", () => {
 			const dq = run(() => ({ items: [q] }), { src: SRC, window });
 			await settle();
 			expect(anchors(dq)).toEqual([
-				{ text: "Open the thread", href: "http://queue.test/open/mithrandir/t1?k=KEY", target: "_blank" },
+				{ text: "Open the thread", href: "http://queue.test/open/build-host/t1?k=KEY", target: "_blank" },
 			]);
 		}
 	});
@@ -168,7 +168,7 @@ describe("the thread link inside T3's phone app", () => {
 				},
 			);
 			await settle();
-			expect([app, anchors(dq).map((a) => a.href)]).toEqual([app, ["http://queue.test/open/mithrandir/t1?k=KEY"]]);
+			expect([app, anchors(dq).map((a) => a.href)]).toEqual([app, ["http://queue.test/open/build-host/t1?k=KEY"]]);
 		}
 	});
 });

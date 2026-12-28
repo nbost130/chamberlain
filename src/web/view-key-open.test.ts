@@ -16,11 +16,11 @@ const TARGET = "t3code://threads/env-home/t1";
 /** A linker with one thread: the target comes from the path alone, as the real one makes it (./thread-links.ts). */
 const links: Linker = {
 	link: () => undefined,
-	target: (server, id) => (server === "mithrandir" && id === "t1" ? TARGET : undefined),
+	target: (server, id) => (server === "build-host" && id === "t1" ? TARGET : undefined),
 	openPath: () => undefined,
 	appLink: () => undefined,
 };
-const OPEN = "/open/mithrandir/t1";
+const OPEN = "/open/build-host/t1";
 const TAP = { "sec-fetch-user": "?1" };
 
 const viaLink = (s: { view: string }, path = OPEN) => `${path}?k=${encodeURIComponent(s.view)}`;
@@ -35,11 +35,11 @@ describe("the verdict", () => {
 			["DELETE", OPEN],
 			["OPTIONS", OPEN],
 			["GET", "/open"],
-			["GET", "/open/mithrandir"],
-			["GET", "/open/mithrandir/"],
-			["GET", "/open/mithrandir/t1/extra"],
+			["GET", "/open/build-host"],
+			["GET", "/open/build-host/"],
+			["GET", "/open/build-host/t1/extra"],
 			["GET", "/open//t1"],
-			["GET", "/opened/mithrandir/t1"],
+			["GET", "/opened/build-host/t1"],
 		] as const)
 			expect([m, p, viewKeyVerdict(m, p)]).toEqual([m, p, "refuse"]);
 	});
@@ -87,7 +87,7 @@ describe("GET /open with the view key", () => {
 		const q = `k=${encodeURIComponent(s.view)}&target=https%3A%2F%2Fevil.example%2F&next=https%3A%2F%2Fevil.example%2F`;
 		const r = await s.send("GET", `${OPEN}?${q}`, TAP);
 		expect([r.status, r.headers.get("location")]).toEqual([303, TARGET]);
-		for (const p of ["/open/mithrandir/other", "/open/elsewhere/t1"]) {
+		for (const p of ["/open/build-host/other", "/open/elsewhere/t1"]) {
 			const miss = await s.send("GET", viaLink(s, p), TAP);
 			const asPage = await s.send("GET", p, { ...tok(s.page), ...TAP });
 			expect([p, miss.status, asPage.status]).toEqual([p, 404, 404]);
@@ -162,9 +162,9 @@ describe("the view key can do nothing else with /open", () => {
 		const paths = [
 			"/open",
 			"/open/",
-			"/open/mithrandir",
-			"/open/mithrandir/",
-			"/open/mithrandir/t1/extra",
+			"/open/build-host",
+			"/open/build-host/",
+			"/open/build-host/t1/extra",
 			"/open//t1",
 			"/open/%E0%A4/t1",
 		];
@@ -231,7 +231,7 @@ describe("the key made for one thread's link (openKey)", () => {
 		const s = setup(links);
 		const k = keyFor(s);
 		for (const [m, path, h] of [
-			["GET", `/open/mithrandir/t2?k=${k}`, TAP],
+			["GET", `/open/build-host/t2?k=${k}`, TAP],
 			["GET", `/api/queue?k=${k}`, {}],
 			["GET", `/?k=${k}`, TAP],
 			["GET", "/api/queue", tok(k)],
