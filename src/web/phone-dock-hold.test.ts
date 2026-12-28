@@ -156,6 +156,23 @@ describe("a held answer that has been sent: one in flight, and nothing counted u
 		expect(p.app.innerHTML).not.toContain("Squash-merge the checkout PRs?");
 		expect(p.app.innerHTML).toContain("Next one");
 	});
+
+	test("clicking a decision row while a POST is in flight calls preventDefault so desktop never unloads the page", async () => {
+		const p = await phonePage([phoneItem(), phoneItem({ id: "Q-dock2", title: "Next one" })]);
+		await p.resize(false);
+		await p.tap({ nav: "/" });
+		const releasePost = p.gate("POST");
+		await p.tap({ act: "answer" });
+		const at = p.sent.length;
+		expect(p.sent[at - 1]!.path).toBe("/api/items/Q-dock1/answer");
+		expect(await p.tap({ sel: "1" }), "clicking a decision-row anchor mid-POST must call preventDefault").toBe(true);
+		expect(p.location.pathname).toBe("/");
+		expect(p.sent.length, "no extra request goes out while the POST is in flight").toBe(at);
+		await releasePost();
+		expect(p.answers()).toHaveLength(1);
+		expect(p.app.innerHTML).not.toContain("Squash-merge the checkout PRs?");
+		expect(p.app.innerHTML).toContain("Next one");
+	});
 });
 
 describe("while an answer is held, nothing else acts (Sol review)", () => {

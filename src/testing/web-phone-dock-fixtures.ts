@@ -141,9 +141,11 @@ export async function phonePage(items: Record<string, unknown>[], stored?: strin
 	await settle();
 	/** A tap on the control carrying these data- attributes. `on` is what the tap landed on when it is not the control itself. */
 	const tap = async (dataset: Record<string, string>, landed?: object) => {
+		let prevented = false;
 		const t: any = { dataset, closest: (sel: string) => (sel === ".mtop" ? (dataset.in === "mtop" ? t : null) : t) };
-		on["app:click"]?.({ target: landed ?? t, preventDefault() {} });
+		on["app:click"]?.({ target: landed ?? t, preventDefault: () => (prevented = true) });
 		await settle();
+		return prevented;
 	};
 	/** A key pressed with whatever `document.activeElement` currently is. */
 	const key = async (

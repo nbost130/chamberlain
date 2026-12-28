@@ -94,18 +94,12 @@ function openLinkedRuling() {
 }
 // The phone breakpoint (matches @media (max-width: 760px) in app.css).
 const phoneMq = typeof matchMedia === "function" ? matchMedia("(max-width: 760px)") : null;
-const isPhone = () => Boolean((typeof matchMedia === "function" ? matchMedia("(max-width: 760px)") : phoneMq)?.matches);
+const isPhone = () => Boolean(phoneMq?.matches);
 
 // Navigation counter and in-flight mutation tracker: Back waits for a held or in-flight answer before reading the new address, and bumping
 // `navSeq` prevents a completing answer/settle/snooze from clobbering the user's new route (#246).
 let navSeq = 0;
 let inflight = null;
-function trackInflight() {
-	let done;
-	const p = new Promise((r) => (done = r));
-	inflight = p;
-	return () => { if (inflight === p) inflight = null; done(); };
-}
 function go(path, replace) { navSeq++; S.sheet = false; (replace ? history.replaceState : history.pushState).call(history, {}, "", path); load(); }
 // Browser Back with an answer held or in flight waits for it first, then reads the page the address now names (#246).
 window.addEventListener("popstate", () => {
@@ -581,36 +575,35 @@ async function answerCurrent() {
 	if (!i || i.secret || i.cardRequest || S.busy || S.pending || sheetOpen()) return;
 	await answerItem(i, defaultPick(i), true);
 }
-async function answerItem(i, choice, moveOn, keepalive, reload = true) {
+// Runs an item mutation (answer, direction, dismiss, snooze) with controls held and in-flight tracking, then reloads and advances on a phone item screen unless the user moved on.
+async function mutate(run, { moveOn = true, reload = true } = {}) {
 	const nav = navSeq;
 	const onItem = S.route === "item" && parseRoute().route === "item";
-	const doneInflight = trackInflight();
+	let done;
+	const p = new Promise((r) => (done = r));
+	inflight = p;
+	const finish = () => { S.busy = false; if (inflight === p) inflight = null; done(); };
 	S.busy = true; render();
 	try {
-		const r = await api(`/api/items/${encodeURIComponent(i.id)}/answer`, answerBody(i, choice), keepalive);
-		if (!S.sideTab) S.done++;
-		toast(`Answered “${i.title}”${r.ruling ? `, and saved ruling ${r.ruling} (${scopeLabel(r.scope ?? "steward")})` : ""}. ${r.to === "thread" ? "It goes straight to its thread." : "Recorded; the wake to the Steward is queued."}`);
-		S.busy = false;
-		doneInflight();
+		await run();
+		finish();
 		if (!reload || nav !== navSeq) return;
 		await load();
 		if (nav !== navSeq) return;
 		const next = current();
 		if (onItem && moveOn) go(next ? `/item/${next.id}` : "/", true);
 	} catch (e) {
-		S.busy = false;
-		doneInflight();
+		finish();
 		if (!reload || nav !== navSeq) toast(e.message, true);
 		else failed(e);
 	}
 }
-// Direction, Dismiss and Snooze each leave the queue the way an answer does. On a phone the item screen goes on to the next one.
-async function afterSettle(onItem, nav) {
-	if (nav !== navSeq) return;
-	await load();
-	if (nav !== navSeq) return;
-	const next = current();
-	if (onItem) go(next ? `/item/${next.id}` : "/", true);
+async function answerItem(i, choice, moveOn, keepalive, reload = true) {
+	await mutate(async () => {
+		const r = await api(`/api/items/${encodeURIComponent(i.id)}/answer`, answerBody(i, choice), keepalive);
+		if (!S.sideTab) S.done++;
+		toast(`Answered “${i.title}”${r.ruling ? `, and saved ruling ${r.ruling} (${scopeLabel(r.scope ?? "steward")})` : ""}. ${r.to === "thread" ? "It goes straight to its thread." : "Recorded; the wake to the Steward is queued."}`);
+	}, { moveOn, reload });
 }
 // Direction sends the note with no option chosen, so the note is required. Dismiss sends it if there is one. Neither is an answer to the question.
 // A secret and a card pointer may be dismissed (never directed): that stops tracking them and never enters a secret or answers the card.
@@ -621,35 +614,21 @@ async function settleCurrent(kind) {
 	const note = (S.note[i.id] || "").trim();
 	if (kind === "direction" && !note) { S.noteOpen[i.id] = true; S.sheet = false; render(); toast("Write your direction in the note first. It goes to the Steward with no option chosen.", true); document.getElementById("note")?.focus(); return; }
 	if (kind === "dismiss" && !confirm(`Dismiss “${i.title}”? It leaves the queue and its hold closes. This is not an answer: nothing is settled.`)) return;
-	const nav = navSeq;
-	const onItem = S.route === "item" && parseRoute().route === "item";
-	const doneInflight = trackInflight();
-	S.busy = true; render();
-	try {
+	await mutate(async () => {
 		await api(`/api/items/${encodeURIComponent(i.id)}/${kind}`, { note: note || undefined });
 		delete S.note[i.id];
 		if (!S.sideTab) S.done++;
 		toast(kind === "direction" ? `Direction sent on “${i.title}”. The Steward reads your note; no option was chosen.` : `Dismissed “${i.title}”. It is off the queue and nothing was answered.`);
-		S.busy = false;
-		doneInflight();
-		await afterSettle(onItem, nav);
-	} catch (e) { S.busy = false; doneInflight(); if (nav !== navSeq) toast(e.message, true); else failed(e); }
+	});
 }
 async function snoozeCurrent(at) {
 	const i = current();
 	if (!i || S.busy) return;
-	const nav = navSeq;
-	const onItem = S.route === "item" && parseRoute().route === "item";
-	const doneInflight = trackInflight();
-	S.busy = true; render();
-	try {
+	await mutate(async () => {
 		const r = await api(`/api/items/${encodeURIComponent(i.id)}/snooze`, { until: at.toISOString() });
 		delete S.panel[i.id];
 		toast(`Snoozed “${i.title}” until ${when(r.until)}. It comes back by itself.`);
-		S.busy = false;
-		doneInflight();
-		await afterSettle(onItem, nav);
-	} catch (e) { S.busy = false; doneInflight(); if (nav !== navSeq) toast(e.message, true); else failed(e); }
+	});
 }
 // A custom time is read in this browser's own time zone; the server checks it is ahead of now and within a year.
 function snoozeCustom() {
@@ -942,6 +921,7 @@ app.addEventListener("click", (ev) => {
 			S.sheet = false;
 			(S.pending ? sendPending(false, false) : inflight).then(() => { if (nav === navSeq) go(to); });
 		}
+		if (t.dataset.sel !== undefined) ev.preventDefault();
 		return;
 	}
 	if (t.dataset.tap !== undefined) { tapAnswer(Number(t.dataset.tap)); return; }
