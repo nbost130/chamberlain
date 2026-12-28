@@ -21,6 +21,10 @@ export const freshAlarms = {
 		title: "cancelled wake held news that may never be sent",
 		summary: `The wake ${id} was cancelled while its command ${seq} had no answer from T3. It may have landed, so the news it carried stays claimed by it and is NOT sent again (at most once): ${list(news)}. If the Steward never saw it, send it by hand.`,
 	}),
+	newsUnconfirmed: (id: string, status: string, news: string[]): AlarmText => ({
+		title: "a wake ended without confirming the held news it carried",
+		summary: `The wake ${id} is ${status}, but one of its webhook attempts carried held news and nothing proved what became of that attempt (a timeout, a lost connection, a server error, or the daemon died in it). The news may have reached the Steward, so it stays reserved and is NOT sent again (at most once), by a retry of the wake either: ${list(news)}. If the Steward never saw it, send it by hand. "${selfCommand("wakes")} list" names every reserved item.`,
+	}),
 	unavailable: (): AlarmText => ({
 		title: "chamberlain cannot send a fresh wake command",
 		summary:

@@ -50,9 +50,9 @@ function listWakes(store: Store, max: number, out: Out): number {
 			`  ${h.deliveryId}${h.kind ? `  ${h.kind}` : ""}${h.receiver ? `  for ${h.receiver}` : ""}  held ${iso(h.queuedAt)}`,
 		);
 	for (const c of store.fresh.unresolved().filter((u) => u.newsIds.length))
-		out(
-			`  claimed by the fresh command ${c.deliveryId}#${c.seq}, which T3 has not answered (it is sent again, unchanged): ${c.newsIds.join(", ")}`,
-		);
+		out(`  claimed by the fresh command ${c.deliveryId}#${c.seq}, which T3 has not answered: ${c.newsIds.join(", ")}`);
+	for (const claim of store.fresh.webhookClaims())
+		out(`  ${claim.item} reserved for webhook wake ${claim.wake}, whose delivery was not confirmed`);
 	const parked = store.wakes.parked();
 	if (parked.length) {
 		out(

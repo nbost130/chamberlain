@@ -2,7 +2,7 @@
  * How a wake reaches a T3 thread: a POST of `{deliveryId, message}` to the webhook of a scheduled task bound to the
  * thread. The webhook cannot de-duplicate, so the daemon's relay (core) sends each outbox row under its one frozen delivery id.
  */
-import type { WakeTransport } from "../../core/delivery/deliver.ts";
+import type { WakeResult, WakeTransport } from "../../core/delivery/deliver.ts";
 
 const ERRNO = /^[A-Z_]+$/;
 
@@ -41,8 +41,24 @@ function causeOf(e: unknown): unknown {
 	return e && typeof e === "object" && "cause" in e ? (e as { cause: unknown }).cause : undefined;
 }
 
+/** The receiver did not take the wake: its news may go again, and the attempt still counts (deliver.ts `WakeResult`). */
+const NOT_TAKEN = { unsent: true, counted: true } as const;
+/** No connection was ever made. A reset, a broken pipe or a timeout can come after the receiver took the request, so none of them is here. */
+const NEVER_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"]);
+/**
+ * An answer that refuses the request: 503, or a 4xx. Not 408 or 409 (either can follow a request that was taken), and not 500, 502 or 504 (a handler
+ * or a proxy can fail after the wake got through): those stay in doubt, so the news they carried is never sent twice.
+ */
+const refuses = (status: number): boolean =>
+	status === 503 || (status >= 400 && status < 500 && status !== 408 && status !== 409);
+
 /** One POST to a thread-bound webhook, with a 15 second deadline. `ok` is a 2xx; anything else, or a throw, is an attempt that did not deliver. */
-export async function postWebhook(url: string, deliveryId: string, message: string, doFetch: typeof fetch = fetch) {
+export async function postWebhook(
+	url: string,
+	deliveryId: string,
+	message: string,
+	doFetch: typeof fetch = fetch,
+): Promise<WakeResult> {
 	try {
 		const r = await doFetch(url, {
 			method: "POST",
@@ -51,9 +67,10 @@ export async function postWebhook(url: string, deliveryId: string, message: stri
 			body: JSON.stringify({ deliveryId, message }),
 			signal: AbortSignal.timeout(15000),
 		});
-		return { ok: r.ok, status: r.status };
+		return { ok: r.ok, status: r.status, ...(refuses(r.status) ? NOT_TAKEN : {}) };
 	} catch (e) {
-		return { ok: false, error: transportClass(e) };
+		const code = errnoOf(e);
+		return { ok: false, error: transportClass(e), ...(code && NEVER_CONNECTED.has(code) ? NOT_TAKEN : {}) };
 	}
 }
 

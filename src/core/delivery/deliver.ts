@@ -29,6 +29,11 @@ export type WakeResult = {
 	 * given back, never counted toward the dead letter, and the row is tried again after `retryAfterMs` (default 30 seconds).
 	 */
 	unsent?: true;
+	/**
+	 * Beside `unsent`: a request WAS made and the receiver did not take it (it refused the connection, or answered that it refused the wake). What rode
+	 * in it is free to go again, but the attempt stays counted: a receiver that keeps refusing still dead-letters the wake at its limit.
+	 */
+	counted?: true;
 	retryAfterMs?: number;
 	/**
 	 * The wake was already delivered by an EARLIER attempt, which the backend's own record shows, and this call sent nothing. The row is

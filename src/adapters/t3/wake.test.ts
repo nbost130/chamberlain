@@ -3,6 +3,7 @@
  * class, never the exception text (which may name the webhook URL).
  */
 import { describe, expect, test } from "bun:test";
+import { type AddressInfo, createServer } from "node:net";
 import { postWebhook } from "./wake.ts";
 
 const answer = (status: number) => (async () => new Response(null, { status })) as unknown as typeof fetch;
@@ -31,14 +32,61 @@ describe("postWebhook", () => {
 		expect(await postWebhook("http://h/x", "id", "m", answer(202))).toEqual({ ok: true, status: 202 });
 	});
 	test("any other HTTP answer is not accepted, and says its status", async () => {
-		expect(await postWebhook("http://h/x", "id", "m", answer(503))).toEqual({ ok: false, status: 503 });
+		expect(await postWebhook("http://h/x", "id", "m", answer(500))).toEqual({ ok: false, status: 500 });
+	});
+	test("an answer that proves the wake was not taken says so, and still counts as an attempt; one that does not is left in doubt", async () => {
+		for (const status of [400, 401, 403, 404, 410, 413, 429, 503])
+			expect(await postWebhook("http://h/x", "id", "m", answer(status))).toEqual({
+				ok: false,
+				status,
+				unsent: true,
+				counted: true,
+			});
+		for (const status of [408, 409, 500, 502, 504])
+			expect(await postWebhook("http://h/x", "id", "m", answer(status))).toEqual({ ok: false, status });
+	});
+	test("a connection that was never made sent nothing; one lost after it was made may have", async () => {
+		const failing = (code: string) =>
+			(async () => {
+				throw Object.assign(new Error("x"), { code });
+			}) as unknown as typeof fetch;
+		for (const code of ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"])
+			expect(await postWebhook("http://h/x", "id", "m", failing(code))).toEqual({
+				ok: false,
+				error: `network:${code}`,
+				unsent: true,
+				counted: true,
+			});
+		for (const code of ["ECONNRESET", "EPIPE", "ETIMEDOUT"])
+			expect(await postWebhook("http://h/x", "id", "m", failing(code))).toEqual({
+				ok: false,
+				error: `network:${code}`,
+			});
+	});
+	test("a receiver that takes the whole request and then dies is in doubt, on a kept connection too", async () => {
+		let requests = 0;
+		const server = createServer((c) => {
+			c.on("error", () => {});
+			c.on("data", () => {
+				if (++requests === 1) return void c.write("HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\n\r\n");
+				server.close();
+				c.destroy();
+			});
+		});
+		await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+		const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+		expect((await postWebhook(url, "first", "m")).ok).toBe(true);
+		const res = await postWebhook(url, "second", "m");
+		expect(requests).toBe(2);
+		expect(res.ok).toBe(false);
+		expect(res.unsent).toBeUndefined();
 	});
 	test("a network failure is a fixed class, never thrown", async () => {
 		expect(
 			await postWebhook("http://h/x", "id", "m", (async () => {
 				throw Object.assign(new Error("refused"), { code: "ECONNREFUSED" });
 			}) as unknown as typeof fetch),
-		).toEqual({ ok: false, error: "network:ECONNREFUSED" });
+		).toMatchObject({ ok: false, error: "network:ECONNREFUSED" });
 	});
 	test("a TimeoutError is timeout; an AbortError is aborted", async () => {
 		expect(

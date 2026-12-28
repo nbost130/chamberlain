@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { openStore } from "./core/store/sqlite-store.ts";
 import { dbPath } from "./core/store/store.ts";
-import { EXIT_GIVEN_UP, givenUpText } from "./note.ts";
+import { EXIT_GIVEN_UP, givenUpText, unconfirmedText } from "./note.ts";
 
 describe("chamberlain note receipts (#222)", () => {
 	/** note.ts as a real process on a scratch state directory. */
@@ -75,5 +75,12 @@ describe("chamberlain note receipts (#222)", () => {
 		expect(cancelled).toContain("Look at the Steward's thread first");
 		expect(cancelled).not.toContain("retry");
 		expect(cancelled).not.toContain("did not reach");
+	});
+
+	test("a note whose carrier ended without confirming it names that wake, and never offers a retry, which would not carry the note", () => {
+		const text = unconfirmedText("note:abc", "delivered", "w1");
+		expect(text).toContain("the wake w1 that was never confirmed (that wake is delivered)");
+		expect(text).toContain("t3_thread_send");
+		expect(text).not.toContain("retry");
 	});
 });

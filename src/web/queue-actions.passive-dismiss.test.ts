@@ -100,7 +100,8 @@ test("a sibling wake cannot carry a dismissal whose first POST still owes its de
 	expect(store.wakes.find("thread:first")?.status).toBe("pending");
 	expect(store.wakes.find("thread:second")?.status).toBe("delivered");
 	expect(r.posts[1]?.message).not.toContain(notice);
-	expect(store.wakes.held(null).map((h) => h.deliveryId)).toEqual([deliveryId]);
+	expect(store.wakes.held(null)).toEqual([]);
+	expect(store.fresh.webhookClaims()).toMatchObject([{ item: deliveryId, wake: "thread:first" }]);
 
 	fail = false;
 	await relay.pass();
@@ -108,6 +109,7 @@ test("a sibling wake cannot carry a dismissal whose first POST still owes its de
 	expect(store.wakes.find("thread:first")?.status).toBe("delivered");
 	expect(store.wakes.find(deliveryId)?.status).toBe("delivered");
 	expect(store.wakes.held(null)).toEqual([]);
+	expect(store.fresh.webhookClaims()).toEqual([]);
 });
 
 test("a dismissal with a note still wakes an idle Steward", async () => {

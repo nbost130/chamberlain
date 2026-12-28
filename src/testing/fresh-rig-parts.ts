@@ -6,7 +6,8 @@
  * ceiling, a typed refusal); `down` is a connection that fails before T3 sees anything; `crash-before` and `crash-after` kill the daemon around T3's commit.
  */
 export type T3Plan = "ok" | "lost" | "reject" | "error" | "down" | "crash-before" | "crash-after";
-export type WebPlan = "ok" | "fail";
+/** What the webhook does with a POST: `ok` takes it, `fail` ends in doubt (a timeout, a 500), `refused` proves it took nothing (a 503). */
+export type WebPlan = "ok" | "fail" | "refused";
 
 export class Killed extends Error {}
 

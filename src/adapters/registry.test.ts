@@ -64,7 +64,7 @@ describe("the T3 adapter", () => {
 				"x",
 				(async () => new Response(null, { status: 503 })) as unknown as typeof fetch,
 			),
-		).toEqual({ ok: false, status: 503 });
+		).toEqual({ ok: false, status: 503, unsent: true, counted: true });
 	});
 	test("isBusy is idle with no Steward thread, and unknown when its state database can't be read", () => {
 		const conf = mkdtempSync(`${tmpdir()}/chamberlain-busy-`);

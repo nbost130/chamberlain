@@ -85,8 +85,14 @@ function bindCarried(r: Ctx, l: Lane, c: Carried): OutboxRow {
  * delivered in the same transaction. The first try and every retry of an owed commit (`relay-pass.ts`) go through here, so none loses either.
  */
 export function landWith(r: Ctx, row: OutboxRow, g: Landing): boolean {
+	const { carried } = g;
 	return land(r, row, {
 		inline: g.inline,
-		alongside: g.carried ? () => bindCarried(r, g.l, g.carried as Carried) : undefined,
+		alongside: carried
+			? () => {
+					r.store.fresh.releaseWebhook(row.deliveryId, carried.members);
+					return bindCarried(r, g.l, carried);
+				}
+			: undefined,
 	});
 }

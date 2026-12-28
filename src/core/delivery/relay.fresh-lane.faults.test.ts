@@ -3,7 +3,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { useFreshRig } from "../../testing/fresh-lane-fixtures.ts";
-import { STUCK_MS } from "./relay-fresh-lane.ts";
+import { STUCK_MS } from "./relay-claims.ts";
 
 const { make, drain, alarmCount, sentTo } = useFreshRig();
 
