@@ -15,6 +15,9 @@ export type { HeldItem, HoldClock, WakeMeta };
 
 /** What the Steward's thread is doing. Unknown (an unreadable source) holds like busy: the ceiling still lets a wake out. */
 export type Gate = "idle" | "busy" | "unknown";
+/** A note-less dismissal can ride a Steward wake but cannot start one. */
+export const PASSIVE_DISMISSAL = "passive_dismissal";
+export const triggersWake = (h: HeldItem): boolean => h.kind !== PASSIVE_DISMISSAL;
 /**
  * The only wakes that may wait for their thread to go idle: a thread finishing a turn, the routine sweep, the Alert Desk's alerts (which
  * wait on the desk's own gate, never held behind the Steward), a decision-queue answer, and a thread's note (note.ts). Everything else (a
@@ -33,7 +36,7 @@ export const holdable = (meta: WakeMeta | undefined): boolean => Boolean(meta &&
  * Kinds that are never folded: each answer settles its own item and each note is its own report, so a later one about the same thread
  * never replaces an earlier one. (Folding six answers about one thread into the latest would drop five of the principal's choices.)
  */
-const NEVER_FOLDED: ReadonlySet<string> = new Set(["answer", "note"]);
+const NEVER_FOLDED: ReadonlySet<string> = new Set(["answer", "note", PASSIVE_DISMISSAL]);
 
 /**
  * The held kinds that are news, not a request: a thread's turn end, its note, a routine sweep. None has a person waiting on it, so when the Steward is idle

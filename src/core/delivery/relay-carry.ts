@@ -3,6 +3,7 @@
  * sweeps, waiting for company, used to stay behind it and go as a second Steward turn a few minutes later. Now the news goes INSIDE the immediate
  * wake's own POST, under its own delivery id, and is bound delivered with it. The queued row is never edited: only the POSTed text differs.
  */
+import { triggersWake } from "../decide/hold.ts";
 import { scrubSecretHeldMessages } from "../items/questions-claim.ts";
 import { encodedSendBytes, TRANSFER_DIGEST_MAX_BYTES } from "../steward/steward-types.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
@@ -12,18 +13,20 @@ import type { Carried, Ctx, Landing, Lane } from "./relay-ctx.ts";
 
 /** Room kept in the POST for the full rights, which may ride in it too (the largest block in use was 9 KB). */
 const RIGHTS_RESERVE_BYTES = 10_000;
-/** Rows that are themselves a batch or a prerequisite: nothing rides in them. */
-const NOT_CARRYING: ReadonlySet<string> = new Set(["rights", "digest", "transfer"]);
-
 /** A wake that is its own one member: sent at once, not composed from held items. */
 const immediate = (row: OutboxRow) => row.members.length === 1 && row.members[0]?.deliveryId === row.deliveryId;
 
-/** The held news (never a transfer) that fits beside this row and its rights in one POST, or undefined. Writes nothing. */
+/** News rides immediate wakes. Passive dismissals can also ride a previously composed batch with room. */
 export function previewCarry(r: Ctx, l: Lane, row: OutboxRow): Carried | undefined {
-	if (l.desk || (row.kind && NOT_CARRYING.has(row.kind)) || !immediate(row)) return undefined;
+	if (l.desk || row.kind === "rights") return undefined;
 	const now = r.clock();
 	pruneHeld(r, l, now);
-	const held = r.store.wakes.held(l.name).filter((h) => h.kind !== "transfer");
+	const carriesNews = immediate(row) && row.kind !== "digest" && row.kind !== "transfer";
+	const inLanding = new Set([...r.landing.values()].flatMap((g) => g.carried?.members ?? []));
+	const held = r.store.wakes
+		.held(l.name)
+		.filter((h) => !inLanding.has(h.deliveryId))
+		.filter((h) => (carriesNews ? h.kind !== "transfer" : !triggersWake(h)));
 	const room = TRANSFER_DIGEST_MAX_BYTES - encodedSendBytes(row.message, row.deliveryId) - RIGHTS_RESERVE_BYTES;
 	if (!held.length || room <= 0) return undefined;
 	try {
@@ -32,8 +35,10 @@ export function previewCarry(r: Ctx, l: Lane, row: OutboxRow): Carried | undefin
 			answerDue: false,
 			news: r.news,
 			maxBytes: room,
+			carrying: true,
 		});
-		return { now, members: c.members, text: c.message, rights: c.rights ?? [], maxBytes: room, composed: c };
+		if (!c) return undefined;
+		return { now, members: c.members, text: c.message, rights: c.rights ?? [], composed: c };
 	} catch {
 		return undefined;
 	}
@@ -58,28 +63,14 @@ export function withNews(row: OutboxRow, c: Carried): OutboxRow {
  * Binds the news that rode in the row's POST as one DELIVERED row (`news-carried`), so it is never sent again. It runs inside the wake's own
  * delivered commit (`land`'s `alongside`), so the two are one commit. Throws when the news cannot be bound: nothing commits and the wake stays owed.
  */
-function bindCarried(r: Ctx, l: Lane, c: Carried): OutboxRow | undefined {
+function bindCarried(r: Ctx, l: Lane, c: Carried): OutboxRow {
 	const ids = new Set(c.members);
 	const row = r.store.wakes.compose(
 		c.now,
-		(held) =>
-			digestOf(
-				l,
-				scrubSecretHeldMessages(
-					r.store,
-					held.filter((h) => ids.has(h.deliveryId)),
-				),
-				c.now,
-				{
-					onKept: () => {},
-					answerDue: false,
-					news: r.news,
-					maxBytes: c.maxBytes,
-				},
-			),
+		(held) => (held.filter((h) => ids.has(h.deliveryId)).length === ids.size ? c.composed : undefined),
 		l.name,
 	);
-	if (!row) return undefined;
+	if (!row) throw new Error("the carried news is no longer held");
 	if (!r.store.wakes.finish(row.id, "delivered", r.clock())) throw new Error("the carried news row was not pending");
 	if (!row.receiver) {
 		const gen = r.store.steward.maxGen();

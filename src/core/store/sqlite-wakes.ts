@@ -171,13 +171,14 @@ function holdWake(c: Db, w: HeldItem): boolean {
 function composeHeld(
 	c: Db,
 	now: number,
-	compose: (held: HeldItem[]) => Composed,
+	compose: (held: HeldItem[]) => Composed | undefined,
 	readHeld: () => HeldItem[],
 ): OutboxRow | undefined {
 	return c.tx(() => {
 		const held = readHeld();
 		if (!held.length) return undefined;
 		const composed = compose(held);
+		if (!composed) return undefined;
 		const members = held.filter((h) => composed.members.includes(h.deliveryId));
 		const id = insertRow(c, { ...composed, queuedAt: now }, members);
 		for (const m of members) c.run("DELETE FROM held_wakes WHERE delivery_id = ?", m.deliveryId);

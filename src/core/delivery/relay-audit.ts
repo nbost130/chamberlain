@@ -1,6 +1,6 @@
 /** The relay's audit of the outbox: rows in the wrong state, orphaned rows and lanes. */
 
-import { observe } from "../decide/hold.ts";
+import { observe, triggersWake } from "../decide/hold.ts";
 import { alarms } from "../messages.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import { STALE_AFTER_MS } from "./deliver.ts";
@@ -69,7 +69,7 @@ function auditLane(r: Ctx, l: Lane) {
 	}
 	const waiting = [
 		...store.wakes.rows("pending", l.name).map((row) => ({ deliveryId: row.deliveryId, queuedAt: row.createdAt })),
-		...store.wakes.held(l.name),
+		...store.wakes.held(l.name).filter(triggersWake),
 	];
 	const old = waiting.filter((w) => now - w.queuedAt > (d.staleAfterMs ?? STALE_AFTER_MS));
 	for (const w of old)

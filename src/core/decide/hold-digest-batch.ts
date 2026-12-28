@@ -4,7 +4,7 @@
  */
 import { exceedsEncodedCap, TRANSFER_DIGEST_MAX_BYTES } from "../steward/steward-types.ts";
 import type { HeldItem } from "../store/store-wakes.ts";
-import { type ComposeOpts, composeWake, hasOwnCeiling } from "./hold.ts";
+import { type ComposeOpts, composeWake, hasOwnCeiling, triggersWake } from "./hold.ts";
 
 /**
  * Room a digest of several wakes leaves under the replay bound for the transfer header (steward-header.ts) that wraps it if the Steward is
@@ -19,19 +19,25 @@ export const TRANSFER_WRAP_RESERVE_BYTES = 2048;
  * byte cap is never admitted; callers dead-letter it. Overflow that would break the bound stays held.
  * Wakes with a ceiling of their own (answers) are admitted first, so the deadline that forced the digest is never left out of it by older
  * wakes filling the budget; the digest's text still runs oldest first (composeWake sorts it).
+ * Passive dismissals use the remaining budget. A batch of only passive dismissals needs an immediate wake to carry it.
  */
 export function composeDigestBatch(
 	held: HeldItem[],
 	now: number,
 	maxBytes = TRANSFER_DIGEST_MAX_BYTES,
-	o: ComposeOpts = {},
+	o: ComposeOpts & { carrying?: boolean } = {},
 ): ReturnType<typeof composeWake> | undefined {
 	const sorted = [...held]
 		.filter((h) => h.kind !== "transfer")
-		.sort((a, b) => Number(hasOwnCeiling(b)) - Number(hasOwnCeiling(a)) || a.queuedAt - b.queuedAt);
-	if (!sorted.length) return undefined;
+		.sort(
+			(a, b) =>
+				Number(triggersWake(b)) - Number(triggersWake(a)) ||
+				Number(hasOwnCeiling(b)) - Number(hasOwnCeiling(a)) ||
+				a.queuedAt - b.queuedAt,
+		);
 	const batch: HeldItem[] = [];
 	for (const item of sorted) {
+		if (!batch.length && !o.carrying && !triggersWake(item)) break;
 		const next = [...batch, item];
 		const trial = composeWake(next, now, o);
 		const cap = next.length > 1 ? maxBytes - TRANSFER_WRAP_RESERVE_BYTES : maxBytes;

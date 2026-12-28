@@ -141,14 +141,13 @@ export type InlineRights = {
 	freshFrom?: FreshFrom;
 };
 
-/** The held news chosen to ride in an immediate wake's POST (relay-carry.ts); `now` fixes its "held N min" notes, so the row bound later reads like what was sent. */
+/** The held news chosen to ride in a wake's POST (relay-carry.ts). */
 export type Carried = {
 	now: number;
 	members: string[];
 	text: string;
 	rights: RightsStamp[];
-	maxBytes: number;
-	/** The digest those members were composed into: a fresh command freezes it, and binds exactly it when it lands. */
+	/** The digest frozen for delivery and recorded once the wake lands. */
 	composed: Composed;
 };
 

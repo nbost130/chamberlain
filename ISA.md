@@ -26,6 +26,8 @@ Changing the configured provider restores Decisions without reconfiguring unrela
 
 ## Criteria
 
+- [x] ISC-26 (#144): A dismissal without a note closes the queue item, snooze, and hold immediately. Its notice only rides an independently triggered Steward wake. It cannot force a wake, shorten the debounce, raise a stale-delivery alarm, or displace wake-triggering items under the byte cap. If recording delivery fails after a POST, the notice stays reserved for that wake until the record commits. A dismissal with a note still wakes the Steward. Evidence is in `src/web/queue-actions.passive-dismiss.test.ts`.
+
 - [x] ISC-25 (#180): Native T3 command approvals and their held pointers show the same risk assessment in the queue. Missing evidence shows as unknown and flagged assessments carry a recommendation. The pointer carries no command text. Evidence is in `src/web/native-approval-risk.test.ts`.
 
 - [x] ISC-24 (#171): The Steward health reading describes the Steward session now running, and its format signal counts the last 20 graded replies across the thread’s recent sessions, so a fresh short session is not read as "No reply samples". Falsifier: a session that differs from the stored reading’s waits for the hourly check; the count skips earlier sessions, reaches past a compaction, or carries their context or rereads into the measured session; measuring early starts a second hand-off for a thread told within the hour; or the panel hides which session was measured and when it began. Evidence: `steward-health.earlier-sessions.test.ts`, `steward-health.fresh-session.test.ts`, `transcript.test.ts`, the engine tick in `engine-steward-context-sample.test.ts`, and `inline-view.session.test.ts`; six isolated mutations failed their tests.
