@@ -60,8 +60,50 @@ async function fullPage(
 	rulings = [ruling("R1", "in-force"), ruling("R2", "proposed"), ruling("R3", "proposed")],
 ) {
 	const listeners: Record<string, ((ev: unknown) => unknown)[]> = {};
+	let html = "";
+	let area = {
+		id: "rw",
+		value: "",
+		selectionStart: 0,
+		selectionEnd: 0,
+		focus() {
+			document.activeElement = area;
+		},
+	};
+	let retire = { id: "rretire", hidden: true, textContent: "" };
+	let narrow = {
+		id: "rnarrow",
+		hidden: true,
+		textContent: "",
+		querySelector() {
+			return narrow;
+		},
+	};
 	const app = {
-		innerHTML: "",
+		get innerHTML() {
+			return html;
+		},
+		set innerHTML(next: string) {
+			html = next;
+			area = {
+				id: "rw",
+				value: "",
+				selectionStart: 0,
+				selectionEnd: 0,
+				focus() {
+					document.activeElement = area;
+				},
+			};
+			retire = { id: "rretire", hidden: /id="rretire"[^>]*\shidden/.test(next), textContent: "" };
+			narrow = {
+				id: "rnarrow",
+				hidden: /id="rnarrow"[^>]*\shidden/.test(next),
+				textContent: "",
+				querySelector() {
+					return narrow;
+				},
+			};
+		},
 		className: "",
 		addEventListener(type: string, fn: (ev: unknown) => unknown) {
 			listeners[type] = [...(listeners[type] ?? []), fn];
@@ -69,10 +111,19 @@ async function fullPage(
 	};
 	const replaced: string[] = [];
 	const document = {
-		getElementById: (id: string) => (id === "app" ? app : { textContent: "", className: "", hidden: false }),
+		getElementById: (id: string) =>
+			id === "app"
+				? app
+				: id === "rw"
+					? area
+					: id === "rretire"
+						? retire
+						: id === "rnarrow"
+							? narrow
+							: { textContent: "", className: "", hidden: false },
 		addEventListener() {},
 		querySelector: () => null,
-		activeElement: null,
+		activeElement: null as unknown,
 	};
 	const calls: { path: string; body?: unknown }[] = [];
 	const globals = {
@@ -94,7 +145,16 @@ async function fullPage(
 		for (const fn of listeners[type] ?? []) await fn({ target, preventDefault() {} });
 		await settle();
 	};
-	return { html: () => app.innerHTML, replaced, fire, calls };
+	return {
+		html: () => app.innerHTML,
+		replaced,
+		fire,
+		calls,
+		textarea: () => area,
+		active: () => document.activeElement,
+		retireBtn: () => retire,
+		narrow: () => narrow,
+	};
 }
 
 test("the full page opened from that button selects the ruling among the proposals; an unknown one leaves the page as it was", async () => {
@@ -143,10 +203,38 @@ test("changing the draft scope to match the displayed copy hides Confirm and ret
 	]);
 	expect(page.html()).toContain("Confirm and retire R1");
 	await page.fire("change", { id: "rscope", value: "steward" });
-	expect(page.html()).not.toContain("Confirm and retire");
-	expect(page.html()).not.toContain("Narrower copies still in force");
+	expect(page.retireBtn().hidden).toBe(true);
+	expect(page.narrow().hidden).toBe(true);
 	await page.fire("click", {
 		closest: (sel: string) => (sel.includes("data-ract") ? { dataset: { ract: "confirm-retire" } } : null),
 	});
 	expect(page.calls.filter((c) => c.path.includes("/confirm"))).toEqual([]);
+});
+
+test("editing wording keeps focus and caret across consecutive keystrokes (#185)", async () => {
+	const page = await fullPage("#R2", [
+		ruling("R1", "in-force", { words: "Approve", decides: "Lead with a photo" }),
+		ruling("R2", "proposed", {
+			words: "Approve",
+			decides: "Lead with a photo",
+			scope: "everywhere",
+			narrower: [{ id: "R1", scope: "steward" }],
+		}),
+	]);
+	const first = page.textarea();
+	first.focus();
+	first.selectionStart = 4;
+	first.selectionEnd = 4;
+	first.value = "Lead with a phot";
+	await page.fire("input", first);
+	expect(page.textarea()).toBe(first);
+	expect(page.active()).toBe(first);
+	expect(first.selectionStart).toBe(4);
+	first.value = "Lead with a pho";
+	await page.fire("input", first);
+	expect(page.textarea()).toBe(first);
+	expect(page.active()).toBe(first);
+	expect(first.selectionStart).toBe(4);
+	expect(page.retireBtn().hidden).toBe(true);
+	expect(page.narrow().hidden).toBe(true);
 });

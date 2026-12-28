@@ -21,6 +21,30 @@ function change(
 	});
 }
 
+/** What the confirm preview showed for one ruling: its id, scope and time bounds. */
+export type PreviewCopy = {
+	id: string;
+	scope?: string;
+	expires?: string;
+	until?: string;
+	untilClosed?: string;
+};
+
+const bound = (
+	x: { expires?: string; until?: string; untilClosed?: string },
+	key: "expires" | "until" | "untilClosed",
+) => x[key] ?? "";
+
+/** True when `current` still has the scope and time bounds the page previewed. */
+function samePreview(shown: PreviewCopy, current: Ruling): boolean {
+	return (
+		(shown.scope ?? "steward").toLowerCase() === (current.scope ?? "steward").toLowerCase() &&
+		bound(shown, "expires") === bound(current, "expires") &&
+		bound(shown, "until") === bound(current, "until") &&
+		bound(shown, "untilClosed") === bound(current, "untilClosed")
+	);
+}
+
 /** True when `old` is still a live in-force narrower copy of `r`; false when it is already retired. Throws otherwise. */
 function isNamedNarrower(old: Ruling | undefined, r: Ruling, id: string, nowMs: number): boolean {
 	if (!old) throw Error(`retire ${id}: no such ruling`);
@@ -34,14 +58,16 @@ function isNamedNarrower(old: Ruling | undefined, r: Ruling, id: string, nowMs: 
 }
 
 /**
- * In place: retire only the ids the confirm named. Never looks up other narrower copies, so an unseen ruling is left alone.
- * A named id that is no longer a live narrower copy of `r` refuses the whole write.
+ * In place: retire only the copies the confirm named. Never looks up other narrower copies, so an unseen ruling is left alone.
+ * A named copy whose scope or bounds changed, or that is no longer a live narrower copy of `r`, refuses the whole write.
  */
-function retireNamedNarrower(list: Ruling[], r: Ruling, ids: string[], nowMs: number) {
+function retireNamedNarrower(list: Ruling[], r: Ruling, copies: PreviewCopy[], nowMs: number) {
 	const t = iso(nowMs);
-	for (const id of ids) {
-		const old = list.find((x) => x.id === id);
-		if (!isNamedNarrower(old, r, id, nowMs) || !old) continue;
+	for (const shown of copies) {
+		const old = list.find((x) => x.id === shown.id);
+		if (!old) throw Error(`retire ${shown.id}: no such ruling`);
+		if (!samePreview(shown, old)) throw Error(`${shown.id} changed since the page was shown`);
+		if (!isNamedNarrower(old, r, shown.id, nowMs)) continue;
 		logChange(old, { t, what: `retired on the page: narrower copy of ${r.id}` });
 		old.status = "retired";
 		old.retiredAt = t;
@@ -50,12 +76,18 @@ function retireNamedNarrower(list: Ruling[], r: Ruling, ids: string[], nowMs: nu
 	}
 }
 
-/** Throws when the page's preview of what `supersedes` will retire is not the current live set. */
-function checkPreviewedSupersedes(list: Ruling[], r: Ruling, previewed: string[] | undefined) {
+/** Throws when the page's preview of what `supersedes` will retire is not the current live set, including scope and bounds. */
+function checkPreviewedSupersedes(list: Ruling[], r: Ruling, previewed: PreviewCopy[] | undefined) {
 	if (previewed === undefined) return;
-	const current = supersedeTargets(list, r).map((x) => x.id);
-	const shown = new Set(previewed);
-	if (current.length !== shown.size || current.some((id) => !shown.has(id)))
+	const current = supersedeTargets(list, r);
+	const shown = new Map(previewed.map((x) => [x.id, x]));
+	if (
+		current.length !== shown.size ||
+		current.some((x) => {
+			const preview = shown.get(x.id);
+			return !preview || !samePreview(preview, x);
+		})
+	)
 		throw Error(`confirming ${r.id}: supersedes changed since the page was shown`);
 }
 
@@ -67,7 +99,7 @@ function checkPreviewedSupersedes(list: Ruling[], r: Ruling, previewed: string[]
 export const confirmRuling = (
 	store: Store,
 	id: string,
-	edit?: string | { decides?: string; scope?: string; retireNarrower?: string[]; willRetire?: string[] },
+	edit?: string | { decides?: string; scope?: string; retireNarrower?: PreviewCopy[]; willRetire?: PreviewCopy[] },
 	clock: Clock = Date.now,
 ) => {
 	const opts =

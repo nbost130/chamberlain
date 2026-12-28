@@ -17,6 +17,16 @@ function held(opts: RulingOpts = {}) {
 	return d;
 }
 const rows = (d: ReturnType<typeof memStore>) => readRulings(d).map((r) => [r.id, r.status, r.scope]);
+const preview = (d: ReturnType<typeof memStore>, id: string) => {
+	const r = readRulings(d).find((x) => x.id === id)!;
+	return {
+		id: r.id,
+		scope: r.scope,
+		...(r.expires ? { expires: r.expires } : {}),
+		...(r.until ? { until: r.until } : {}),
+		...(r.untilClosed ? { untilClosed: r.untilClosed } : {}),
+	};
+};
 const again = (d: ReturnType<typeof memStore>, opts?: RulingOpts) =>
 	propose(d, { ...said, ...(opts ? { opts } : {}) }, NOW);
 
@@ -93,7 +103,7 @@ describe("confirm and retire the named narrower copies (#185)", () => {
 		const d = held({ expires: "2027-01-01", until: "launch" });
 		addInForce(d, { words: "Hold", decides: "Wait", source: "chat", how: "x", by: "owner", quoted: "Hold" }, NOW);
 		again(d, { scope: "everywhere" });
-		confirmRuling(d, "R3", { retireNarrower: ["R1"] }, NOW);
+		confirmRuling(d, "R3", { retireNarrower: [preview(d, "R1")] }, NOW);
 		expect(readRulings(d).map((r) => [r.id, r.status, r.scope])).toEqual([
 			["R1", "retired", "steward"],
 			["R2", "in-force", "steward"],
@@ -111,7 +121,7 @@ describe("confirm and retire the named narrower copies (#185)", () => {
 		addInForce(d, { words: "Hold", decides: "Wait", source: "chat", how: "x", by: "owner", quoted: "Hold" }, NOW);
 		again(d, { scope: "everywhere" });
 		const before = JSON.stringify(readRulings(d));
-		expect(() => confirmRuling(d, "R3", { retireNarrower: ["R1", "R2"] }, NOW)).toThrow(
+		expect(() => confirmRuling(d, "R3", { retireNarrower: [preview(d, "R1"), preview(d, "R2")] }, NOW)).toThrow(
 			"R2 is not a narrower copy of R3",
 		);
 		expect(JSON.stringify(readRulings(d))).toBe(before);
@@ -132,7 +142,7 @@ describe("confirm and retire the named narrower copies (#185)", () => {
 			NOW,
 		);
 		again(d, { scope: "everywhere" });
-		confirmRuling(d, "R3", { retireNarrower: ["R1"] }, NOW);
+		confirmRuling(d, "R3", { retireNarrower: [preview(d, "R1")] }, NOW);
 		expect(readRulings(d).map((r) => [r.id, r.status])).toEqual([
 			["R1", "retired"],
 			["R2", "in-force"],
@@ -145,7 +155,7 @@ describe("confirm and retire the named narrower copies (#185)", () => {
 		again(d, { scope: "everywhere" });
 		scopeRuling(d, "R1", { scope: "repo:acme/app", by: "owner" }, NOW);
 		const before = JSON.stringify(readRulings(d));
-		expect(() => confirmRuling(d, "R2", { scope: "repo:acme/site", retireNarrower: ["R1"] }, NOW)).toThrow(
+		expect(() => confirmRuling(d, "R2", { scope: "repo:acme/site", retireNarrower: [preview(d, "R1")] }, NOW)).toThrow(
 			"R1 is not a narrower copy of R2",
 		);
 		expect(JSON.stringify(readRulings(d))).toBe(before);
@@ -166,13 +176,48 @@ describe("confirm and retire the named narrower copies (#185)", () => {
 		const p = propose(d, { words: "c", decides: "new", opts: { supersedes: ["R1"] } }, NOW);
 		propose(d, { words: "c", decides: "new", opts: { supersedes: ["R2"] } }, NOW);
 		const before = JSON.stringify(readRulings(d));
-		expect(() => confirmRuling(d, p.id, { willRetire: ["R1"] }, NOW)).toThrow(
+		expect(() => confirmRuling(d, p.id, { willRetire: [preview(d, "R1")] }, NOW)).toThrow(
 			`confirming ${p.id}: supersedes changed since the page was shown`,
 		);
-		expect(() => confirmRuling(d, p.id, { willRetire: ["R1"], retireNarrower: [] }, NOW)).toThrow(
+		expect(() => confirmRuling(d, p.id, { willRetire: [preview(d, "R1")], retireNarrower: [] }, NOW)).toThrow(
 			`confirming ${p.id}: supersedes changed since the page was shown`,
 		);
 		expect(JSON.stringify(readRulings(d))).toBe(before);
+	});
+
+	test("confirm refuses when a previewed copy's scope or bounds changed", () => {
+		const preview = { id: "R1", scope: "steward" as const, expires: "2027-01-01" };
+		const moved = held({ expires: "2027-01-01" });
+		again(moved, { scope: "everywhere" });
+		scopeRuling(moved, "R1", { scope: "repo:acme/site", by: "owner" }, NOW);
+		const movedBefore = JSON.stringify(readRulings(moved));
+		expect(() => confirmRuling(moved, "R2", { retireNarrower: [preview] }, NOW)).toThrow(
+			"R1 changed since the page was shown",
+		);
+		expect(JSON.stringify(readRulings(moved))).toBe(movedBefore);
+
+		const superseded = memStore();
+		addInForce(
+			superseded,
+			{ words: "a", decides: "old", source: "chat", how: "x", opts: { expires: "2027-01-01" } },
+			NOW,
+		);
+		const p = propose(superseded, { words: "c", decides: "new", opts: { supersedes: ["R1"] } }, NOW);
+		scopeRuling(superseded, "R1", { scope: "repo:acme/site", by: "owner" }, NOW);
+		const supersededBefore = JSON.stringify(readRulings(superseded));
+		expect(() => confirmRuling(superseded, p.id, { willRetire: [preview] }, NOW)).toThrow(
+			`confirming ${p.id}: supersedes changed since the page was shown`,
+		);
+		expect(JSON.stringify(readRulings(superseded))).toBe(supersededBefore);
+
+		const bounded = held({ expires: "2027-01-01" });
+		again(bounded, { scope: "everywhere" });
+		bounded.rulings.save({ ...readRulings(bounded)[0]!, until: "launch" });
+		const boundedBefore = JSON.stringify(readRulings(bounded));
+		expect(() => confirmRuling(bounded, "R2", { retireNarrower: [preview] }, NOW)).toThrow(
+			"R1 changed since the page was shown",
+		);
+		expect(JSON.stringify(readRulings(bounded))).toBe(boundedBefore);
 	});
 });
 

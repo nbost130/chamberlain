@@ -35,7 +35,25 @@ export function rulingsView(ctx: Ctx) {
 	});
 }
 
-type ConfirmBody = { decides?: string; scope?: string; retireNarrower?: string[]; willRetire?: string[] };
+type PreviewCopy = { id: string; scope?: string; expires?: string; until?: string; untilClosed?: string };
+type ConfirmBody = { decides?: string; scope?: string; retireNarrower?: PreviewCopy[]; willRetire?: PreviewCopy[] };
+
+const previewList = (raw: unknown, name: string): PreviewCopy[] | undefined => {
+	if (raw === undefined) return undefined;
+	if (!Array.isArray(raw)) throw Error(`${name} must be a list of previewed rulings`);
+	return raw.map((x) => {
+		if (!x || typeof x !== "object" || typeof (x as PreviewCopy).id !== "string" || !(x as PreviewCopy).id.trim())
+			throw Error(`${name} must be a list of previewed rulings`);
+		const c = x as PreviewCopy;
+		return {
+			id: c.id,
+			...(typeof c.scope === "string" ? { scope: c.scope } : {}),
+			...(typeof c.expires === "string" ? { expires: c.expires } : {}),
+			...(typeof c.until === "string" ? { until: c.until } : {}),
+			...(typeof c.untilClosed === "string" ? { untilClosed: c.untilClosed } : {}),
+		};
+	});
+};
 
 /**
  * The change a ruling action makes. Undefined for an action that is not one. Only the full page reaches these (the view key is refused every
@@ -72,20 +90,10 @@ export function rulingRoute(ctx: Ctx, id: string, action: string, body: Record<s
 	// A scope that is sent must be one: an empty or non-text scope never falls back to the one stored (a proposal's guess may be everywhere).
 	if (body.scope !== undefined && (typeof body.scope !== "string" || !body.scope.trim()))
 		return fail(400, "scope must be steward, everywhere or repo:<owner>/<name>");
-	if (
-		body.retireNarrower !== undefined &&
-		(!Array.isArray(body.retireNarrower) || body.retireNarrower.some((x) => typeof x !== "string" || !x.trim()))
-	)
-		return fail(400, "retireNarrower must be a list of ruling ids");
-	if (
-		body.willRetire !== undefined &&
-		(!Array.isArray(body.willRetire) || body.willRetire.some((x) => typeof x !== "string" || !x.trim()))
-	)
-		return fail(400, "willRetire must be a list of ruling ids");
 	const scope = typeof body.scope === "string" ? body.scope : undefined;
-	const retireNarrower = Array.isArray(body.retireNarrower) ? (body.retireNarrower as string[]) : undefined;
-	const willRetire = Array.isArray(body.willRetire) ? (body.willRetire as string[]) : [];
 	try {
+		const retireNarrower = previewList(body.retireNarrower, "retireNarrower");
+		const willRetire = previewList(body.willRetire, "willRetire") ?? [];
 		const r = changeRuling(ctx, id, action, { decides, scope, retireNarrower, willRetire });
 		if (!r) return fail(404, "unknown action");
 		// Only the full page gets here (apiPost), so the key is the page's own.

@@ -134,7 +134,15 @@ describe("ruling actions", () => {
 		expect(view.rulings.find((r) => r.id === "R2")?.narrower).toEqual([
 			{ id: "R1", scope: "steward", expires: "2027-01-01" },
 		]);
-		expect((await read(await s.post("/api/rulings/R2/confirm", { retireNarrower: ["R1"] }))).status).toBe(200);
+		expect(
+			(
+				await read(
+					await s.post("/api/rulings/R2/confirm", {
+						retireNarrower: [{ id: "R1", scope: "steward", expires: "2027-01-01" }],
+					}),
+				)
+			).status,
+		).toBe(200);
 		expect(readRulings(s.real).map((r) => [r.id, r.status])).toEqual([
 			["R1", "retired"],
 			["R2", "in-force"],
