@@ -119,15 +119,20 @@ describe("ruling actions", () => {
 	});
 
 	test("a wider proposal lists the narrower copy; confirm and retire retires only the named ids (#185)", async () => {
-		const s = setup();
-		addInForce(s.real, {
-			words: "Approve",
-			decides: "Lead with a photo",
-			source: "chat",
-			how: "stated",
-			opts: { expires: "2027-01-01" },
-		});
-		propose(s.real, { words: "Approve", decides: "Lead with a photo", opts: { scope: "everywhere" } });
+		const NOW = Date.parse("2026-12-01T12:00:00Z");
+		const s = setup({ now: () => NOW });
+		addInForce(
+			s.real,
+			{
+				words: "Approve",
+				decides: "Lead with a photo",
+				source: "chat",
+				how: "stated",
+				opts: { expires: "2027-01-01" },
+			},
+			() => NOW,
+		);
+		propose(s.real, { words: "Approve", decides: "Lead with a photo", opts: { scope: "everywhere" } }, () => NOW);
 		const view = (await (await s.get("/api/rulings")).json()) as {
 			rulings: { id: string; narrower?: { id: string; scope?: string; expires?: string }[] }[];
 		};

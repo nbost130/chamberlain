@@ -250,11 +250,20 @@ test("confirm and retire toast names the retired ids, never [object Object] (#18
 			words: "Approve",
 			decides: "Lead with a photo",
 			scope: "everywhere",
+			expires: "2027-01-01",
+			until: "launch",
+			untilClosed: "acme/site#12",
 			narrower: [{ id: "R1", scope: "steward" }],
 		}),
 	]);
 	await page.fire("click", {
 		closest: (sel: string) => (sel.includes("data-ract") ? { dataset: { ract: "confirm-retire" } } : null),
+	});
+	expect(page.calls.find((c) => c.path.includes("/confirm"))?.body).toMatchObject({
+		expectedScope: "everywhere",
+		expectedExpires: "2027-01-01",
+		expectedUntil: "launch",
+		expectedUntilClosed: "acme/site#12",
 	});
 	expect(page.toast().textContent).toBe("R2 confirmed and in force; R1 retired.");
 	expect(page.toast().textContent).not.toContain("[object Object]");

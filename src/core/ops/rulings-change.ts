@@ -152,8 +152,8 @@ export const confirmRuling = (
 			const { decides, scope } = opts;
 			const nowMs = clock();
 			if (r.status === "retired") throw Error(`${id} is retired`);
-			if (isExpired(r, nowMs)) throw Error(`${id} expired on ${r.expires}`);
 			checkExpectedPreview(r, opts);
+			if (isExpired(r, nowMs)) throw Error(`${id} expired on ${r.expires}`);
 			if (scope !== undefined) rescope(r, parseScope(scope), { by: "owner" }, nowMs);
 			const t = iso(nowMs);
 			if (decides?.trim() && decides.trim() !== r.decides) {

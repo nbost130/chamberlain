@@ -38,7 +38,7 @@ export function useWebAppPathsFixtures() {
 	});
 
 	/** The app over a scratch store. `wrap` can swap in a store that fails on purpose. */
-	function setup(opts: { wrap?: (s: Store) => Store; send?: SendToThread } = {}) {
+	function setup(opts: { wrap?: (s: Store) => Store; send?: SendToThread; now?: () => number } = {}) {
 		const root = mkdtempSync(`${tmpdir()}/chamberlain-apppaths-`);
 		dirs.push(root);
 		const real = openStore(dbPath(`${root}/state`));
@@ -52,6 +52,7 @@ export function useWebAppPathsFixtures() {
 			hosts: [HOST],
 			staticDir: `${root}/static`,
 			...(opts.send ? { sendToThread: opts.send } : {}),
+			...(opts.now ? { now: opts.now } : {}),
 		});
 		const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
 			app.fetch(
