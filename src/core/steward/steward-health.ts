@@ -46,6 +46,7 @@ export type MeasureOptions = {
 	 * The adapter knows its backend's tools (`Transcript.threadReadKey`); without one the rereading signal counts nothing.
 	 */
 	threadReadKey?: (tool: string, input: Record<string, unknown>) => string | undefined;
+	isHandoffPrompt?: Transcript["isHandoffPrompt"];
 	/**
 	 * A regular expression for a prompt hook that grades each reply. Its first capture group is "broke..." for a reply
 	 * that slipped, anything else for a clean one. Without it the format signal is off and nothing is reported as unknown.
@@ -251,7 +252,11 @@ async function liveHealth(
 	opts: MeasureOptions = { formatPattern: formatPatternFromEnv() },
 ): Promise<Health> {
 	const t = await find();
-	opts = { ...opts, threadReadKey: opts.threadReadKey ?? t.threadReadKey };
+	opts = {
+		...opts,
+		threadReadKey: opts.threadReadKey ?? t.threadReadKey,
+		isHandoffPrompt: opts.isHandoffPrompt ?? t.isHandoffPrompt,
+	};
 	const scan = await scanFile(t.path, t.session, opts);
 	const replies = await withEarlierReplies(t, scan, opts);
 	return { ...healthOf(scan, { session: t.session, now: Date.now(), opts, replies }), thread: t.thread };

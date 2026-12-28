@@ -107,6 +107,7 @@ export abstract class CoreSteward extends CoreRights {
 				return Boolean(s?.failed && s.thread === h.thread && (!s.session || s.session === h.contextSession));
 			},
 			...(ask ? { ask } : {}),
+			handoffRecommendation: adapter.handoffRecommendation,
 			// A HAND OFF verdict starts the hand-off itself when the adapter says how: a wake, as an outbox row like any other, so the relay's attempts and dead-letter rules apply. Without that capability the operator is asked.
 			...(has(adapter, "handoffInstruction")
 				? {

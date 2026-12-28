@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { testRelayLock } from "../../testing/lock.ts";
 import { memStore } from "../../testing/store.ts";
-import { WAKE_RULES_LIST } from "../steward/wake-rules.ts";
+import { wakeRulesList } from "../steward/wake-rules.ts";
 import { createOutbox, DELIVERY_ID_LINE, finalSendMessage } from "./deliver.ts";
 import { createRelay } from "./relay.ts";
 
@@ -102,10 +102,10 @@ describe("the Steward's templates and the delivery docs say a repeated delivery 
 		expect(read("docs/steward-wake-prompt.md")).toContain("{{body.deliveryId}}");
 	});
 	test("the standing wake rules say to treat a second wake with a handled delivery id as a repeat (#166)", () => {
-		expect(WAKE_RULES_LIST).toMatch(/delivery id/i);
-		expect(WAKE_RULES_LIST).toMatch(/repeat of <delivery id>/);
-		expect(WAKE_RULES_LIST).toMatch(/already handled/i);
-		expect(WAKE_RULES_LIST).toMatch(/original delivery id/);
+		expect(wakeRulesList()).toMatch(/delivery id/i);
+		expect(wakeRulesList()).toMatch(/repeat of <delivery id>/);
+		expect(wakeRulesList()).toMatch(/already handled/i);
+		expect(wakeRulesList()).toMatch(/original delivery id/);
 	});
 	test("the docs on delivery guarantees state the rule, the windows, and where the id travels", () => {
 		const arch = read("docs/ARCHITECTURE.md");

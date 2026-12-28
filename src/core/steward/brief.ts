@@ -21,7 +21,7 @@ import type { Afk } from "../ops/afk-held.ts";
 import { authorityProblem } from "../private.ts";
 import { shellArg } from "./fresh-context.ts";
 import { withLedgerPathNotes } from "./ledger-paths.ts";
-import { WAKE_RULES_LIST } from "./wake-rules.ts";
+import { wakeRulesList } from "./wake-rules.ts";
 
 type Environment = { name: string; environmentId?: string; mayBeOffline?: boolean };
 export type BriefInput = {
@@ -162,13 +162,13 @@ export function withFragments(brief: string, fragments: readonly string[]): stri
 	return [head, ...fragments].join("\n\n") + tail;
 }
 
-const testMode = (who: string) => `## Mode: TEST
+const testMode = (who: string, notes: BriefNotes) => `## Mode: TEST
 
 You are not live yet. The daemon still wakes the previous Steward, and that thread keeps working every real thread.
 
 - A wake is real work for you only if its thread title starts with \`SANDBOX\`. Handle those exactly as you would a live wake, end to end.
 - Any other wake: touch nothing, reply one line saying you ignored it, and stop.
-- Do not call \`AskUserQuestion\` in test mode, because the previous Steward can see and answer your question cards. Say what you would ask in your reply instead.
+- Do not ${notes.questionTool ? `call \`${notes.questionTool}\`` : "open question cards"} in test mode, because the previous Steward can see and answer your question cards. Say what you would ask in your reply instead.
 - You go live only when ${who} or the setup thread tells you so, by message in this thread.`;
 
 const CONF_NAME = "~/.config/chamberlain";
@@ -233,7 +233,7 @@ function limitsSection({ cmd, who, poss, notes }: Ctx): string {
 - An approval you put on ${poss} queue (an ask tagged Approval, Release, Deploy or Review, or one that points at a pull request, or whose title or question asks to merge, approve, release or deploy a PR or ref) carries \`"risk"\`: all seven dimensions, each \`{"level": "low"|"medium"|"high", "why": "<one line, at most 100 characters>"}\`, rated from what the thread actually did and showed. The levels: ${riskLegend()}. There is no overall score: never sum them or write one. ask refuses an approval without a complete declaration, and refuses one on an idea or a secret. When undo, sensitivity or evidence is high, or two or more dimensions are high, the item is flagged: it goes out urgent with a Risk chip, sorts first in its kind, is never answered in a batch, and it must carry your recommendation: \`"recommendation": {"action": "approve"|"reject"|"modify", "why": "<1-200 characters>", "modify": "<what to change>"}\` (\`modify\` is required when the action is modify), which ask refuses a flagged item without. To replace the declaration on an open question, ask it again with its \`"id"\` and the same title, context and options. A thread question or PR whose declaration crosses that line goes to ${who}, even where the decision rights or a ruling would otherwise let you decide it. The flag only ever adds escalation: it never lets you decide anything.
 - Every option must be one ${who} would seriously consider: it gets something the others do not and gives something up; its label or its tradeoff row says both. Ask only for ${poss} part: what they want, a consent, a sign-in. What the crew already decided is a fact in context, never a button. When the options differ on two to five concerns (privacy, speed to ship, reversibility: name whatever the choice turns on), give each option \`"tradeoffs": {"<concern>": "high"|"medium"|"low"}\`, how well it serves that concern, with the same concerns on every option. ask refuses two options with one label and two options with identical rows.
 - A digest's turn-end items may carry a note of what the daemon saw of the thread when the digest was built: "a newer run of its thread has started", "its thread is working again", or "its thread is settled" or "archived". Each means the report may be out of date: read the thread before acting on it. No note means nothing was seen, not that nothing happened.
-- Never call \`AskUserQuestion\` in this thread: a question card here stops you, and every wake queues behind it until ${who} answers. Never answer a question card meant for them, in any thread: that answer speaks for them${notes.cardGuard ?? "."}`;
+- Never ${notes.questionTool ? `call \`${notes.questionTool}\`` : "open a question card"} in this thread: a question card here stops you, and every wake queues behind it until ${who} answers. Never answer a question card meant for them, in any thread: that answer speaks for them${notes.cardGuard ?? "."}`;
 }
 
 const reachLine = (e: Environment) =>
@@ -269,15 +269,15 @@ The ledgers stay in the database, so this hand-off stays small. Read them when a
 
 function genericBrief(i: BriefInput): string {
 	const c = briefContext(i);
-	const { who, poss, state } = c;
+	const { who, poss, notes, state } = c;
 	const here = i.environments.find((e) => !e.environmentId);
 	return [
 		[roleSection(c), limitsSection(c), reachSection(c, i.environments)].join("\n\n"),
-		i.mode === "test" ? testMode(who) : LIVE_MODE,
+		i.mode === "test" ? testMode(who, notes) : LIVE_MODE,
 		`## You are permanent
 
 You are one long-lived thread, and ${who} talks to you here. When your context grows too large it is compacted into a summary, in this same thread. A summary loses detail, so anything that must survive goes in the ledgers the moment it happens: decisions, holds and rulings. Every wake repeats your rights and rulings, and this hand-off stays at \`${state}/steward-brief.md\` if you need it again.`,
-		`## Wake rules\n\nThe wakes themselves no longer repeat these; the full decision-rights block that rides with a wake after a new session or a compaction carries them again.\n\n${WAKE_RULES_LIST}`,
+		`## Wake rules\n\nThe wakes themselves no longer repeat these; the full decision-rights block that rides with a wake after a new session or a compaction carries them again.\n\n${wakeRulesList(notes.wakeEnvelope)}`,
 		`## Decision rights (${poss} standing rules, verbatim)\n\n${withLedgerPathNotes(i.rights.trim()) || "None written. Hold anything you are unsure of and ask."}`,
 		`## Standing rulings in force (cite each by its ID; decides only)\n\n${i.rulings.trim() || "None recorded."}`,
 		i.operatingRules.trim()

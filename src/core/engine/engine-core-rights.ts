@@ -9,7 +9,7 @@ import { loopsCommand } from "../steward/fresh-context.ts";
 import { withLedgerPathNotes } from "../steward/ledger-paths.ts";
 import { settleFresh } from "../steward/rights-fresh.ts";
 import { epochOf, fullStamp, rightsFirstMessage, rightsFor, rightsHash } from "../steward/rights-sent.ts";
-import { WAKE_RULES } from "../steward/wake-rules.ts";
+import { wakeRules } from "../steward/wake-rules.ts";
 import { CoreBase } from "./engine-core.ts";
 
 export abstract class CoreRights extends CoreBase {
@@ -27,7 +27,9 @@ export abstract class CoreRights extends CoreBase {
 		if (rules === undefined) {
 			this.raiseAlarm("rights-unreadable", alarms.rightsUnreadable());
 			// The standing wake rules go even now: the Steward may have lost them in a compaction, and an unreadable rights file must not cost it the dedupe rule too.
-			return { text: [rightsUnreadable(), WAKE_RULES, mandate].filter(Boolean).join("\n") };
+			return {
+				text: [rightsUnreadable(), wakeRules(this.homeAdapter.wakeEnvelope), mandate].filter(Boolean).join("\n"),
+			};
 		}
 		// One Steward identity: snapshot (when supplied), else MAX(gen), else mirrored config (R1).
 		const id = o.steward ?? this.store.steward.current()?.thread ?? this.privateFile("steward-thread");
@@ -72,7 +74,7 @@ export abstract class CoreRights extends CoreBase {
 	protected rightsRules(): string | undefined {
 		const [rights, rulings] = [this.privateFile("decision-rights.md"), this.stewardRulings()];
 		return rights && rulings
-			? `${withLedgerPathNotes(rights)}\n${rulings}\n\n${WAKE_RULES}${this.loopsStateLine()}`
+			? `${withLedgerPathNotes(rights)}\n${rulings}\n\n${wakeRules(this.homeAdapter.wakeEnvelope)}${this.loopsStateLine()}`
 			: undefined;
 	}
 

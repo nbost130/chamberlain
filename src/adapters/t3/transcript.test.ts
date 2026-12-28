@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { measure } from "../../core/steward/steward-health.ts";
+import { assistant, row } from "../../testing/core-steward-health-fixtures.ts";
 import { resolveSteward, t3Transcript, threadReadKey } from "./transcript.ts";
 
 const session = "11111111-2222-3333-4444-555555555555";
@@ -56,11 +58,20 @@ test("the transcript is the Claude Code file for that session under the Steward'
 			"provider",
 			JSON.stringify({ cwd: "/home/test/Projects/chamberlain" }),
 		);
-		expect(await t3Transcript({ dbPath: path, conf: dir, claudeDir: "/claude" })).toMatchObject({
+		const transcript = await t3Transcript({ dbPath: path, conf: dir, claudeDir: "/claude" });
+		expect(transcript).toMatchObject({
 			path: `/claude/projects/-home-test-Projects-chamberlain/${session}.jsonl`,
 			session,
 			thread: "steward",
 		});
+		const lines = [
+			row({ type: "user", message: { content: "/steward-handoff" } }),
+			assistant(2000, [{ type: "tool_use", id: "read", name: "Read", input: { file_path: transcript.path } }]),
+		];
+		expect((await measure(lines, session)).selfReads).toBe(1);
+		expect((await measure(lines, session, Date.now(), { isHandoffPrompt: transcript.isHandoffPrompt })).selfReads).toBe(
+			0,
+		);
 	} finally {
 		db.close();
 		rmSync(dir, { recursive: true, force: true });

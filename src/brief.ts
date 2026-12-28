@@ -14,8 +14,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { adapterEntry, loadServers } from "./adapters/index.ts";
 import { CONF, principal, REPO, selfCommand } from "./core/config/config.ts";
+import { thread } from "./core/config/layout.ts";
 import { startup } from "./core/config/migrate.ts";
-import { homeServer } from "./core/config/servers.ts";
+import { homeServer, type ServerEntry } from "./core/config/servers.ts";
 import { deskAskCommand, readOperator, renderDeskPrompt } from "./core/desk/alert-desk-prompt.ts";
 import { readAfk } from "./core/ops/afk-held.ts";
 import { loadOperatingRules } from "./core/ops/rules.ts";
@@ -25,8 +26,27 @@ import { defaultStore } from "./core/store/default-store.ts";
 import { renderStartPrompt } from "./core/sweep/sweep.ts";
 import { DESK_PROMPT_FILE, START_PROMPT_FILE, WAKE_PROMPT_FILE } from "./embedded.ts";
 
+const text = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : "");
+
+function printDesk(home: ServerEntry) {
+	const own = `${CONF}/alert-desk-prompt.md`;
+	const template = existsSync(own) ? text(own) : text(DESK_PROMPT_FILE);
+	const operator = readOperator(CONF, (m) => console.error(m));
+	console.log(
+		renderDeskPrompt(template, {
+			principalName: principal(),
+			serverName: home.name,
+			allowlistHook: `${selfCommand("desk-allowlist")} hook`,
+			askCommand: deskAskCommand(),
+			morning: operator.morning,
+			shapes: operator.shapes,
+			gatherer: operator.gatherer,
+			notes: adapterEntry(home.adapter).deskPrompt,
+		}),
+	);
+}
+
 export function main(argv: string[] = process.argv.slice(2)) {
-	const text = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : "");
 	const sub = selfCommand("brief");
 	if (!["steward", "desk", "start", "wake-prompt"].includes(argv[0] ?? "")) {
 		console.error(
@@ -52,23 +72,8 @@ export function main(argv: string[] = process.argv.slice(2)) {
 		return i >= 0 ? argv[i + 1] : undefined;
 	};
 	const servers = loadServers(CONF);
-	if (argv[0] === "desk") {
-		const own = `${CONF}/alert-desk-prompt.md`;
-		const template = existsSync(own) ? text(own) : text(DESK_PROMPT_FILE);
-		const operator = readOperator(CONF, (m) => console.error(m));
-		console.log(
-			renderDeskPrompt(template, {
-				principalName: principal(),
-				serverName: homeServer(servers).name,
-				allowlistHook: `${selfCommand("desk-allowlist")} hook`,
-				askCommand: deskAskCommand(),
-				morning: operator.morning,
-				shapes: operator.shapes,
-				gatherer: operator.gatherer,
-			}),
-		);
-		process.exit(0);
-	}
+	const home = homeServer(servers);
+	if (argv[0] === "desk") return printDesk(home);
 	console.log(
 		stewardBrief({
 			mode: flag("--mode") === "live" ? "live" : "test",
@@ -79,7 +84,10 @@ export function main(argv: string[] = process.argv.slice(2)) {
 			afk: readAfk(store),
 			environments: servers,
 			predecessor: flag("--predecessor"),
-			notes: adapterEntry(homeServer(servers).adapter).brief?.({ repo: REPO }),
+			notes: adapterEntry(home.adapter).brief?.({
+				repo: REPO,
+				stewardThread: store.steward.current()?.thread ?? thread(CONF, "steward"),
+			}),
 			fragments: loadBriefFragments(CONF),
 		}),
 	);

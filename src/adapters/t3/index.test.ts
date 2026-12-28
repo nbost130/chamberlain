@@ -73,9 +73,8 @@ describe("createT3Adapter", () => {
 			"threadLinks",
 		]);
 		expect(a.approvalHint).toBe("The t3_pending_request tool cannot answer it.");
-		expect(a.handoffInstruction?.()).toBe(
-			"Run /steward-handoff now: rebuild the brief, start the fresh Steward thread and retire this one.",
-		);
+		expect(a.handoffInstruction?.()).toContain("retire this one after confirming the switch");
+		expect(a.handoffInstruction?.()).not.toContain("/steward-handoff");
 	});
 
 	test("each adapter gets its own capability list", () => {

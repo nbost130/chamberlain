@@ -26,6 +26,8 @@ Changing the configured provider restores Decisions without reconfiguring unrela
 
 ## Criteria
 
+- [x] ISC-27 (#131): The adapter supplies harness-specific wording for the Steward brief, hand-off, and Alert Desk. Falsifier: an adapter with no wording emits a harness name, a provider receives a command it lacks, or supported T3 prompt bytes change. Evidence: `src/adapters/t3/brief.test.ts`.
+
 - [x] ISC-26 (#144): A dismissal without a note closes the queue item, snooze, and hold immediately. Its notice only rides an independently triggered Steward wake. It cannot force a wake, shorten the debounce, raise a stale-delivery alarm, or displace wake-triggering items under the byte cap. If recording delivery fails after a POST, the notice stays reserved for that wake until the record commits. A dismissal with a note still wakes the Steward. Evidence is in `src/web/queue-actions.passive-dismiss.test.ts`.
 
 - [x] ISC-25 (#180): Native T3 command approvals and their held pointers show the same risk assessment in the queue. Missing evidence shows as unknown and flagged assessments carry a recommendation. The pointer carries no command text. Evidence is in `src/web/native-approval-risk.test.ts`.

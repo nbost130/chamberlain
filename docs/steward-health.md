@@ -45,7 +45,7 @@ ordinary Steward elsewhere passes it within hours. Verdicts:
   is the record that this session was told, so a restart, a compaction or the next hourly check never queues a second.
   This needs the adapter's optional `handoffInstruction` capability (how a Steward on that backend starts its hand-off;
   the T3 adapter has it). An adapter without it leaves the hand-off to you: one `only-you` question through `chamberlain ask`,
-  at most once per session, recommending the `/steward-handoff` command, and nothing starts automatically.
+  at most once per session, recommending the Steward hand-off procedure. Nothing starts automatically.
 
 Health and compaction share `compactTokens` and the optional `contextGuard.compactShare`. When a window is
 reported, the lower of the configured token limit and the window share applies. `contextGuard.watchTokens`

@@ -31,6 +31,8 @@ describe("the standing prompt is a template, filled from config", () => {
 			"{{morningSources}}",
 			"{{gatherStep}}",
 			"{{toolList}}",
+			"{{hookKind}}",
+			"{{readTools}}",
 			"{{operatorCommands}}",
 		])
 			expect(template).toContain(v);
@@ -49,9 +51,7 @@ describe("the standing prompt is a template, filled from config", () => {
 	});
 	test("rendered, every placeholder is filled from the config, and the morning sources are listed", () => {
 		const out = renderDeskPrompt(template, vars);
-		expect(out).not.toMatch(
-			/\{\{(principalName|serverName|allowlistHook|askCommand|morningSources|gatherStep|toolList|operatorCommands)\}\}/,
-		);
+		expect(out).not.toMatch(/\{\{\w+\}\}/);
 		expect(out).not.toContain("<!--");
 		expect(out).toContain("every alert Ada's systems raise");
 		expect(out).toContain('"server":"box-1"');
@@ -136,29 +136,27 @@ describe("the operator's own command shapes and gatherer", () => {
 		},
 	}).shapes;
 
-	test("with no gatherer the prompt tells the desk to read the evidence itself and lists no Agent tool", () => {
+	test("with no gatherer the prompt tells the desk to read the evidence itself", () => {
 		const out = renderDeskPrompt(template, base);
 		expect(out).toContain("No gatherer agent is configured, so read the evidence yourself");
-		expect(out).toContain("the only tools you have are Bash (in these shapes), Read, Grep and Glob;");
+		expect(out).toContain("the only tools you have are the shell (in these shapes), file-reading and search;");
 		expect(out).not.toContain("subagent_type");
 	});
 	test("with a gatherer the prompt names it in the evidence step and in the tool list", () => {
 		const out = renderDeskPrompt(template, { ...base, gatherer: "evidence-reader" });
-		expect(out).toContain(
-			'Fan out at most 4 `evidence-reader` subagents for the family (Agent tool, `subagent_type: "evidence-reader"`)',
-		);
-		expect(out).toContain("the Agent tool for `evidence-reader` gatherers;");
+		expect(out).toContain("Fan out at most 4 `evidence-reader` subagents for the family.");
+		expect(out).toContain("the subagent tool for `evidence-reader` gatherers;");
 	});
 	test("the operator's shapes are bullets in the list of what may run, and with none the list has no gap", () => {
 		const out = renderDeskPrompt(template, { ...base, shapes });
 		expect(out).toContain(
-			"- `opsctl`, `opsctl health [<word>]`, `opsctl journal [--limit <digits>] <word>`.\n- Reads with the Read, Grep and Glob tools",
+			"- `opsctl`, `opsctl health [<word>]`, `opsctl journal [--limit <digits>] <word>`.\n- Reads with the file-reading and search tools",
 		);
 		const none = renderDeskPrompt(template, base);
 		expect(none).not.toContain("opsctl");
 		expect(none).toContain("`docker inspect --format");
 		expect(none).not.toMatch(/\n\n- Reads with/);
-		expect(none).toContain("or `Config.Env`.\n- Reads with the Read, Grep and Glob tools");
+		expect(none).toContain("or `Config.Env`.\n- Reads with the file-reading and search tools");
 	});
 	test("a value with a `$` in it is not a replacement pattern", () => {
 		expect(renderDeskPrompt(template, { ...base, gatherer: "a$&b" })).toContain("`a$&b`");
