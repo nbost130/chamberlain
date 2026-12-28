@@ -2,7 +2,7 @@
 
 import type { Recorded, Ruling, RulingChange, RulingOpts } from "./rulings.ts";
 import { isExpired, iso } from "./rulings-expiry.ts";
-import { type RulingScope, widens } from "./rulings-scope.ts";
+import { type RulingScope, strictlyCovers, widens } from "./rulings-scope.ts";
 
 export const sameText = (a: string, b: string) =>
 	a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
@@ -170,12 +170,16 @@ export const newSupersedes = (held: Ruling, o: RulingOpts) =>
  * confirm so the principal can retire those copies by the ids named there (#185).
  */
 export function narrowerInForce(list: Ruling[], r: Ruling, nowMs: number): Ruling[] {
-	// Leave `r` out: findReaching treats a live ruling that already reaches `want` as held, and `r` itself does.
-	return findReaching(
-		list.filter((x) => x.id !== r.id),
-		{ words: r.words, decides: r.decides, want: r.scope ?? "steward" },
-		nowMs,
-	).narrower.filter((x) => x.status === "in-force");
+	const want = r.scope ?? "steward";
+	return list.filter(
+		(x) =>
+			x.id !== r.id &&
+			x.status === "in-force" &&
+			!isExpired(x, nowMs) &&
+			sameText(x.words, r.words) &&
+			sameText(x.decides, r.decides) &&
+			strictlyCovers(want, x.scope ?? "steward"),
+	);
 }
 
 /** The live rulings `r.supersedes` will retire when `r` is confirmed. */

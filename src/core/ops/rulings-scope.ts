@@ -43,6 +43,21 @@ export function widens(from: RulingScope, to: RulingScope): boolean {
 }
 
 /**
+ * Pure: does `outer` reach everyone `inner` reaches? Same scope covers itself. A different repository does not: moving between
+ * repositories widens, but neither covers the other (#185).
+ */
+function covers(outer: RulingScope, inner: RulingScope): boolean {
+	const a = outer.toLowerCase();
+	const b = inner.toLowerCase();
+	if (a === b || a === "everywhere") return true;
+	return b === "steward" && a !== "steward";
+}
+
+/** Pure: does `outer` reach strictly further than `inner`? */
+export const strictlyCovers = (outer: RulingScope, inner: RulingScope) =>
+	covers(outer, inner) && outer.toLowerCase() !== inner.toLowerCase();
+
+/**
  * Throws, naming why, when `by` may not move a ruling from `from` to `to`; returns `to` otherwise. A new ruling starts from `steward`, so a
  * new ruling in force that reaches further is a widening too. `quoted` is the principal's own words, which an owner act from chat must carry.
  */

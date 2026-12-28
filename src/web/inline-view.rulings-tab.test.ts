@@ -59,7 +59,14 @@ async function fullPage(
 	hash: string,
 	rulings = [ruling("R1", "in-force"), ruling("R2", "proposed"), ruling("R3", "proposed")],
 ) {
-	const app = { innerHTML: "", className: "", addEventListener() {} };
+	const listeners: Record<string, ((ev: unknown) => unknown)[]> = {};
+	const app = {
+		innerHTML: "",
+		className: "",
+		addEventListener(type: string, fn: (ev: unknown) => unknown) {
+			listeners[type] = [...(listeners[type] ?? []), fn];
+		},
+	};
 	const replaced: string[] = [];
 	const document = {
 		getElementById: (id: string) => (id === "app" ? app : { textContent: "", className: "", hidden: false }),
@@ -67,30 +74,39 @@ async function fullPage(
 		querySelector: () => null,
 		activeElement: null,
 	};
+	const calls: { path: string; body?: unknown }[] = [];
 	const globals = {
 		document,
 		window: { addEventListener() {} },
 		location: { pathname: "/rulings", hash },
 		history: { replaceState: (_s: unknown, _t: string, path: string) => replaced.push(path) },
 		matchMedia: () => ({ matches: false }),
-		fetch: async () => ({ ok: true, status: 200, json: async () => ({ rulings }) }),
+		fetch: async (url: string, init?: { method?: string; body?: string }) => {
+			if (init?.method === "POST")
+				calls.push({ path: String(url), body: init.body ? JSON.parse(init.body) : undefined });
+			return { ok: true, status: 200, json: async () => ({ rulings }) };
+		},
 	};
 	const js = readFileSync(new URL("./static/app.js", import.meta.url), "utf8");
 	new Function(...Object.keys(globals), js)(...Object.values(globals));
 	await settle();
-	return { html: app.innerHTML, replaced };
+	const fire = async (type: string, target: Record<string, unknown>) => {
+		for (const fn of listeners[type] ?? []) await fn({ target, preventDefault() {} });
+		await settle();
+	};
+	return { html: () => app.innerHTML, replaced, fire, calls };
 }
 
 test("the full page opened from that button selects the ruling among the proposals; an unknown one leaves the page as it was", async () => {
 	const linked = await fullPage("#R2");
-	expect(linked.html).toContain("PROPOSED, NOT IN FORCE · R2");
-	expect(linked.html).toContain('data-ract="confirm"');
-	expect(linked.html).not.toContain("decision of R1");
+	expect(linked.html()).toContain("PROPOSED, NOT IN FORCE · R2");
+	expect(linked.html()).toContain('data-ract="confirm"');
+	expect(linked.html()).not.toContain("decision of R1");
 	expect(linked.replaced).toEqual(["/rulings"]);
 	const unknown = await fullPage("#R99");
-	expect(unknown.html).toContain("decision of R1");
+	expect(unknown.html()).toContain("decision of R1");
 	const plain = await fullPage("");
-	expect(plain.html).toContain("PROPOSED, NOT IN FORCE · R3");
+	expect(plain.html()).toContain("PROPOSED, NOT IN FORCE · R3");
 	expect(plain.replaced).toEqual([]);
 });
 
@@ -108,9 +124,29 @@ test("a wider proposal names the narrower copies and what supersedes will retire
 		}),
 		ruling("R4", "in-force", { words: "Old", decides: "Old rule", until: "launch" }),
 	]);
-	expect(page.html).toContain("Narrower copies still in force: R1 (Steward only, expires 2027-01-01)");
-	expect(page.html).toContain("Confirming retires: R4 (Steward only, until launch)");
-	expect(page.html).toContain('data-ract="confirm-retire"');
-	expect(page.html).toContain("Confirm and retire R1");
-	expect(page.html).toContain('data-ract="confirm"');
+	expect(page.html()).toContain("Narrower copies still in force: R1 (Steward only, expires 2027-01-01)");
+	expect(page.html()).toContain("Confirming retires: R4 (Steward only, until launch)");
+	expect(page.html()).toContain('data-ract="confirm-retire"');
+	expect(page.html()).toContain("Confirm and retire R1");
+	expect(page.html()).toContain('data-ract="confirm"');
+});
+
+test("changing the draft scope to match the displayed copy hides Confirm and retire (#185)", async () => {
+	const page = await fullPage("#R2", [
+		ruling("R1", "in-force", { words: "Approve", decides: "Lead with a photo" }),
+		ruling("R2", "proposed", {
+			words: "Approve",
+			decides: "Lead with a photo",
+			scope: "everywhere",
+			narrower: [{ id: "R1", scope: "steward" }],
+		}),
+	]);
+	expect(page.html()).toContain("Confirm and retire R1");
+	await page.fire("change", { id: "rscope", value: "steward" });
+	expect(page.html()).not.toContain("Confirm and retire");
+	expect(page.html()).not.toContain("Narrower copies still in force");
+	await page.fire("click", {
+		closest: (sel: string) => (sel.includes("data-ract") ? { dataset: { ract: "confirm-retire" } } : null),
+	});
+	expect(page.calls.filter((c) => c.path.includes("/confirm"))).toEqual([]);
 });

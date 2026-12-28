@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { memStore } from "../../testing/store.ts";
 import { addInForce, propose, type RulingOpts, readRulings } from "./rulings.ts";
-import { confirmRuling } from "./rulings-change.ts";
+import { confirmRuling, scopeRuling } from "./rulings-change.ts";
 import { narrowerInForce } from "./rulings-supersede.ts";
 
 const NOW = () => Date.parse("2026-12-01T12:00:00Z");
@@ -138,6 +138,41 @@ describe("confirm and retire the named narrower copies (#185)", () => {
 			["R2", "in-force"],
 			["R3", "in-force"],
 		]);
+	});
+
+	test("refuses to retire a copy whose scope the confirmed ruling does not cover", () => {
+		const d = held();
+		again(d, { scope: "everywhere" });
+		scopeRuling(d, "R1", { scope: "repo:acme/app", by: "owner" }, NOW);
+		const before = JSON.stringify(readRulings(d));
+		expect(() => confirmRuling(d, "R2", { scope: "repo:acme/site", retireNarrower: ["R1"] }, NOW)).toThrow(
+			"R1 is not a narrower copy of R2",
+		);
+		expect(JSON.stringify(readRulings(d))).toBe(before);
+	});
+
+	test("a pending Everywhere proposal does not hide a Steward-only copy from a repo proposal", () => {
+		const d = held();
+		const repo = again(d, { scope: "repo:acme/site" });
+		expect(repo).toMatchObject({ id: "R2", scope: "repo:acme/site" });
+		again(d, { scope: "everywhere" });
+		expect(narrowerInForce(readRulings(d), readRulings(d)[1]!, NOW()).map((r) => r.id)).toEqual(["R1"]);
+	});
+
+	test("confirm refuses when supersedes grew after the page preview", () => {
+		const d = memStore();
+		addInForce(d, { words: "a", decides: "old one", source: "chat", how: "x" }, NOW);
+		addInForce(d, { words: "b", decides: "old two", source: "chat", how: "x" }, NOW);
+		const p = propose(d, { words: "c", decides: "new", opts: { supersedes: ["R1"] } }, NOW);
+		propose(d, { words: "c", decides: "new", opts: { supersedes: ["R2"] } }, NOW);
+		const before = JSON.stringify(readRulings(d));
+		expect(() => confirmRuling(d, p.id, { willRetire: ["R1"] }, NOW)).toThrow(
+			`confirming ${p.id}: supersedes changed since the page was shown`,
+		);
+		expect(() => confirmRuling(d, p.id, { willRetire: ["R1"], retireNarrower: [] }, NOW)).toThrow(
+			`confirming ${p.id}: supersedes changed since the page was shown`,
+		);
+		expect(JSON.stringify(readRulings(d))).toBe(before);
 	});
 });
 

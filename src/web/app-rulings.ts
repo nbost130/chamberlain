@@ -35,19 +35,29 @@ export function rulingsView(ctx: Ctx) {
 	});
 }
 
-type ConfirmBody = { decides?: string; scope?: string; retireNarrower?: string[] };
+type ConfirmBody = { decides?: string; scope?: string; retireNarrower?: string[]; willRetire?: string[] };
 
 /**
  * The change a ruling action makes. Undefined for an action that is not one. Only the full page reaches these (the view key is refused every
  * ruling route), so a scope set here, on confirm or on its own, is the principal's own act (src/core/ops/rulings-scope.ts).
  */
-function changeRuling(ctx: Ctx, id: string, action: string, { decides, scope, retireNarrower }: ConfirmBody) {
+function changeRuling(
+	ctx: Ctx,
+	id: string,
+	action: string,
+	{ decides, scope, retireNarrower, willRetire }: ConfirmBody,
+) {
 	const { store } = ctx.d;
 	if (action === "confirm")
 		return confirmRuling(
 			store,
 			id,
-			{ decides, ...(scope ? { scope } : {}), ...(retireNarrower ? { retireNarrower } : {}) },
+			{
+				decides,
+				...(scope ? { scope } : {}),
+				...(retireNarrower ? { retireNarrower } : {}),
+				...(willRetire ? { willRetire } : {}),
+			},
 			ctx.clock,
 		);
 	if (action === "scope") return scopeRuling(store, id, { scope: scope ?? "", by: "owner" }, ctx.clock);
@@ -67,10 +77,16 @@ export function rulingRoute(ctx: Ctx, id: string, action: string, body: Record<s
 		(!Array.isArray(body.retireNarrower) || body.retireNarrower.some((x) => typeof x !== "string" || !x.trim()))
 	)
 		return fail(400, "retireNarrower must be a list of ruling ids");
+	if (
+		body.willRetire !== undefined &&
+		(!Array.isArray(body.willRetire) || body.willRetire.some((x) => typeof x !== "string" || !x.trim()))
+	)
+		return fail(400, "willRetire must be a list of ruling ids");
 	const scope = typeof body.scope === "string" ? body.scope : undefined;
 	const retireNarrower = Array.isArray(body.retireNarrower) ? (body.retireNarrower as string[]) : undefined;
+	const willRetire = Array.isArray(body.willRetire) ? (body.willRetire as string[]) : [];
 	try {
-		const r = changeRuling(ctx, id, action, { decides, scope, retireNarrower });
+		const r = changeRuling(ctx, id, action, { decides, scope, retireNarrower, willRetire });
 		if (!r) return fail(404, "unknown action");
 		// Only the full page gets here (apiPost), so the key is the page's own.
 		ctx.d.log("ruling-changed", { id, action, key: "page" });

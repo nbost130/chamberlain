@@ -3,8 +3,8 @@
 import type { Store } from "../store/store.ts";
 import { type Clock, type RetiredHow, type Ruling, rescope, updateRulings } from "./rulings.ts";
 import { isExpired, iso } from "./rulings-expiry.ts";
-import { parseScope, type ScopeAuthority, widens } from "./rulings-scope.ts";
-import { applySupersedes, logChange, sameText, supersedeCycle } from "./rulings-supersede.ts";
+import { parseScope, type ScopeAuthority, strictlyCovers } from "./rulings-scope.ts";
+import { applySupersedes, logChange, sameText, supersedeCycle, supersedeTargets } from "./rulings-supersede.ts";
 
 function change(
 	store: Store,
@@ -28,7 +28,8 @@ function isNamedNarrower(old: Ruling | undefined, r: Ruling, id: string, nowMs: 
 	if (old.status !== "in-force" || isExpired(old, nowMs)) throw Error(`${id} is not in force`);
 	if (old.id === r.id || !sameText(old.words, r.words) || !sameText(old.decides, r.decides))
 		throw Error(`${id} is not a narrower copy of ${r.id}`);
-	if (!widens(old.scope ?? "steward", r.scope ?? "steward")) throw Error(`${id} is not a narrower copy of ${r.id}`);
+	if (!strictlyCovers(r.scope ?? "steward", old.scope ?? "steward"))
+		throw Error(`${id} is not a narrower copy of ${r.id}`);
 	return true;
 }
 
@@ -49,6 +50,15 @@ function retireNamedNarrower(list: Ruling[], r: Ruling, ids: string[], nowMs: nu
 	}
 }
 
+/** Throws when the page's preview of what `supersedes` will retire is not the current live set. */
+function checkPreviewedSupersedes(list: Ruling[], r: Ruling, previewed: string[] | undefined) {
+	if (previewed === undefined) return;
+	const current = supersedeTargets(list, r).map((x) => x.id);
+	const shown = new Set(previewed);
+	if (current.length !== shown.size || current.some((id) => !shown.has(id)))
+		throw Error(`confirming ${r.id}: supersedes changed since the page was shown`);
+}
+
 /**
  * Confirm from the rulings page: in force, confirmed, optionally with new wording for what it decides and a scope (the page's tap is the
  * principal's own act, so it may set any scope). An expired ruling can't be confirmed. `retireNarrower` retires only those named ids, and
@@ -57,10 +67,13 @@ function retireNamedNarrower(list: Ruling[], r: Ruling, ids: string[], nowMs: nu
 export const confirmRuling = (
 	store: Store,
 	id: string,
-	edit?: string | { decides?: string; scope?: string; retireNarrower?: string[] },
+	edit?: string | { decides?: string; scope?: string; retireNarrower?: string[]; willRetire?: string[] },
 	clock: Clock = Date.now,
 ) => {
-	const opts = typeof edit === "object" ? edit : { decides: edit, scope: undefined, retireNarrower: undefined };
+	const opts =
+		typeof edit === "object"
+			? edit
+			: { decides: edit, scope: undefined, retireNarrower: undefined, willRetire: undefined };
 	return change(
 		store,
 		id,
@@ -86,6 +99,7 @@ export const confirmRuling = (
 		(list, r) => {
 			const c = supersedeCycle(list);
 			if (c) throw Error(`confirming ${id} would put a supersede cycle in force: ${c.join(" → ")}`);
+			checkPreviewedSupersedes(list, r, opts.willRetire);
 			applySupersedes(list, r, clock());
 			if (opts.retireNarrower?.length) retireNamedNarrower(list, r, opts.retireNarrower, clock());
 		},
