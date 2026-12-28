@@ -15,9 +15,16 @@ registerCrashHooks();
 /** Every table a start could change, as the raw file holds it. */
 const disk = (w: World) =>
 	JSON.stringify(
-		["outbox", "held_wakes", "wake_command", "wake_command_result", "wake_command_left", "state", "items"].map((t) =>
-			rows(w, `SELECT * FROM ${t} ORDER BY 1, 2`),
-		),
+		[
+			"outbox",
+			"held_wakes",
+			"wake_command",
+			"wake_command_result",
+			"wake_command_left",
+			"wake_item_claims",
+			"state",
+			"items",
+		].map((t) => rows(w, `SELECT * FROM ${t} ORDER BY 1, 2`)),
 	);
 
 const telemetry = (w: World) =>
@@ -76,6 +83,7 @@ describe("the daemon refuses a start whose freshContext does not match what is i
 			w.store.wakes.enqueue({ deliveryId: "tried", message: "text of tried", queuedAt: 1, kind: "needs_input" });
 			w.store.wakes.beginAttempt(w.store.wakes.find("tried")?.id as number, 2);
 			const before = disk(w);
+			const obsBefore = telemetry(w);
 			const r = await refused(w, "every-wake");
 			expect(r.code).toBe(6);
 			expect(r.err).toContain("will not start with freshContext on");
@@ -83,6 +91,7 @@ describe("the daemon refuses a start whose freshContext does not match what is i
 			expect(r.err).toContain("fresh-check on");
 			expect(r.said).toContain("will not start with freshContext on");
 			expect(disk(w)).toBe(before);
+			expect(telemetry(w)).toEqual(obsBefore);
 		},
 		TIMEOUT,
 	);

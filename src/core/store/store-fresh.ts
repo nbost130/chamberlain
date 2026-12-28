@@ -52,8 +52,8 @@ export interface FreshStore {
 	claimWebhook(deliveryId: string, items: string[], at: number): void;
 	/** Releases this attempt's claims after proof it sent nothing or while binding its accepted items. */
 	releaseWebhook(deliveryId: string, items: string[]): void;
-	/** Webhook claims waiting for a confirmed outcome, including across a restart. */
-	webhookClaims(): { item: string; wake: string }[];
+	/** Webhook claims waiting for a confirmed outcome, including across a restart. `at` is the attempt's: the items of one attempt share it. */
+	webhookClaims(): { item: string; wake: string; at: number }[];
 	/** Binds a landed command's news, exactly its `newsIds`, as one delivered row, in the caller's transaction. Throws when an item is not held. */
 	bindNews(c: WakeCommand, now: number): OutboxRow | undefined;
 	/** Records that the wake left the lane for the webhook: it is never given another command. Written BEFORE the webhook attempt is counted. */

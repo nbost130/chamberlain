@@ -178,7 +178,12 @@ async function runRealPostWebhook(lane: Lane, fail: "throw" | "http", target: st
 	});
 	expect(value).toBeDefined();
 	assertNoToken("production WakeResult", JSON.stringify(value));
-	expect(value).toEqual(fail === "http" ? { ok: false, status: 503 } : { ok: false, error: "network:ENOTFOUND" });
+	expect(value).toEqual({
+		ok: false,
+		...(fail === "http" ? { status: 503 } : { error: "network:ENOTFOUND" }),
+		unsent: true,
+		counted: true,
+	});
 	if (lane === "wake") {
 		const reopen = openStore(dbPath(state));
 		expect(reopen.wakes.find(`w-${fail}`)).toMatchObject({ status: "dead_letter", attempts: 1 });

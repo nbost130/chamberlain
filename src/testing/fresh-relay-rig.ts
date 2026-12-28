@@ -102,6 +102,7 @@ export function freshRig(o: { max?: number; policy?: FreshPolicy } = {}) {
 				if (!opts?.command) {
 					const p = plan.web.shift() ?? "ok";
 					if (p === "ok") truth.web.push({ id, text });
+					if (p === "refused") return { ok: false, status: 503, unsent: true, counted: true };
 					return { ok: p === "ok", ...(p === "ok" ? { status: 202 } : {}) };
 				}
 				return dispatch({ id, text, thread: opts.thread as string, seed: opts.command.seed }, kill);

@@ -8,7 +8,7 @@ import { useFreshRig } from "../../testing/fresh-lane-fixtures.ts";
 import type { FreshRig } from "../../testing/fresh-relay-rig.ts";
 import { checkFreshStart } from "./fresh-start.ts";
 
-const { make, drain } = useFreshRig();
+const { make, drain, alarmCount } = useFreshRig();
 
 test.each(["off", "every-wake"] as const)(
 	"held items survive webhook acceptance and a crash without being sent twice (initially %s)",
@@ -30,7 +30,8 @@ test.each(["off", "every-wake"] as const)(
 		await drain(r, 3);
 		expect(r.refusals).toEqual([]);
 		expect(r.row("next-wake")?.status).toBe("delivered");
-		expect(r.store.fresh.webhookClaims()).toEqual([{ item: "held-item", wake: "carrier" }]);
+		expect(r.store.fresh.webhookClaims()).toMatchObject([{ item: "held-item", wake: "carrier" }]);
+		expect(r.alerts.filter((k) => k.startsWith("wake-news-unconfirmed:carrier:"))).toHaveLength(1);
 		expect(r.truth.messages.some(({ text }) => text.includes("news text held-item"))).toBe(false);
 		expect(r.truth.web.filter(({ text }) => text.includes("news text held-item"))).toHaveLength(1);
 	},
@@ -54,6 +55,47 @@ test("cancelling after a lost RPC reply allows off without releasing its held it
 	expect(r.row("next-wake")?.status).toBe("delivered");
 	expect(r.truth.web.some(({ text }) => text.includes("news text held-item"))).toBe(false);
 	expect(r.truth.requests).toHaveLength(1);
+	// The switch came before any pass in the on mode could name the reserved item: the off relay does, once, across restarts.
+	r.restart();
+	await drain(r, 2);
+	expect(alarmCount(r, "wake-news-cancelled:carrier:1")).toBe(1);
+});
+
+describe.each(["off", "every-wake"] as const)("news in a webhook attempt nobody confirmed (%s)", (policy) => {
+	test.each(["delivered", "dead_letter", "cancelled"] as const)(
+		"stays reserved and is named in one alarm when its carrier ends %s, not while it is pending",
+		async (end) => {
+			const r = make({ policy, max: 2 });
+			r.world.noCommands = true;
+			r.hold("held-item");
+			r.enqueue("carrier");
+			r.plan.web.push("fail", end === "delivered" ? "ok" : "fail");
+			const named = () => r.alerts.filter((k) => k.startsWith("wake-news-unconfirmed:carrier:"));
+			await r.pass();
+			await r.pass();
+			expect(named()).toEqual([]);
+			if (end === "cancelled") r.cancel("carrier");
+			await drain(r, 3);
+			r.restart();
+			await drain(r, 2);
+			expect(r.row("carrier")?.status).toBe(end);
+			expect(named()).toHaveLength(1);
+			expect(r.store.wakes.held()).toEqual([]);
+			expect(r.truth.web.some(({ text }) => text.includes("news text held-item"))).toBe(false);
+		},
+	);
+
+	test("a refused attempt leaves nothing reserved and raises nothing", async () => {
+		const r = make({ policy });
+		r.world.noCommands = true;
+		r.hold("held-item");
+		r.enqueue("carrier");
+		r.plan.web.push("refused");
+		await drain(r, 3);
+		expect(r.store.wakes.isDelivered("held-item")).toBe(true);
+		expect(r.store.fresh.webhookClaims()).toEqual([]);
+		expect(r.alerts.filter((k) => k.startsWith("wake-news-"))).toEqual([]);
+	});
 });
 
 /** Everything the database holds that a start could change. */

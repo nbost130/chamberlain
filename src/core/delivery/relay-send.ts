@@ -81,7 +81,10 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 	const n = store.tx(() => {
 		if (!l.desk && cancelSettledReplay(store, row.id, r.clock())) return undefined;
 		const n = store.wakes.beginAttempt(row.id, r.clock(), expectGen);
-		if (n !== undefined && carried) store.fresh.claimWebhook(row.deliveryId, carried.members, r.clock());
+		if (n !== undefined && carried) {
+			store.fresh.claimWebhook(row.deliveryId, carried.members, r.clock());
+			r.claimsOpen = true;
+		}
 		crashPoint("attempt-begun");
 		return n;
 	});

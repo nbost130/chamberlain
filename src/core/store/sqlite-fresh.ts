@@ -138,9 +138,13 @@ export const makeFresh = (c: Db, claims: Claims): FreshStore => ({
 	webhookClaims: () =>
 		c
 			.all(
-				"SELECT item_delivery_id, wake_delivery_id FROM wake_item_claims WHERE rpc_command_id IS NULL ORDER BY claimed_at, item_delivery_id",
+				"SELECT item_delivery_id, wake_delivery_id, claimed_at FROM wake_item_claims WHERE rpc_command_id IS NULL ORDER BY claimed_at, item_delivery_id",
 			)
-			.map((r) => ({ item: r.item_delivery_id as string, wake: r.wake_delivery_id as string })),
+			.map((r) => ({
+				item: r.item_delivery_id as string,
+				wake: r.wake_delivery_id as string,
+				at: r.claimed_at as number,
+			})),
 	leave: (deliveryId, at) => {
 		c.run("INSERT OR IGNORE INTO wake_command_left (delivery_id, at) VALUES (?, ?)", deliveryId, at);
 	},

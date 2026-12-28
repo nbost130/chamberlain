@@ -15,7 +15,7 @@
  *   M2  the webhook never gets a wake with a command that has no result or landed;
  *   A1  one external alert per alarm key, whatever the restarts; a poison wake raises exactly one;
  *   F   at the end every wake is delivered, cancelled, or dead-lettered, and every news item is delivered, or claimed by the command of a wake that is
- *       dead-lettered or cancelled (a cancel names it in an alarm).
+ *       dead-lettered or cancelled (a cancel names it in an alarm, whatever the policy), or reserved by an unconfirmed webhook attempt (an alarm names it).
  *
  * Seeded. A failure names its seed, the step and the schedule so far: `FRESH_MODEL_SEED=<seed> FRESH_MODEL_SCHEDULES=1 bun test <this file>`.
  */
@@ -103,7 +103,9 @@ function check(r: FreshRig, m: Model, final: boolean): void {
 	}
 	const counts = new Map<string, number>();
 	// The lane's own alarms (the webhook path's preflight alarms repeat per outage, as they always did).
-	for (const k of r.alerts.filter((k) => /^wake-(crashing|rejected|unresolved|news-cancelled)/.test(k)))
+	for (const k of r.alerts.filter((k) =>
+		/^wake-(crashing|rejected|unresolved|news-cancelled|news-unconfirmed)/.test(k),
+	))
 		counts.set(k, (counts.get(k) ?? 0) + 1);
 	for (const [k, n] of counts) if (n > 1) throw new Error(`A1 the alert ${k} ran ${n} times`);
 	if (final) checkEnd(r, wakes, news);
@@ -134,14 +136,12 @@ function checkEnd(r: FreshRig, wakes: string[], news: string[]): void {
 			throw new Error(`F news ${n} is neither delivered nor kept for the operator`);
 	for (const c of r.store.fresh.unresolved()) {
 		const w = r.row(c.deliveryId)?.status;
-		if (
-			r.running() !== "off" &&
-			w === "cancelled" &&
-			c.newsIds.length &&
-			!r.alerts.includes(`wake-news-cancelled:${c.deliveryId}:${c.seq}`)
-		)
+		if (w === "cancelled" && c.newsIds.length && !r.alerts.includes(`wake-news-cancelled:${c.deliveryId}:${c.seq}`))
 			throw new Error(`F the cancel of ${c.deliveryId} named its news in no alarm`);
 	}
+	for (const { item, wake } of r.store.fresh.webhookClaims())
+		if (!r.alerts.some((k) => k.startsWith(`wake-news-unconfirmed:${wake}:`)))
+			throw new Error(`F ${item} is reserved by the ended webhook wake ${wake} and named in no alarm`);
 }
 
 /** What the schedules actually exercised: a model that never reaches a state proves nothing about it. */
@@ -162,6 +162,7 @@ const MUST_REACH = [
 	"alert:wake-crashing",
 	"alert:wake-rejected",
 	"alert:wake-news-cancelled",
+	"alert:wake-news-unconfirmed",
 	"status:delivered",
 	"status:dead_letter",
 	"status:cancelled",
@@ -198,6 +199,8 @@ async function schedule(seed: number): Promise<void> {
 			r.advance(16 * 60_000);
 			if (!r.store.wakes.rows("pending").length && !r.store.wakes.held().length) break;
 		}
+		// The pass after the last wake ends is the one that names what it left reserved.
+		await r.pass();
 		check(r, m, true);
 		tally(r);
 	} catch (e) {
@@ -246,7 +249,7 @@ function step(r: FreshRig, g: G, c: Model): void {
 	} else if (kind === "plan") {
 		const p = g.weighted(T3_PLANS);
 		r.plan.t3.push(p);
-		if (g.next() < 0.3) r.plan.web.push("fail");
+		if (g.next() < 0.3) r.plan.web.push(g.pick(["fail", "refused"] as const));
 		c.say(`t3 plan ${p}`);
 	} else if (kind === "advance") {
 		const by = g.pick([20_000, 40_000, 90_000, 5 * 60_000, 20 * 60_000]);

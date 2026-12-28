@@ -25,7 +25,6 @@
  * tries spends the budget. A wake in backoff is skipped (`notBefore`), so it never blocks the wakes behind it.
  */
 import { crashPoint } from "../crash.ts";
-import type { AlarmText } from "../messages.ts";
 import { freshStamp } from "../steward/rights-fresh.ts";
 import { invalidateRights } from "../steward/rights-sent.ts";
 import type { GenSnapshot } from "../steward/steward-gens.ts";
@@ -33,14 +32,13 @@ import type { WakeCommand } from "../store/store-fresh.ts";
 import type { OutboxRow } from "../store/store-wakes.ts";
 import { commandSeed, finalSendMessage } from "./deliver.ts";
 import { mayMint } from "./fresh-start.ts";
+import { raiseOnce, resolveAlarm, unresolvedKey } from "./relay-claims.ts";
 import { land } from "./relay-compose.ts";
 import { type Carried, type Ctx, type InlineRights, type Lane, raise } from "./relay-ctx.ts";
 import { type FreshStart, fitFresh, lastTryByWebhook } from "./relay-fresh.ts";
 import { freshAlarms } from "./relay-fresh-alarms.ts";
 import { ownText } from "./relay-prereq.ts";
 
-/** How long a command may wait unresolved, measured from its immutable `created_at`, before its alarm. */
-export const STUCK_MS = 15 * 60_000;
 /** The pause after a try T3 did not answer: 30 s, 1 m, 2 m, 5 m, then every 15 m. */
 const BACKOFF_MS = [30_000, 60_000, 120_000, 300_000, 900_000];
 
@@ -67,18 +65,7 @@ export type FreshLane = {
 	resume(l: Lane, row: OutboxRow, prerequisite: boolean): Promise<OutboxRow[] | undefined>;
 	/** The wake is composed and goes fresh: mint its command and try it. Undefined when it does not go fresh (it goes by the webhook as it always did). */
 	mint(a: MintArgs): Promise<OutboxRow[] | undefined>;
-	/** Once a pass, whatever the transport's readiness or any backoff: the alarms of commands that wait too long, and of news a cancel left claimed. */
-	scan(): void;
 };
-
-/** Raises an alarm once per episode: not while its item is open. Inside the caller's transaction, so the row commits with the state change that asked for it. */
-function raiseOnce(r: Ctx, key: string, a: AlarmText): void {
-	const open = r.store.items.get("alarm", key);
-	if (open && open.status !== "resolved") return;
-	raise(r, key, a);
-}
-const resolveAlarm = (r: Ctx, key: string): void => void r.store.items.resolve("alarm", key, r.clock());
-const unresolvedKey = (c: WakeCommand) => `wake-unresolved:${c.deliveryId}:${c.seq}`;
 
 /** A wake that ends here: poison when its last command has no result (stays claimed), or rejected every time (released). Inside the caller's transaction. */
 function deadLetter(r: Ctx, row: OutboxRow, open: WakeCommand | undefined): void {
@@ -286,22 +273,6 @@ async function mint(r: Ctx, lane: FreshLane, a: MintArgs): Promise<OutboxRow[] |
 	return [...a.before, ...(await attempt(r, { lane, l, row, cmd: persisted, n }))];
 }
 
-/** The alarms of one unresolved command, by what became of its wake. A poison or rejected wake raised its own when it was dead-lettered. */
-function scanOne(r: Ctx, c: WakeCommand): void {
-	const w = r.store.wakes.find(c.deliveryId);
-	if (w?.status === "pending") {
-		if (r.clock() - c.createdAt < STUCK_MS) return;
-		r.store.tx(() => raiseOnce(r, unresolvedKey(c), freshAlarms.unresolved(c.deliveryId, c.seq, STUCK_MS / 60_000)));
-	} else if (w?.status !== "dead_letter") {
-		r.store.tx(() => {
-			resolveAlarm(r, unresolvedKey(c));
-			if (!c.newsIds.length) return;
-			const key = `wake-news-cancelled:${c.deliveryId}:${c.seq}`;
-			raiseOnce(r, key, freshAlarms.newsCancelled(c.deliveryId, c.seq, c.newsIds));
-		});
-	}
-}
-
 function createLane(r: Ctx): FreshLane {
 	const lane: FreshLane = {
 		fails: new Map(),
@@ -313,19 +284,19 @@ function createLane(r: Ctx): FreshLane {
 			if (!out) leave(r, a.row);
 			return out;
 		},
-		scan: () => {
-			for (const c of r.store.fresh.unresolved()) scanOne(r, c);
-		},
 	};
 	return lane;
 }
 
 /**
- * Every relay filters claimed items, including when freshContext is off. Only the on modes create the RPC lane.
+ * Every relay filters claimed items and names the ones a wake left reserved (relay-claims.ts), including when freshContext is off. Only the on modes
+ * create the RPC lane.
  */
 export function withFresh(r: Ctx): Ctx {
 	const cfg = r.d.freshContext;
-	r.store.fresh.claimNews();
+	const { fresh } = r.store;
+	fresh.claimNews();
+	r.claimsOpen = fresh.unresolved().length + fresh.webhookClaims().length > 0;
 	if (!cfg || cfg.policy === "off") return r;
 	r.fresh = createLane(r);
 	return r;

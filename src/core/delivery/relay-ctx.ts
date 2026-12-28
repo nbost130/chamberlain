@@ -197,6 +197,8 @@ export type Ctx = {
 	freshnessWaits: Map<number, number>;
 	/** The fresh-context lane (relay-fresh-lane.ts): absent while `freshContext` is off and nothing is unresolved, which is the whole of the off path. */
 	fresh?: FreshLane;
+	/** Something may be reserved or unanswered, so a pass looks for alarms to raise (relay-claims.ts). False leaves the off path reading no fresh table. */
+	claimsOpen: boolean;
 	/** The one POST of a row to its lane's transport. Optional target pins the generation snapshot's wake URL (B1). */
 	post: (l: Lane, row: OutboxRow, send?: PostOptions) => Promise<WakeResult>;
 	run: {

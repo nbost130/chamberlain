@@ -101,7 +101,7 @@ test("a sibling wake cannot carry a dismissal whose first POST still owes its de
 	expect(store.wakes.find("thread:second")?.status).toBe("delivered");
 	expect(r.posts[1]?.message).not.toContain(notice);
 	expect(store.wakes.held(null)).toEqual([]);
-	expect(store.fresh.webhookClaims()).toEqual([{ item: deliveryId, wake: "thread:first" }]);
+	expect(store.fresh.webhookClaims()).toMatchObject([{ item: deliveryId, wake: "thread:first" }]);
 
 	fail = false;
 	await relay.pass();

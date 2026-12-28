@@ -9,7 +9,7 @@
  * directory; from another machine run it there over ssh.
  * Prints the delivery id. Exits 0 held, or the same note was sent before and is held, pending or delivered; 2 usage or a malformed note; 3 no
  * live daemon here (or a database from a newer Chamberlain); 4 a state directory that is not private; 5 the same note was sent before and
- * given up (cancelled, or dead-lettered) without a confirmed delivery, and is not sent again under this id.
+ * given up (cancelled, or dead-lettered) without a confirmed delivery, or rode in an attempt nobody confirmed, and is not sent again under this id.
  */
 import { parseArgs } from "node:util";
 import { selfCommand } from "./core/config/config.ts";
@@ -46,6 +46,10 @@ export function givenUpText(
 		? `note: ${deliveryId} was sent before and dead-lettered${inWake}: it was not confirmed delivered, and nothing sends it again on its own. ${look} If it did not, run \`${wakes} retry ${carrier}\` (it refuses a wake too large to send), or send the report with t3_thread_send.`
 		: `note: ${deliveryId} was sent before and cancelled${inWake}: it was not confirmed delivered, and nothing sends it again under this id. ${look} If it did not, send the report with t3_thread_send, or reword it so it is a new note.`;
 }
+
+/** Pure: what a repeated note says when the wake it rode in ended and nothing confirmed that attempt: the wake's own outcome does not answer for the note. */
+export const unconfirmedText = (deliveryId: string, state: NoteState, carrier: string): string =>
+	`note: ${deliveryId} was sent before, in an attempt of the wake ${carrier} that was never confirmed (that wake is ${state}). Nothing sends the note again. Look at the Steward's thread first: it may have arrived. If it did not, send the report with t3_thread_send, or reword it so it is a new note.`;
 
 const USAGE = "usage: note --from <thread title> [--thread <thread id>] [--server <name>] '<text>' | -";
 
@@ -91,6 +95,11 @@ export async function main(argv: string[] = process.argv.slice(2)) {
 		}
 		if (r.status === "held") {
 			console.log(`${r.deliveryId} held for the Steward: it goes when the Steward is idle, or in its next digest`);
+			return;
+		}
+		if (r.unconfirmed) {
+			console.error(unconfirmedText(r.deliveryId, r.state, r.carrier ?? r.deliveryId));
+			process.exitCode = EXIT_GIVEN_UP;
 			return;
 		}
 		if (noteGivenUp(r.state)) {

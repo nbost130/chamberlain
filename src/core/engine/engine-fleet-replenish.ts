@@ -44,7 +44,10 @@ export type FleetReplenishDeps = {
 
 const isFleetLowId = (id: string) => id.startsWith("fleet-low:");
 
-/** True when a fleet-replenish wake is already held, pending (solo or inside a digest), or claimed by an unresolved fresh command. */
+/**
+ * True when a fleet-replenish wake is already held, pending (solo or inside a digest), claimed by an unresolved fresh command, or reserved by a webhook
+ * attempt of a wake that is still pending. A reservation outlives its wake when nobody confirmed the attempt, so an ended wake's is not in flight.
+ */
 function hasInFlightWake(store: Store): boolean {
 	if (store.wakes.held(null).some((h) => h.kind === FLEET_REPLENISH_KIND)) return true;
 	if (
@@ -53,7 +56,8 @@ function hasInFlightWake(store: Store): boolean {
 			.some((r) => r.kind === FLEET_REPLENISH_KIND || r.members.some((m) => m.kind === FLEET_REPLENISH_KIND))
 	)
 		return true;
-	return store.fresh.unresolved().some((c) => isFleetLowId(c.deliveryId) || c.newsIds.some(isFleetLowId));
+	if (store.fresh.unresolved().some((c) => isFleetLowId(c.deliveryId) || c.newsIds.some(isFleetLowId))) return true;
+	return store.fresh.webhookClaims().some((c) => isFleetLowId(c.item) && store.wakes.status(c.wake) === "pending");
 }
 
 function readLastWakeAt(store: Store): number | undefined {
