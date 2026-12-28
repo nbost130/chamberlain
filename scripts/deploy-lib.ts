@@ -1,7 +1,7 @@
 /**
  * The pieces of the live install's deployer (scripts/auto-deploy.ts, #255): what it is told, the host it acts on, the CI gate, the
- * ledger backup and the state that keeps a refused commit from alerting on every tick. Every effect goes through `Host`, so the
- * tests drive the whole deploy against stand-ins for git, systemctl, the GitHub API and the page.
+ * ledger backup and the state that keeps a refused commit from alerting on every tick and lets a run that died mid-deploy be recovered.
+ * Every effect on git, systemd, GitHub and the page goes through `Host`, so the tests drive the whole deploy against stand-ins.
  */
 import { Database } from "bun:sqlite";
 import {
@@ -16,13 +16,14 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { FlockBusyError, holdFlock } from "../src/core/flock.ts";
 
 /** What one run is told: the checkout, the branch it follows, the units in start order, the page to probe and the ledger. */
 export type Opts = {
 	checkout: string;
 	branch: string;
 	units: string[];
-	page?: string;
+	page: string;
 	db: string;
 	keep: number;
 	settleMs: number;
@@ -82,15 +83,33 @@ export function githubRepo(url: string): string | undefined {
 	return /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1];
 }
 
-/** The CI gate on one commit: green when every check run finished as success, skipped or neutral; waiting while any runs or none is reported yet. */
+type CheckRun = { name: string; status: string; conclusion: string | null };
+/** Every check run on `sha`, page by page; undefined unless GitHub answered every page and the count adds up to its total. */
+async function allCheckRuns(host: Host, repo: string, sha: string): Promise<{ runs?: CheckRun[]; why: string }> {
+	const runs: CheckRun[] = [];
+	for (let page = 1; page <= 10; page++) {
+		const r = await host.getJson(
+			`https://api.github.com/repos/${repo}/commits/${sha}/check-runs?per_page=100&page=${page}`,
+		);
+		const j = r.json as { total_count?: number; check_runs?: CheckRun[] } | undefined;
+		if (r.status !== 200 || !Array.isArray(j?.check_runs) || typeof j.total_count !== "number")
+			return { why: `GitHub answered ${r.status} for the check runs${r.error ? ` (${r.error})` : ""}` };
+		runs.push(...j.check_runs);
+		if (runs.length >= j.total_count) return { runs, why: "" };
+		if (!j.check_runs.length) break;
+	}
+	return { why: `GitHub listed ${runs.length} check runs of a larger total` };
+}
+
+/**
+ * The CI gate on one commit: green when every check run finished as success, skipped or neutral; waiting while any runs, none is reported
+ * yet, or the list cannot be read whole. GitHub's default filter lists the latest run of each check, so a check re-run to green counts green.
+ */
 export type Gate = { state: "green" } | { state: "waiting"; why: string } | { state: "red"; why: string };
 const PASSING = new Set(["success", "skipped", "neutral"]);
 export async function ciGate(host: Host, repo: string, sha: string): Promise<Gate> {
-	const r = await host.getJson(`https://api.github.com/repos/${repo}/commits/${sha}/check-runs?per_page=100`);
-	const runs = (r.json as { check_runs?: { name: string; status: string; conclusion: string | null }[] } | undefined)
-		?.check_runs;
-	if (r.status !== 200 || !Array.isArray(runs))
-		return { state: "waiting", why: `GitHub answered ${r.status} for the check runs${r.error ? ` (${r.error})` : ""}` };
+	const { runs, why } = await allCheckRuns(host, repo, sha);
+	if (!runs) return { state: "waiting", why };
 	if (!runs.length) return { state: "waiting", why: "no check run is reported yet" };
 	const failed = runs.find((c) => c.status === "completed" && !PASSING.has(c.conclusion ?? ""));
 	if (failed) return { state: "red", why: `check "${failed.name}" ended ${failed.conclusion}` };
@@ -98,13 +117,15 @@ export async function ciGate(host: Host, repo: string, sha: string): Promise<Gat
 	return running ? { state: "waiting", why: `check "${running.name}" is ${running.status}` } : { state: "green" };
 }
 
-/** What the deployer remembers between runs, beside the ledger: the commit it last deployed and the ones it refused (each alerted once). */
-export type State = { deployed?: string; refused: Record<string, string> };
+/** A deploy under way, written before any unit stops, so a run that dies mid-deploy is recovered by the next one. */
+export type Attempt = { from: string; to: string; backup?: string; migrationBefore: number; install: boolean };
+/** What the deployer remembers between runs, beside the ledger: the commit it last deployed, the ones it refused, and a deploy under way. */
+export type State = { deployed?: string; refused: Record<string, string>; attempt?: Attempt };
 const statePath = (o: Opts) => join(dirname(o.db), "auto-deploy.json");
 export function readState(o: Opts): State {
 	if (!existsSync(statePath(o))) return { refused: {} };
 	const s = JSON.parse(readFileSync(statePath(o), "utf8")) as Partial<State>;
-	return { deployed: s.deployed, refused: s.refused ?? {} };
+	return { deployed: s.deployed, refused: s.refused ?? {}, attempt: s.attempt };
 }
 export function writeState(o: Opts, s: State): void {
 	const p = statePath(o);
@@ -112,29 +133,16 @@ export function writeState(o: Opts, s: State): void {
 	renameSync(`${p}.tmp`, p);
 }
 
-/** One run at a time: the lock holds the pid of the run that took it, and a lock whose process is gone is taken over. */
+/** One run at a time: a kernel flock on a lock file beside the ledger, gone however its holder dies. Undefined while another run holds it. */
 export function takeLock(o: Opts): (() => void) | undefined {
 	const p = join(dirname(o.db), "auto-deploy.lock");
-	for (let tries = 0; tries < 2; tries++) {
-		if (!existsSync(p)) {
-			const fd = openSync(p, "wx", 0o600);
-			writeFileSync(fd, String(process.pid));
-			closeSync(fd);
-			return () => rmSync(p, { force: true });
-		}
-		if (alive(Number(readFileSync(p, "utf8")))) return undefined;
-		rmSync(p, { force: true });
-	}
-	return undefined;
-}
-function alive(pid: number): boolean {
-	if (!Number.isInteger(pid) || pid <= 0) return false;
+	closeSync(openSync(p, "a", 0o600));
 	try {
-		process.kill(pid, 0);
-		return true;
+		const lock = holdFlock(p, { waitMs: 0 });
+		return () => lock.release();
 	} catch (e) {
-		// ESRCH: no such process, so the lock is stale. EPERM: it exists under another user, so it is alive.
-		return (e as { code?: string }).code === "EPERM";
+		if (e instanceof FlockBusyError) return undefined;
+		throw e;
 	}
 }
 
@@ -150,7 +158,7 @@ export function migrationVersion(db: string): number {
 	}
 }
 
-/** A whole, consistent copy of the ledger (VACUUM INTO: no -wal or -shm beside it); only the newest `keep` copies are kept. */
+/** A whole, consistent copy of the ledger (VACUUM INTO: no -wal or -shm beside it). This copy is always kept, with the newest others up to `keep`. */
 export function backupLedger(o: Opts, stamp: string): string | undefined {
 	if (!existsSync(o.db)) return undefined;
 	const dir = join(dirname(o.db), "backup-pre-deploy");
@@ -162,17 +170,28 @@ export function backupLedger(o: Opts, stamp: string): string | undefined {
 	} finally {
 		d.close();
 	}
-	const all = readdirSync(dir)
-		.filter((f) => f.endsWith(".db"))
+	const others = readdirSync(dir)
+		.filter((f) => f.endsWith(".db") && join(dir, f) !== to)
 		.sort();
-	for (const f of all.slice(0, Math.max(0, all.length - o.keep))) rmSync(join(dir, f), { force: true });
+	for (const f of others.slice(0, Math.max(0, others.length - (o.keep - 1)))) rmSync(join(dir, f), { force: true });
 	return to;
 }
 
-/** Puts the backup back as the ledger. The migrated file and its -wal and -shm are moved aside to `aside`, never deleted. */
+/**
+ * Puts the backup back as the ledger, with both units stopped (the caller's job: no connection may hold the file). The backup is read first,
+ * so a missing one throws before anything moves; the migrated file and its -wal and -shm are moved to `aside`, never deleted.
+ */
 export function restoreLedger(o: Opts, backup: string, aside: string): void {
+	const copy = readFileSync(backup);
 	mkdirSync(aside, { recursive: true, mode: 0o700 });
 	for (const ext of ["", "-wal", "-shm"])
 		if (existsSync(`${o.db}${ext}`)) renameSync(`${o.db}${ext}`, join(aside, `chamberlain.db${ext}`));
-	writeFileSync(o.db, readFileSync(backup), { mode: 0o600 });
+	writeFileSync(o.db, copy, { mode: 0o600 });
 }
+
+/** The versioned-file schema (src/core/store/schema.ts) a commit's build writes, or undefined if that commit has no such file. */
+export const SCHEMA_FILE = "src/core/store/schema.ts";
+export const schemaVersionIn = (source: string): number | undefined => {
+	const m = /export const SCHEMA_VERSION = (\d+);/.exec(source);
+	return m ? Number(m[1]) : undefined;
+};

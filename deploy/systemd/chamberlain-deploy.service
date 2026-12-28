@@ -1,20 +1,25 @@
-# Deploys this source install when its branch moves (docs/auto-deploy.md). An EXAMPLE: edit the paths and the page address, then
+# Deploys this source install when its branch moves (docs/auto-deploy.md). An EXAMPLE: copy it first, then change the INSTALLED copy,
+# never this tracked file (an edit here is a local change in the checkout, and the deployer refuses to deploy over local changes):
 #   cp deploy/systemd/chamberlain-deploy.service deploy/systemd/chamberlain-deploy.timer ~/.config/systemd/user/
+#   systemctl --user edit chamberlain-deploy.service   (a drop-in: WorkingDirectory, OnFailure)
 #   systemctl --user daemon-reload && systemctl --user enable --now chamberlain-deploy.timer
 # Turn it off: systemctl --user disable --now chamberlain-deploy.timer
-# Run it once by hand, changing nothing: bun scripts/auto-deploy.ts --dry-run   (from the checkout below)
+# Run it once by hand: bun scripts/auto-deploy.ts --dry-run   (from the checkout below; it fetches, and changes nothing else)
 [Unit]
 Description=Chamberlain: deploy this install when its branch moves (green CI only; an unhealthy deploy rolls back)
-# Exit 1 is a refused commit, a rollback or a failure, reported once per commit: point it at your alert, for example
+# Exit 1 is a refused commit, a rollback or a failure, reported once per commit. Point it at your alert before enabling the timer, or a
+# refusal is seen only in the journal, for example:
 #   OnFailure=alert-on-failure@%n.service
 
 [Service]
 Type=oneshot
 # The checkout chamberlain.service and chamberlain-web.service run from: the deployer moves it and restarts them.
 WorkingDirectory=%h/chamberlain
-# --page is where the page listens ("web" in config.json); a 401 there means it is serving. Without --page only the units are checked.
-ExecStart=%h/.bun/bin/bun scripts/auto-deploy.ts --page http://127.0.0.1:3790/api/queue
+# The page probed after a deploy is /api/queue at config.json's "web" address (a 401 there means it is serving); --page overrides it.
+ExecStart=%h/.bun/bin/bun scripts/auto-deploy.ts
 Environment=HOME=%h
+# A user unit's PATH may lack bun, which the deployer runs for `bun install` when the lockfile changes.
+Environment=PATH=%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
 # For CHAMBERLAIN_STATE, if you moved the state directory: the ledger backed up before each deploy is chamberlain.db there.
 EnvironmentFile=-%h/.config/chamberlain/daemon.env
 # Two settles, a restart of each unit and, on a lockfile change, a bun install; a rollback doubles it.

@@ -6,6 +6,7 @@ Description=Chamberlain: look for a new commit to deploy every two minutes
 [Timer]
 OnBootSec=2min
 OnUnitInactiveSec=2min
+AccuracySec=10s
 
 [Install]
 WantedBy=timers.target
