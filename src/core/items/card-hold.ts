@@ -2,9 +2,8 @@
  * The daemon's hold for a card only the operator can clear: a command approval, a secret request, a machine-link request.
  * Nothing that waits on the operator is held without a decision-queue question, so before it holds a card the engine
  * files a question that POINTS to the card (a pointer item): the operator answers on the card in its own thread, and the
- * question and the hold both close when the card leaves the thread. No answering path is built here, and nothing of the
- * card's content travels: the question carries the thread, the server, the card's kind and the adapter's one-line label,
- * never a value, a command's output, or the card's questions and options. A secret card's question is itself `secret`, so
+ * question and the hold both close when the card leaves the thread. The question carries the thread, the server, the
+ * card's kind and, for T3 approvals, a risk assessment based on the request. A secret card's question is itself `secret`, so
  * it is never posted and the page shows it only as a link to its thread.
  *
  * One question per card: `cardRequest` on the question is the card's request ID, and an open question or hold for the same
@@ -28,6 +27,7 @@
  * by hand (`closeCardByHand`, `afk.ts close-card`). Nothing closes such a card on its own.
  */
 
+import { assessCommand } from "../../risk/command.ts";
 import type { WaitingItem, WaitKind } from "../adapter/adapter-waiting.ts";
 import { ledgerEvents } from "../obs/ledger.ts";
 import { appendHeld, type CardRef, closeHeldForCard, closeHeldWhere, heldOpen } from "../ops/afk-held.ts";
@@ -44,11 +44,12 @@ export type CardWait = {
 	requestId: string;
 	type: WaitKind;
 	label: string;
+	commandAssessment?: WaitingItem["commandAssessment"];
 };
 
 /** Pure: the fields of a waiting item that may travel. Everything else on it (its questions and options) is dropped here. */
 export const cardWaitOf = (
-	w: Pick<WaitingItem, "type" | "requestId" | "label">,
+	w: Pick<WaitingItem, "type" | "requestId" | "label" | "commandAssessment">,
 	at: { thread: string; server: string; threadId: string },
 ): CardWait => ({
 	thread: at.thread,
@@ -57,6 +58,7 @@ export const cardWaitOf = (
 	requestId: w.requestId,
 	type: w.type,
 	label: w.label,
+	...(w.type === "approval_request" && w.commandAssessment ? { commandAssessment: w.commandAssessment } : {}),
 });
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -88,6 +90,21 @@ const WHAT: Record<string, WaitWords> = {
 };
 const kindOf = (type: string) => WHAT[type] ?? APPROVAL_REQUEST;
 
+const COMMAND_POINTER_SUFFIX = ` waits on your ${APPROVAL_REQUEST.noun}`;
+export const isCommandPointer = (q: Pick<Question, "cardRequest" | "title">) =>
+	Boolean(q.cardRequest && q.title.endsWith(COMMAND_POINTER_SUFFIX));
+
+const asksLine = (words: WaitWords) => `- It asks for: ${words.asks}`;
+
+/** The old approval label could contain the command. Drop that suffix when showing a stored pointer. */
+export function commandPointerContext(context: string): string {
+	const prefix = asksLine(APPROVAL_REQUEST);
+	return context
+		.split("\n")
+		.map((line) => (line.startsWith(`${prefix}:`) ? prefix : line))
+		.join("\n");
+}
+
 /** Pure: the hold's one-line text: the card's kind and the adapter's label (a secret never carries the label). */
 const holdText = (w: Pick<CardWait, "type" | "label">) =>
 	secretSafeHoldWhat(w.type === "secret_request", kindOf(w.type).hold, w.label ? clip(flat(w.label), 100) : undefined);
@@ -103,7 +120,7 @@ export function cardQuestion(w: CardWait, id: string, createdAt: string): Questi
 		context: [
 			`- Thread: ${clip(flat(w.thread), 120)} (on ${flat(w.server)})`,
 			// A secret's card label never leaves its thread (view/wake/settled/brief redact the rest).
-			`- It asks for: ${k.asks}${!secret && w.label ? `: ${clip(flat(w.label), 100)}` : ""}`,
+			`${asksLine(k)}${!secret && w.label ? `: ${clip(flat(w.label), 100)}` : ""}`,
 			"- Act on the question card itself, in its thread. Answering here closes nothing; dismiss stops tracking this item and does not answer the card.",
 			...(secret ? ["- The value never goes through this queue."] : []),
 		].join("\n"),
@@ -115,6 +132,7 @@ export function cardQuestion(w: CardWait, id: string, createdAt: string): Questi
 		tag: k.tag,
 		...(secret ? { secret: true } : {}),
 		cardRequest: w.requestId,
+		...(w.type === "approval_request" ? (w.commandAssessment ?? assessCommand({})) : {}),
 		notSettled: "a pending card is a live request, not a settled question",
 		createdAt,
 	};
@@ -125,6 +143,14 @@ export function questionForCard(store: Store, server: string, requestId: string)
 	for (const q of questionStates(store).values())
 		if (q.status === "open" && q.cardRequest === requestId && q.server === server) return q.id;
 	return undefined;
+}
+
+function refreshCommandAssessment(store: Store, item: string, w: CardWait): void {
+	if (w.type !== "approval_request" || !w.commandAssessment) return;
+	const { risk, recommendation } = w.commandAssessment;
+	const current = store.items.get(QUEUE, item)?.payload;
+	if (!Bun.deepEquals(current?.risk, risk) || !Bun.deepEquals(current?.recommendation, recommendation))
+		store.items.patch(QUEUE, item, { risk, recommendation });
 }
 
 /**
@@ -145,7 +171,7 @@ export function holdCard(
 			question = cardQuestion(w, newId(), now.toISOString());
 			askQuestion(store, question, now.getTime());
 			item = question.id;
-		}
+		} else refreshCommandAssessment(store, item, w);
 		if (heldOpen(store).some((h) => sameCard(cardRefOf(h), w)))
 			return { item, ...(question ? { question } : {}), filed: Boolean(question), held: false };
 		// The sequence value the hold is written with: only a read started with a greater value may close it.

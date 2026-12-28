@@ -46,7 +46,7 @@ describe("readCards: per card item, never all or nothing; only a terminal status
 	test("a non-terminal status is not resolved: waiting lists the card, the others list it nowhere", () => {
 		expect(readCards([approval], "th-1")).toEqual({
 			ok: true,
-			cards: [{ type: "approval_request", requestId: "a1", label: "deploy", questions: [] }],
+			cards: [expect.objectContaining({ type: "approval_request", requestId: "a1", label: "", questions: [] })],
 			resolved: [],
 			ignored: [],
 		});

@@ -35,7 +35,7 @@ const at = (k: number, n: number, r: number): Point => ({
 const points = (ps: Point[]) => ps.map((p) => `${p.x},${p.y}`).join(" ");
 
 /** Pure: the geometry for these axes, in the order given (the first straight up, then clockwise). */
-export function radarGeometry(axes: readonly { key: RiskDimension; level: RiskLevel }[]): RadarGeometry {
+export function radarGeometry(axes: readonly { key: RiskDimension; level: RiskLevel | "unknown" }[]): RadarGeometry {
 	const n = axes.length || 1;
 	const spokes = axes.map(({ key }, k): Spoke => {
 		const cos = Math.cos(angle(k, n));
@@ -43,13 +43,15 @@ export function radarGeometry(axes: readonly { key: RiskDimension; level: RiskLe
 		const anchor = Math.abs(cos) < 0.3 ? "middle" : cos > 0 ? "start" : "end";
 		return { key, end: at(k, n, R), label: { x: l.x, y: round(l.y + 4), anchor, text: RISK_WORDS[key].short } };
 	});
-	const dots = axes.map(({ key, level }, k) => ({ key, level, ...at(k, n, REACH[level]) }));
+	const dots = axes.flatMap(({ key, level }, k) =>
+		level === "unknown" ? [] : [{ key, level, ...at(k, n, REACH[level]) }],
+	);
 	return {
 		viewBox: RADAR_VIEWBOX,
 		center: { x: CX, y: CY },
 		rings: [1, 2, 3].map((s) => points(axes.map((_, k) => at(k, n, (R * s) / 3)))),
 		spokes,
-		shape: points(dots),
+		shape: dots.length === n ? points(dots) : "",
 		dots,
 	};
 }

@@ -103,14 +103,14 @@ describe("never reroutes, never takes the item off the owner's queue", () => {
 			expect(batchable(state(item("Q-st2", { kind, recommended: 0, risk: RISK_LOW })))).toBe(batchable(plain));
 		}
 	});
-	test("only the ask, the urgency rule, the ranking and the page's view read a declaration (the brief takes only the level words): nothing that routes or lets the Steward decide", () => {
+	test("risk stays in filing, ranking and display, with native assessments built at the card boundary", () => {
 		const root = join(import.meta.dir, "../..");
 		const importers = (pattern: RegExp) =>
 			sources(root)
 				.map((f) => relative(root, f))
 				.filter((f) => !f.startsWith("risk/") && pattern.test(readFileSync(join(root, f), "utf8")))
 				.sort();
-		expect(importers(/from "[^"]*\/risk\/[^"]*"/)).toEqual(
+		expect(importers(/from "[^"]*\/risk\/(?!command\.ts")[^"]*"/)).toEqual(
 			[
 				"core/items/questions-wake.ts",
 				"core/items/questions.ts",
@@ -120,6 +120,13 @@ describe("never reroutes, never takes the item off the owner's queue", () => {
 				"web/app-ctx.ts",
 			].sort(),
 		);
+		expect(importers(/from "[^"]*\/risk\/command\.ts"/)).toEqual([
+			"adapters/t3/projection.ts",
+			"adapters/t3/wait-cards.ts",
+			"core/adapter/adapter-waiting.ts",
+			"core/items/card-hold.ts",
+			"web/app-ctx.ts",
+		]);
 		expect(importers(/from "[^"]*items\/risk\.ts"|from "\.\/risk\.ts"/)).toEqual(["ask-parse.ts"]);
 		expect(readFileSync(join(root, "core/steward/brief.ts"), "utf8")).toContain(
 			'import { riskLegend } from "../../risk/index.ts";',

@@ -6,7 +6,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { type Recommendation, type RiskDeclaration, riskFlag } from "../../risk/index.ts";
+import { type Recommendation, type RiskAssessment, riskFlag } from "../../risk/index.ts";
 import { ledgerEvents } from "../obs/ledger.ts";
 import type { RulingScope } from "../ops/rulings-scope.ts";
 import type { ClaimRecord, EvidenceRow, Item, RelayRecord, Store } from "../store/store.ts";
@@ -55,7 +55,7 @@ export type Question = {
 	 * The seven-dimension risk declaration an approval carries (./risk.ts). Never summed into one score; a declaration that crosses the
 	 * flag rule makes the item always urgent and sorts it first in its kind. A revision of the item replaces it with the payload.
 	 */
-	risk?: RiskDeclaration;
+	risk?: RiskAssessment;
 	/** What the asker recommends: approve, reject or modify (with what to change), and why. Required when `risk` is flagged. */
 	recommendation?: Recommendation;
 	/** A secret is answered in its own thread, never on the page. */

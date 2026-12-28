@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import type { WaitingCard } from "../../core/adapter/adapter-waiting.ts";
 import { OPERATOR_ONLY_KINDS } from "../../core/decide/decide.ts";
 import { tagIn } from "../../core/items/questions.ts";
+import { assessCommand } from "../../risk/command.ts";
 import { normalizeWaitKind } from "./state.ts";
 
 type Question = {
@@ -177,6 +178,7 @@ export function approvalCard(scope: CardScope, i: TurnItem): MirrorCard | undefi
 			[one(i.requestKind), one(i.reason), i.appName ? `(${one(i.appName)})` : ""].filter(Boolean).join(" · ") ||
 			"Approval",
 		command,
+		commandAssessment: assessCommand(i),
 		options: why ? [] : [{ label: "Approve once" }, { label: "Decline" }],
 		answerable: !why,
 		...(why ? { why } : {}),
