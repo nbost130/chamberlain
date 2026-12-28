@@ -17,7 +17,7 @@ const S = {
 	snoozed: [], snoozedOpen: false, panel: {},
 	// Cards waiting in other threads, and the answer in progress on each: its pick, and the server's confirmation once one is asked for.
 	cards: [], cpick: {}, carm: {}, cbusy: {},
-	rulings: [], rfilter: "all", rsel: 0, rwording: {}, rscope: {},
+	rulings: [], rfilter: "all", rsel: 0, rwording: {}, rscope: {}, rfeedback: {}, rfeedbackOpen: {},
 	// The phone's item screen (#246): the More sheet, the note and the Steward-health line opened by hand, and the answer tapped in the dock and
 	// held for UNDO_MS before it is sent ({ id, choice, label, thread, at, timer }).
 	sheet: false, noteOpen: {}, healthOpen: false, pending: undefined,
@@ -893,7 +893,7 @@ function paintDraftCopies(r) {
 const rscopeChoices = (r) => [...new Set(["steward", ...(String(r.scope).startsWith("repo:") ? [r.scope] : []), "everywhere"])];
 const rstate = (r) => r.status === "retired" ? `<div class="state off">${esc(rretired(r))}</div>`
 	: r.expired ? `<div class="state warn">expired ${esc(r.expires)}</div>`
-	: r.status === "proposed" ? '<div class="state warn">proposed, not in force</div>' : r.confirmed ? '<div class="state">confirmed</div>' : '<div class="state warn">unconfirmed</div>';
+	: r.status === "proposed" ? (r.pendingFeedback ? '<div class="state warn">rewording requested</div>' : '<div class="state warn">proposed, not in force</div>') : r.confirmed ? '<div class="state">confirmed</div>' : '<div class="state warn">unconfirmed</div>';
 
 function renderRulings() {
 	const live = S.rulings.filter((r) => r.status !== "retired");
@@ -931,15 +931,26 @@ function rasideHtml(r) {
 	const copies = copyRows.map(rcopy);
 	const retiring = (r.willRetire ?? []).map(rcopy);
 	const canConfirm = !r.expired && (!r.confirmed || r.status === "proposed");
+	const canFeedback = r.status === "proposed" && !r.expired;
+	const fbOpen = canFeedback && Boolean(S.rfeedbackOpen[r.id]);
+	const fbText = S.rfeedback[r.id] ?? "";
+	const fbSent = canFeedback && r.pendingFeedback
+		? `<div class="rfeedback-sent"><span class="from">Rewording requested · waiting for the Steward</span><span class="rfeedback-note">“${esc(r.pendingFeedback.note)}”</span></div>`
+		: "";
+	const fbBox = fbOpen
+		? `<div class="stack rfeedback-box"><label for="rfeedback" class="from">Feedback for the Steward</label><textarea id="rfeedback" rows="3" placeholder="What should change in the wording?"${S.busy ? " disabled" : ""}>${esc(fbText)}</textarea><div class="btns"><button type="button" class="btn-blue" data-ract="feedback"${S.busy ? " disabled" : ""}>Send feedback</button><button type="button" class="btn-sm" data-ract="feedback-cancel"${S.busy ? " disabled" : ""}>Cancel</button></div></div>`
+		: "";
 	const btns = r.status === "retired" ? "" : `<div class="btns">
 		${r.expired ? "" : canConfirm ? '<button type="button" class="btn-green" data-ract="confirm">Confirm <span class="kbd">Enter</span></button>' : '<button type="button" class="btn-sm" data-ract="edit">Save wording <span class="kbd">Enter</span></button>'}
 		${canConfirm ? `<button type="button" class="btn-sm" id="rretire" data-ract="confirm-retire"${copies.length ? "" : " hidden"}>Confirm and retire ${esc(copyRows.map((x) => x.id).join(", "))}</button>` : ""}
+		${canFeedback && !fbOpen ? `<button type="button" class="btn-sm" data-ract="feedback-open">${r.pendingFeedback ? "Send more feedback" : "Ask for rewording"} <span class="kbd">F</span></button>` : ""}
 		<button type="button" class="btn-sm" data-ract="once">Only this once <span class="kbd">O</span></button>
 		<button type="button" class="btn-sm btn-red" data-ract="retire">Retire <span class="kbd">X</span></button></div>`;
 	return `<aside class="raside" aria-label="Selected ruling"><span class="status s-${label[1]}">${label[0]} · ${esc(r.id)}</span>
 		<div class="stack"><span class="from">${from}</span><span class="words">“${esc(r.words)}”</span></div>
 		<div class="stack"><label for="rw" class="from">${r.status === "retired" ? "What it decided" : "Wording I saved (edit before you confirm)"}</label>
 		<textarea id="rw" rows="4" ${r.status === "retired" ? "readonly" : ""}>${esc(wording)}</textarea></div>
+		${fbSent}${fbBox}
 		<div class="stack">${r.status === "retired" ? `<span class="from">Applied to ${esc(scopeLabel(r.scope ?? "steward"))}</span>` : `${scopeSelect("rscope", S.rscope[r.id] ?? r.scope ?? "steward", rscopeChoices(r))}${(S.rscope[r.id] ?? r.scope) !== (r.scope ?? "steward") ? ' <button type="button" class="btn-sm" data-ract="scope">Change scope</button>' : ""}`}</div>
 		${canConfirm ? `<div class="stack" id="rnarrow"${copies.length ? "" : " hidden"}><span class="from">Narrower copies still in force: ${esc(copies.join("; "))}</span></div>` : ""}${retiring.length ? `<div class="stack"><span class="from">Confirming retires: ${esc(retiring.join("; "))}</span></div>` : ""}
 		${r.status === "retired" && (r.retiredWhy || r.supersededBy) ? `<div class="stack"><span class="from">Why it left force: ${esc(rretired(r))}</span><span class="words">${esc(r.retiredWhy || "")}</span></div>` : ""}${rbound(r) ? `<div class="stack"><span class="from">Time-bound: ${esc(rbound(r))}</span></div>` : ""}
@@ -949,6 +960,42 @@ function rasideHtml(r) {
 async function rulingAct(action) {
 	const r = rvisible()[S.rsel];
 	if (!r || r.status === "retired") return;
+	if (action === "feedback-open") {
+		if (r.status !== "proposed" || r.expired) return;
+		S.rfeedbackOpen[r.id] = true;
+		render();
+		document.getElementById("rfeedback")?.focus();
+		return;
+	}
+	if (action === "feedback-cancel") {
+		delete S.rfeedbackOpen[r.id];
+		render();
+		return;
+	}
+	if (action === "feedback") {
+		if (r.status !== "proposed" || r.expired || busy()) return;
+		const note = (S.rfeedback[r.id] ?? "").trim();
+		if (!note) {
+			toast("Write what should change before sending feedback.", true);
+			document.getElementById("rfeedback")?.focus();
+			return;
+		}
+		const land = fly();
+		S.busy = true;
+		render();
+		try {
+			const draft = S.rwording[r.id];
+			await api(`/api/rulings/${encodeURIComponent(r.id)}/feedback`, { note, ...(draft !== undefined && draft.trim() !== r.decides ? { decides: draft } : {}) });
+			delete S.rfeedback[r.id];
+			delete S.rfeedbackOpen[r.id];
+			delete S.rwording[r.id];
+			toast(`Feedback on ${r.id} sent to the Steward.`);
+			S.busy = false;
+			land();
+			await load({ keep: true });
+		} catch (e) { S.busy = false; land(); failed(e); }
+		return;
+	}
 	if (action === "retire" && !confirm(`Retire ${r.id}? It stops being a standing ruling.`)) return;
 	try {
 		const scope = S.rscope[r.id];
@@ -1102,6 +1149,7 @@ app.addEventListener("input", (ev) => {
 	if (ev.target.id === "note" && i) S.note[i.id] = ev.target.value;
 	if (ev.target.id === "wording" && i) S.wording[i.id] = ev.target.value;
 	if (ev.target.id === "rw") { const r = rvisible()[S.rsel]; if (r) { S.rwording[r.id] = ev.target.value; paintDraftCopies(r); } }
+	if (ev.target.id === "rfeedback") { const r = rvisible()[S.rsel]; if (r) S.rfeedback[r.id] = ev.target.value; }
 });
 
 // A control that Enter or Space activates on its own: with one focused those keys are the control's, never the page's shortcut. (An <input>
@@ -1126,6 +1174,7 @@ document.addEventListener("keydown", (ev) => {
 	if (ev.key === "Escape" && typing) { el.blur(); return; }
 	if (ev.metaKey || ev.ctrlKey || ev.altKey) {
 		if (typing && el.id !== "snooze-custom" && ev.key === "Enter" && S.route !== "rulings") { ev.preventDefault(); answerCurrent(); }
+		if (typing && el.id === "rfeedback" && ev.key === "Enter" && S.route === "rulings") { ev.preventDefault(); rulingAct("feedback"); }
 		return;
 	}
 	if (typing) return;
@@ -1140,6 +1189,7 @@ document.addEventListener("keydown", (ev) => {
 		else if (k === "Enter") { const r = rvisible()[S.rsel]; if (r) rulingAct(!r.confirmed || r.status === "proposed" ? "confirm" : "edit"); }
 		else if (k === "o" || k === "O") rulingAct("once");
 		else if (k === "x" || k === "X") rulingAct("retire");
+		else if (k === "f" || k === "F") rulingAct("feedback-open");
 		else if (k === "e" || k === "E") { ev.preventDefault(); document.getElementById("rw")?.focus(); }
 		else return;
 		ev.preventDefault();

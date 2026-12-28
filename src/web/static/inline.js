@@ -942,7 +942,7 @@ count.textContent = items.length ? `${items.length} waiting` : "clear";
 				if (!live.length) { panes.Rulings.replaceChildren(el("div", "dq-empty", "No rulings in force.")); return; }
 				const ruling = (x) => {
 					const row = el("div", "dq-row");
-					const meta = `${x.id} · ${x.expired ? `expired ${x.expires}` : x.status === "in-force" ? (x.confirmed ? "in force" : "in force, unconfirmed") : "proposed"}${x.cited ? ` · cited ${x.cited}×` : ""}${x.scope && x.scope !== "steward" ? ` · applies to ${x.scope === "everywhere" ? "every agent" : x.scope.replace(/^repo:/, "")}` : ""}${x.untilClosed ? ` · until ${x.untilClosed} closes` : ""}`;
+					const meta = `${x.id} · ${x.expired ? `expired ${x.expires}` : x.status === "in-force" ? (x.confirmed ? "in force" : "in force, unconfirmed") : x.pendingFeedback ? "rewording requested" : "proposed"}${x.cited ? ` · cited ${x.cited}×` : ""}${x.scope && x.scope !== "steward" ? ` · applies to ${x.scope === "everywhere" ? "every agent" : x.scope.replace(/^repo:/, "")}` : ""}${x.untilClosed ? ` · until ${x.untilClosed} closes` : ""}`;
 					row.append(el("div", "dq-meta", meta), el("div", "dq-ctx", x.decides));
 					if (x.status === "proposed") { if (x.words) row.append(el("div", "dq-meta", `Your words: “${x.words}”`)); row.append(confirmLink(x.id)); }
 					return row;

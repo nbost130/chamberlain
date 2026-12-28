@@ -182,8 +182,12 @@ textarea { resize: vertical; border-radius: 8px; border: 1px solid var(--line); 
 .raside .btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .btn-green { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 8px; padding: 9px 14px; background: var(--green); color: var(--on-accent); font-weight: 600; font-size: 13px; }
 .btn-green .kbd { background: var(--kbd-on-green); border-color: var(--on-accent); color: var(--on-accent); }
+.btn-blue { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 8px; padding: 9px 14px; background: var(--blue); color: var(--on-accent); font-weight: 600; font-size: 13px; }
 .btn-sm { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--edge); border-radius: 8px; padding: 9px 14px; background: transparent; color: var(--text); font-size: 13px; }
 .btn-red { border-color: var(--red-edge); color: var(--red); }
+.rfeedback-sent { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--amber-edge); border-radius: 8px; background: var(--amber-panel); }
+.rfeedback-note { font-size: 13px; line-height: 1.45; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rfeedback-box { padding-top: 8px; border-top: 1px solid var(--line); }
 
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--raise); border: 1px solid var(--edge); color: var(--text); padding: 10px 16px; border-radius: 10px; font-size: 13px; max-width: calc(100vw - 32px); z-index: 10; box-shadow: 0 8px 24px var(--shadow); }
 .toast.err { border-color: var(--red-edge); color: var(--red); }

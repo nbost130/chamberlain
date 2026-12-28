@@ -2,6 +2,7 @@
 import { type Ruling, readRulings } from "../core/ops/rulings.ts";
 import { confirmRuling, editRuling, retireRuling, scopeRuling } from "../core/ops/rulings-change.ts";
 import { isExpired } from "../core/ops/rulings-expiry.ts";
+import { pendingFeedback, requestRulingFeedback } from "../core/ops/rulings-feedback.ts";
 import { citations } from "../core/ops/rulings-read.ts";
 import { narrowerInForce, supersedeTargets } from "../core/ops/rulings-supersede.ts";
 import type { Ctx } from "./app-ctx.ts";
@@ -22,11 +23,13 @@ export function rulingsView(ctx: Ctx) {
 	const nowMs = ctx.clock();
 	return list.map((r) => {
 		const pending = r.status === "proposed" || !r.confirmed;
+		const feedback = pendingFeedback(r);
 		return {
 			...r,
 			expired: r.status === "in-force" && isExpired(r, nowMs),
 			cited: cites.get(r.id)?.length ?? 0,
 			recent: (cites.get(r.id) ?? []).slice(0, 3),
+			...(feedback ? { pendingFeedback: feedback } : {}),
 			...(pending ? { narrower: narrowerInForce(list, r, nowMs).map(shownCopy) } : {}),
 			...(r.status !== "retired" && r.supersedes?.length
 				? { willRetire: supersedeTargets(list, r).map(shownCopy) }
@@ -104,7 +107,22 @@ function changeRuling(
 	return undefined;
 }
 
+function feedbackRoute(ctx: Ctx, id: string, body: Record<string, unknown>): Response {
+	if (typeof body.note !== "string") return fail(400, "feedback note must be text");
+	const draft = typeof body.decides === "string" ? body.decides : undefined;
+	try {
+		const { ruling, deliveryId } = requestRulingFeedback(ctx.d.store, id, { note: body.note, draft }, ctx.clock);
+		ctx.d.log("ruling-changed", { id, action: "feedback", key: "page" });
+		return json({ ok: true, ruling, deliveryId, wake: "queued" });
+	} catch (e) {
+		const message = String((e as Error).message);
+		const status = message.includes("already in force") || message.includes("is retired") ? 409 : 400;
+		return fail(status, message);
+	}
+}
+
 export function rulingRoute(ctx: Ctx, id: string, action: string, body: Record<string, unknown>): Response {
+	if (action === "feedback") return feedbackRoute(ctx, id, body);
 	const decides = typeof body.decides === "string" ? body.decides : undefined;
 	// A scope that is sent must be one: an empty or non-text scope never falls back to the one stored (a proposal's guess may be everywhere).
 	if (body.scope !== undefined && (typeof body.scope !== "string" || !body.scope.trim()))

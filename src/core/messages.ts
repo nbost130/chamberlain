@@ -186,6 +186,10 @@ export const answerWakeText = (itemId: string, body: string) =>
 export const dismissedWakeText = (itemId: string, body: string) =>
 	`[chamberlain] answer: ${Principal()} dismissed decision-queue item ${itemId} on the queue page. This is not an answer: it settles nothing. One wake carries each item; if this item ID reaches you twice, the second is a repeat:\n<<<\n${blockBody(body)}\n>>>`;
 
+/** The head of the wake that carries the principal's feedback asking the Steward to reword a proposed ruling. */
+export const rulingFeedbackWakeText = (rulingId: string, body: string) =>
+	`[chamberlain] ruling-feedback: ${Principal()} gave feedback on proposed ruling ${rulingId} on the rulings page and asked you to reword it. Update the proposal in place with \`${selfCommand("ruling")} reword ${rulingId} "<new wording>"\` (it stays proposed until they confirm it on the rulings page):\n<<<\n${blockBody(body)}\n>>>`;
+
 /**
  * The wake that carries one thread's note (note.ts). `where` names the sender's server and thread id, or is empty. The body keeps its lines;
  * any run of fence characters in it is dropped, so it cannot close the fence early.
