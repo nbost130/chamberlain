@@ -26,6 +26,8 @@ Changing the configured provider restores Decisions without reconfiguring unrela
 
 ## Criteria
 
+- [x] ISC-25 (#180): Native T3 command approvals and their held pointers show the same risk assessment in the queue. Missing evidence shows as unknown and flagged assessments carry a recommendation. The pointer carries no command text. Evidence is in `src/web/native-approval-risk.test.ts`.
+
 - [x] ISC-24 (#171): The Steward health reading describes the Steward session now running, and its format signal counts the last 20 graded replies across the thread’s recent sessions, so a fresh short session is not read as "No reply samples". Falsifier: a session that differs from the stored reading’s waits for the hourly check; the count skips earlier sessions, reaches past a compaction, or carries their context or rereads into the measured session; measuring early starts a second hand-off for a thread told within the hour; or the panel hides which session was measured and when it began. Evidence: `steward-health.earlier-sessions.test.ts`, `steward-health.fresh-session.test.ts`, `transcript.test.ts`, the engine tick in `engine-steward-context-sample.test.ts`, and `inline-view.session.test.ts`; six isolated mutations failed their tests.
 - [x] ISC-23: A Steward compaction verdict uses context measured after the reset. Falsifier: a request sampled in the compaction turn declares success or failure, or a fresh high reading fails to trigger handoff. Evidence: both incident measurements reproduced the false verdict before the fix, then cleared without a handoff after the next request reported the smaller context. A fresh above-limit reading still triggers handoff.
 

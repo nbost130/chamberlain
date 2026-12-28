@@ -41,9 +41,17 @@ describe("T3 waiting read: ok: true only for a projection in the expected shape 
 				{ type: "assistant_message", status: "completed" },
 			],
 		})).inspector.waiting("th-1");
-		expect(r).toEqual({
+		expect(r).toMatchObject({
 			ok: true,
-			cards: [{ type: "approval_request", requestId: "a1", label: "deploy", questions: [] }],
+			cards: [
+				{
+					type: "approval_request",
+					requestId: "a1",
+					label: "",
+					questions: [],
+					commandAssessment: { risk: { evidence: { level: "high" } } },
+				},
+			],
 			resolved: ["s1"],
 			ignored: [],
 		});

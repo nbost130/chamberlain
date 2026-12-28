@@ -200,8 +200,8 @@ export abstract class WatcherDrafts extends WatcherReads {
 	/**
 	 * The record half of a card hold: that the request was seen, the question that points to the card and the hold the operator will read are one
 	 * transaction (a crash between them would leave the request marked seen with nothing on the queue or held), and it joins the caller's
-	 * transaction when it has one. Only the card's kind, request ID and label travel (card-hold.ts); its questions and any value never do. Returns the
-	 * pointer question to post, which `postPointer` does outside the transaction.
+	 * transaction when it has one. The pointer takes the adapter's safe fields and any command assessment (card-hold.ts).
+	 * Returns the pointer question to post, which `postPointer` does outside the transaction.
 	 */
 	recordCardHold(live: ThreadState, i: WaitingItem): Question | undefined {
 		const { store } = this.core;

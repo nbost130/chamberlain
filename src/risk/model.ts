@@ -10,8 +10,9 @@ export const RISK_LEVELS = ["low", "medium", "high"] as const;
 export type RiskLevel = (typeof RISK_LEVELS)[number];
 export type RiskRating = { level: RiskLevel; why: string };
 export type RiskDeclaration = Record<RiskDimension, RiskRating>;
+export type RiskAssessment = Partial<Record<RiskDimension, { level: RiskLevel | "unknown"; why: string }>>;
 /** A declaration as storage may hold it: a record written by hand can be partial, so every reader takes this. */
-export type LooseDeclaration = Partial<Record<string, Partial<RiskRating>>> | undefined;
+export type LooseDeclaration = Partial<Record<string, Partial<NonNullable<RiskAssessment[RiskDimension]>>>> | undefined;
 
 /** What each dimension is called (and its short radar label), and what each of its levels means. The one place these words are written. */
 export const RISK_WORDS: Readonly<

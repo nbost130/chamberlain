@@ -8,6 +8,7 @@ export {
 	RISK_DIMENSIONS,
 	RISK_LEVELS,
 	RISK_WORDS,
+	type RiskAssessment,
 	type RiskDeclaration,
 	type RiskDimension,
 	type RiskLevel,
