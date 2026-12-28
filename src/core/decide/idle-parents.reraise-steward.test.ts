@@ -62,13 +62,13 @@ describe("A: re-raise after repeatHours on the same last message", () => {
 
 	test("a still-open idle finding notifies again after repeatHours (fails on NOTIFY_ONCE main)", async () => {
 		const store = memStore();
-		const b = rec("pilot-b", 90, PILOT_B, "omar");
+		const b = rec("pilot-b", 90, PILOT_B, "relay-host");
 		const first = await tick(store, [b], NOW);
 		expect(first.notified).toHaveLength(1);
 		expect(String(first.notified[0]!.payload.text)).toContain("[WAITING:");
 		expect((await tick(store, [b], NOW + 60_000)).notified).toEqual([]);
 		const later = NOW + repeatMsOf(CFG) + 1;
-		const bLater = rec("pilot-b", 90 + Math.floor(repeatMsOf(CFG) / 60_000), PILOT_B, "omar");
+		const bLater = rec("pilot-b", 90 + Math.floor(repeatMsOf(CFG) / 60_000), PILOT_B, "relay-host");
 		const second = await tick(store, [bLater], later);
 		expect(second.notified).toHaveLength(1);
 		expect(String(second.notified[0]!.payload.text)).toContain(`idle ${bLater.idleMinutes} min`);
@@ -76,11 +76,14 @@ describe("A: re-raise after repeatHours on the same last message", () => {
 	});
 
 	test("one pass lists B and C together (no wake storm)", () => {
-		const f = idleParentFindings(sel([rec("b", 400, PILOT_B, "omar"), rec("c", 380, PILOT_C, "omar")]), CFG);
+		const f = idleParentFindings(
+			sel([rec("b", 400, PILOT_B, "relay-host"), rec("c", 380, PILOT_C, "relay-host")]),
+			CFG,
+		);
 		expect(f).toHaveLength(2);
 		expect(f.map((x) => x.dedupKey)).toEqual([
-			idleKey(rec("b", 400, PILOT_B, "omar")),
-			idleKey(rec("c", 380, PILOT_C, "omar")),
+			idleKey(rec("b", 400, PILOT_B, "relay-host")),
+			idleKey(rec("c", 380, PILOT_C, "relay-host")),
 		]);
 		expect(f.every((x) => x.repeatIntervalMs === repeatMsOf(CFG))).toBe(true);
 	});
@@ -90,7 +93,7 @@ describe("B: Steward change replays open idle findings", () => {
 	test("handoff includes every open finding above maxThreads (Sol P2)", async () => {
 		const store = memStore();
 		const cfg = { ...CFG, maxThreads: 10 };
-		const threads = Array.from({ length: 11 }, (_, i) => rec(`t${i}`, 100 + i, `idle ${i}`, "omar"));
+		const threads = Array.from({ length: 11 }, (_, i) => rec(`t${i}`, 100 + i, `idle ${i}`, "relay-host"));
 		// First pass with a high cap so all 11 open.
 		expect(
 			(
@@ -143,8 +146,8 @@ describe("B: Steward change replays open idle findings", () => {
 
 	test("handoff replays persisted findings with no reread (Sol P2 disconnected)", async () => {
 		const store = memStore();
-		const b = rec("pilot-b", 200, PILOT_B, "omar");
-		const c = rec("pilot-c", 180, PILOT_C, "omar");
+		const b = rec("pilot-b", 200, PILOT_B, "relay-host");
+		const c = rec("pilot-c", 180, PILOT_C, "relay-host");
 		await runSource(
 			store,
 			idleParentsSource({
@@ -194,7 +197,7 @@ describe("B: Steward change replays open idle findings", () => {
 		const conf = confWithSteward("steward-a");
 		const events: { event: string; data?: Record<string, unknown> }[] = [];
 		let clock = NOW;
-		const b = rec("pilot-b", 200, PILOT_B, "omar");
+		const b = rec("pilot-b", 200, PILOT_B, "relay-host");
 		const idle = createIdleParents({
 			store,
 			log: (event, data) => events.push({ event, data }),
@@ -244,7 +247,7 @@ describe("C: wait tag in idle text and beside classifier tags", () => {
 
 	test("live escalate and nudge keep [WAITING: …] beside the classifier tag (Sol P2)", () => {
 		const hold = "I am holding until you send the SHA.";
-		const t = rec("b", 400, hold, "omar");
+		const t = rec("b", 400, hold, "relay-host");
 		for (const action of ["escalate", "nudge"] as const) {
 			const text = classifiedText(t, { action, reasons: [{ id: "asks_decision", p: 0.98 }] });
 			expect(text).toContain(`[${action.toUpperCase()}`);

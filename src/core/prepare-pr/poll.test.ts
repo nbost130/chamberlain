@@ -64,11 +64,11 @@ test("pollPreparePr routes a gate-less fix_review park to other only", async () 
 	expect(findings[0]?.text).toContain("parked at ci fix_review for 1200s");
 });
 
-describe("pollPreparePr with fixtures (no live MemberHero)", () => {
+describe("pollPreparePr with fixtures (no live example-repo)", () => {
 	test("fixture axi status → findings JSON accepted by parseCheckOutput", async () => {
 		const fixtures = new Map([
 			[
-				"MemberHero",
+				"example-repo",
 				new Map([
 					["__overview__", OVERVIEW],
 					["01FIXTUREONEWAY0000000001", ONE_WAY_FIXTURE],
@@ -77,7 +77,7 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 			],
 		]);
 		const findings = await pollPreparePr({
-			repos: [{ name: "MemberHero", path: "/tmp/no-such-repo" }],
+			repos: [{ name: "example-repo", path: "/tmp/no-such-repo" }],
 			fixtures,
 			exec: async () => {
 				throw Error("live exec must not run in fixture test");
@@ -95,7 +95,7 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 	test("malformed axi status fails closed", async () => {
 		const fixtures = new Map([
 			[
-				"MemberHero",
+				"example-repo",
 				new Map([
 					["__overview__", OVERVIEW],
 					["01FIXTUREONEWAY0000000001", "not axi output"],
@@ -104,7 +104,7 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 		]);
 		await expect(
 			pollPreparePr({
-				repos: [{ name: "MemberHero", path: "/tmp/x" }],
+				repos: [{ name: "example-repo", path: "/tmp/x" }],
 				fixtures,
 				exec: async () => {
 					throw Error("no live");
@@ -116,7 +116,7 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 	test("both fixture runs when overview lists neither but fixture map has them", async () => {
 		const fixtures = new Map([
 			[
-				"MemberHero",
+				"example-repo",
 				new Map([
 					["__overview__", "daemon: running\n"],
 					["01FIXTUREONEWAY0000000001", ONE_WAY_FIXTURE],
@@ -125,7 +125,7 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 			],
 		]);
 		const findings = await pollPreparePr({
-			repos: [{ name: "MemberHero", path: "/tmp/x" }],
+			repos: [{ name: "example-repo", path: "/tmp/x" }],
 			fixtures,
 			exec: async () => {
 				throw Error("no live");
@@ -140,7 +140,7 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 	test("offline axi fails closed (does not clear)", async () => {
 		await expect(
 			pollPreparePr({
-				repos: [{ name: "MemberHero", path: "/tmp/x" }],
+				repos: [{ name: "example-repo", path: "/tmp/x" }],
 				listRunning: () => [],
 				exec: async () => {
 					throw Error("axi offline");
@@ -152,7 +152,7 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 	test("nonzero axi exit fails closed even with stdout", async () => {
 		await expect(
 			pollPreparePr({
-				repos: [{ name: "MemberHero", path: "/tmp/x" }],
+				repos: [{ name: "example-repo", path: "/tmp/x" }],
 				listRunning: () => ["01FIXTUREONEWAY0000000001"],
 				exec: async (cmd) => {
 					if (cmd.includes("status")) return { code: 1, stdout: ONE_WAY_FIXTURE };
@@ -165,7 +165,7 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 	test("open link run ids are statused even when discovery misses them", async () => {
 		const fixtures = new Map([
 			[
-				"MemberHero",
+				"example-repo",
 				new Map([
 					["__overview__", "daemon: running\n"],
 					["01FIXTURELINT0000000000001", LINT_FIXTURE],
@@ -173,14 +173,14 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 			],
 		]);
 		const findings = await pollPreparePr({
-			repos: [{ name: "MemberHero", path: "/tmp/x" }],
+			repos: [{ name: "example-repo", path: "/tmp/x" }],
 			fixtures,
 			listRunning: () => [],
 			links: [
 				{
 					threadId: "thr",
 					runId: "01FIXTURELINT0000000000001",
-					repo: "MemberHero",
+					repo: "example-repo",
 					startedAt: 1,
 					clearedAt: null,
 				},
@@ -197,7 +197,7 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 	test("kinds one-way filters lint findings", async () => {
 		const fixtures = new Map([
 			[
-				"MemberHero",
+				"example-repo",
 				new Map([
 					["__overview__", "daemon: running\n"],
 					["01FIXTUREONEWAY0000000001", ONE_WAY_FIXTURE],
@@ -206,7 +206,7 @@ describe("pollPreparePr with fixtures (no live MemberHero)", () => {
 			],
 		]);
 		const findings = await pollPreparePr({
-			repos: [{ name: "MemberHero", path: "/tmp/x" }],
+			repos: [{ name: "example-repo", path: "/tmp/x" }],
 			fixtures,
 			kinds: "one-way",
 			exec: async () => {

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { endKind, looksLikeAsk } from "./decide.ts";
 import { looksLikeWait, waitClosing } from "./wait-phrases.ts";
 
-/** Pilot B closing from 2026-11-15 (Omar / MemberHero). */
+/** Pilot B closing from 2026-11-15 (relay-host / example-repo). */
 const PILOT_B = "I'm holding until you send C's exact application SHA. No further commits from this thread until then.";
 /** Pilot C closing from 2026-11-15. */
 const PILOT_C = "Parked after the Steward rules on PR-G. No reply needed while that ruling is open.";

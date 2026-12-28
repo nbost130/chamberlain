@@ -23,47 +23,47 @@ describe("reported ledger", () => {
 	test("two-phase check is read-only; escalating default fires at t0, +24h, +72h, +168h (max 4)", () => {
 		const store = openStore(":memory:");
 		const t0 = Date.UTC(2026, 11, 1, 8, 0, 0);
-		const cand = [{ key: "check:memberos:sentry", sig: "sig-v1", summary: "5xx spike" }];
+		const cand = [{ key: "check:example-repo:sentry", sig: "sig-v1", summary: "5xx spike" }];
 
 		// Read-only check leaves DB untouched
-		const pre = checkReported(store, { source: "memberos-health", candidates: cand, now: t0 });
+		const pre = checkReported(store, { source: "example-repo-health", candidates: cand, now: t0 });
 		expect(pre.report).toHaveLength(1);
 		expect(pre.report[0]?.reason).toBe("new");
 		expect(listReported(store)).toHaveLength(0);
 
 		// Commit #1 at t0
-		const r1 = recordReported(store, { source: "memberos-health", candidates: cand, now: t0 });
+		const r1 = recordReported(store, { source: "example-repo-health", candidates: cand, now: t0 });
 		expect(r1.report).toHaveLength(1);
 		expect(r1.report[0]?.notificationCount).toBe(1);
 
 		// +12h unchanged: suppressed
-		const c12 = checkReported(store, { source: "memberos-health", candidates: cand, now: t0 + 12 * HOUR });
+		const c12 = checkReported(store, { source: "example-repo-health", candidates: cand, now: t0 + 12 * HOUR });
 		expect(c12.suppress).toHaveLength(1);
 		expect(c12.suppress[0]?.reason).toBe("suppressed");
 
 		// +24h unchanged: escalating repeat #2
-		const r2 = recordReported(store, { source: "memberos-health", candidates: cand, now: t0 + DAY });
+		const r2 = recordReported(store, { source: "example-repo-health", candidates: cand, now: t0 + DAY });
 		expect(r2.report).toHaveLength(1);
 		expect(r2.report[0]?.reason).toBe("repeat-due");
 		expect(r2.report[0]?.notificationCount).toBe(2);
 
 		// +24h + 48h (<72h): suppressed
 		expect(
-			checkReported(store, { source: "memberos-health", candidates: cand, now: t0 + DAY + 48 * HOUR }).suppress,
+			checkReported(store, { source: "example-repo-health", candidates: cand, now: t0 + DAY + 48 * HOUR }).suppress,
 		).toHaveLength(1);
 
 		// +24h + 72h: repeat #3
-		const r3 = recordReported(store, { source: "memberos-health", candidates: cand, now: t0 + 4 * DAY });
+		const r3 = recordReported(store, { source: "example-repo-health", candidates: cand, now: t0 + 4 * DAY });
 		expect(r3.report).toHaveLength(1);
 		expect(r3.report[0]?.notificationCount).toBe(3);
 
 		// +4d + 7d: repeat #4 (max)
-		const r4 = recordReported(store, { source: "memberos-health", candidates: cand, now: t0 + 11 * DAY });
+		const r4 = recordReported(store, { source: "example-repo-health", candidates: cand, now: t0 + 11 * DAY });
 		expect(r4.report).toHaveLength(1);
 		expect(r4.report[0]?.notificationCount).toBe(4);
 
 		// +30d still unchanged: cap reached, stays suppressed
-		const cCap = checkReported(store, { source: "memberos-health", candidates: cand, now: t0 + 30 * DAY });
+		const cCap = checkReported(store, { source: "example-repo-health", candidates: cand, now: t0 + 30 * DAY });
 		expect(cCap.suppress).toHaveLength(1);
 		expect(cCap.report).toHaveLength(0);
 	});
@@ -142,7 +142,7 @@ describe("reported ledger", () => {
 
 		recordReported(store, {
 			source: "fleet-tidy",
-			candidates: [{ key: "host:omar:disk", sig: "90pct" }],
+			candidates: [{ key: "host:relay-host:disk", sig: "90pct" }],
 			resolveAbsent: true,
 			now: t0,
 		});
@@ -152,11 +152,11 @@ describe("reported ledger", () => {
 			resolveAbsent: true,
 			now: t0 + HOUR,
 		});
-		expect(cleared.resolvedAbsent).toEqual(["host:omar:disk"]);
+		expect(cleared.resolvedAbsent).toEqual(["host:relay-host:disk"]);
 
 		const recurred = checkReported(store, {
 			source: "fleet-tidy",
-			candidates: [{ key: "host:omar:disk", sig: "90pct" }],
+			candidates: [{ key: "host:relay-host:disk", sig: "90pct" }],
 			now: t0 + 2 * HOUR,
 		});
 		expect(recurred.report).toHaveLength(1);

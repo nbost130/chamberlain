@@ -23,7 +23,7 @@ describe("opaque field types", () => {
 		["hex12", "0123456789AB"],
 		["item", "Q-"],
 		["item", "Q-a b"],
-		["model", "/home/nbost/models"],
+		["model", "/home/user/models"],
 		["model", "https://example.com/m"],
 		["model", "a b"],
 		["model", "0123456789abcdef0123456789abcdef"],
@@ -58,7 +58,7 @@ describe("opaque field types", () => {
 	});
 
 	test("there is no string type: no constructor accepts an arbitrary sentence", () => {
-		const sentence = "the migration failed for /home/nbost/secret-project at https://hooks.example.com/x";
+		const sentence = "the migration failed for /home/user/secret-project at https://hooks.example.com/x";
 		const all = [T.uuid, T.hex12, T.item, T.model, T.int, T.ms, T.bool, T.enm("a"), T.known("s"), T.list(T.hex12)];
 		for (const type of all) expect(check(type, sentence, none)).toBe(BAD);
 	});

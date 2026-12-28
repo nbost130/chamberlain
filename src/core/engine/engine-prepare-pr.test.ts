@@ -20,7 +20,7 @@ describe("createPreparePr timer", () => {
 			intervalMinutes: 1,
 			oneWayMode: "shadow",
 			otherMode: "shadow",
-			repos: [{ name: "MemberHero", path: "/tmp/no-such-repo" }],
+			repos: [{ name: "example-repo", path: "/tmp/no-such-repo" }],
 		});
 		const store = memStore();
 		let now = 1_000_000;

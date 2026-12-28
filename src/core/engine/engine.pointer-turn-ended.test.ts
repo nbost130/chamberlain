@@ -53,14 +53,14 @@ describe("slim turn_ended producer (pointer wake)", () => {
 
 	test("four synthetic pointer turn_ended bodies compose under the encoded 24kB cap", () => {
 		const pointer =
-			`[chamberlain] turn_ended: thread "MemberOS #7572" finished a turn on the work you sent it and has gone quiet.\n` +
+			`[chamberlain] turn_ended: thread "example-repo #7572" finished a turn on the work you sent it and has gone quiet.\n` +
 			`server: home (this server)\n` +
 			`threadId: mcp:launch:abc  (top-level)\n` +
 			`Decision rights and rulings unchanged since 2026-11-15T01:00:00.000Z and still in force; your hand-off (steward-brief.md) has them.`;
 		expect(Buffer.byteLength(pointer, "utf8")).toBeLessThan(700);
 		const parts = [1, 2, 3, 4].map((n) => ({
 			deliveryId: `mcp:launch:test:ended:run-${n}`,
-			message: pointer.replace("MemberOS #7572", `t${n}`).replace("mcp:launch:abc", `thread-${n}`),
+			message: pointer.replace("example-repo #7572", `t${n}`).replace("mcp:launch:abc", `thread-${n}`),
 			queuedAt: n,
 			kind: "turn_ended" as const,
 			thread: `thread-${n}`,

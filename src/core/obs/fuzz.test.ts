@@ -45,7 +45,7 @@ const legacyKeys = (spec: EventSpec) => [
 ];
 
 function fuzz(obs: Obs) {
-	obs.allow("server", ["mac", "omar"]);
+	obs.allow("server", ["mac", "relay-host"]);
 	obs.allow("receiver", ["desk"]);
 	for (const [name, spec] of Object.entries(EVENTS)) {
 		for (const poison of POISON) {

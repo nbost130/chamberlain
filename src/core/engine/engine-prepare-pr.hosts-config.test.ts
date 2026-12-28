@@ -33,7 +33,7 @@ describe("a mistake in hosts", () => {
 		expect(h.wakes.join()).toContain("RUN1");
 	});
 
-	test.each([["omar"], [{ alpha: {} }], [false]])(
+	test.each([["relay-host"], [{ alpha: {} }], [false]])(
 		"hosts that is not a list (%p) is told, and this host is checked",
 		async (value) => {
 			const h = harness([], value);
