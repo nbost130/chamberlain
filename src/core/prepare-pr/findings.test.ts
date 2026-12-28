@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { parseCheckOutput } from "../sweep/sweep-findings.ts";
 import type { AxiParkedRun } from "./axi-parse.ts";
 import { parkedKind, preparePrFindings } from "./findings.ts";
-import { ONE_WAY_DOOR_URGENT_MS, OTHER_GATE_WAKE_MS } from "./thresholds.ts";
+import { ONE_WAY_DOOR_URGENT_MS, OTHER_GATE_WAKE_MS, PREPARE_PR_REMINDER_MS } from "./thresholds.ts";
 
 const run = (over: Partial<AxiParkedRun> = {}): AxiParkedRun => ({
 	runId: "01TEST",
@@ -79,7 +79,7 @@ describe("preparePrFindings", () => {
 		expect(f[0]!.text).toContain("[URGENT]");
 		expect(f[0]!.text).toContain("gate.review.one-way-door");
 		expect(f[0]!.text).toContain("awaiting_approval");
-		expect(f[0]!.repeatIntervalMs).toBe(ONE_WAY_DOOR_URGENT_MS);
+		expect(f[0]!.repeatIntervalMs).toBe(PREPARE_PR_REMINDER_MS);
 		expect(f[0]!.subject).toEqual({ kind: "run", id: "01TEST" });
 		expect(parseCheckOutput(JSON.stringify(f))).toEqual(f);
 	});
