@@ -142,6 +142,7 @@ key is copied into the thread, where builders can read it): it is in force once 
 | [docs/config-migration.md](docs/config-migration.md) | Upgrading from the file-per-setting layout: where every old file and variable went |
 | [docs/SECURITY.md](docs/SECURITY.md) | What the daemon and the page can do, and what they refuse |
 | [docs/web-access.md](docs/web-access.md) | The page's key: getting a link, rotating it, and upgrading an install that had none |
+| [docs/auto-deploy.md](docs/auto-deploy.md) | A source install that deploys itself on merge: green CI only, rolled back if unhealthy |
 | [docs/DELIVERY.md](docs/DELIVERY.md) | The outbox, the relay, retries and dead letters |
 | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | The T3 versions it is tested against, what it relies on, known limits |
 | [docs/alert-desk.md](docs/alert-desk.md) | The optional desk that explains your monitoring alerts |

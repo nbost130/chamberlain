@@ -1,0 +1,21 @@
+# Deploys this source install when its branch moves (docs/auto-deploy.md). An EXAMPLE: edit the paths and the page address, then
+#   cp deploy/systemd/chamberlain-deploy.service deploy/systemd/chamberlain-deploy.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now chamberlain-deploy.timer
+# Turn it off: systemctl --user disable --now chamberlain-deploy.timer
+# Run it once by hand, changing nothing: bun scripts/auto-deploy.ts --dry-run   (from the checkout below)
+[Unit]
+Description=Chamberlain: deploy this install when its branch moves (green CI only; an unhealthy deploy rolls back)
+# Exit 1 is a refused commit, a rollback or a failure, reported once per commit: point it at your alert, for example
+#   OnFailure=alert-on-failure@%n.service
+
+[Service]
+Type=oneshot
+# The checkout chamberlain.service and chamberlain-web.service run from: the deployer moves it and restarts them.
+WorkingDirectory=%h/chamberlain
+# --page is where the page listens ("web" in config.json); a 401 there means it is serving. Without --page only the units are checked.
+ExecStart=%h/.bun/bin/bun scripts/auto-deploy.ts --page http://127.0.0.1:3790/api/queue
+Environment=HOME=%h
+# For CHAMBERLAIN_STATE, if you moved the state directory: the ledger backed up before each deploy is chamberlain.db there.
+EnvironmentFile=-%h/.config/chamberlain/daemon.env
+# Two settles, a restart of each unit and, on a lockfile change, a bun install; a rollback doubles it.
+TimeoutStartSec=15min
