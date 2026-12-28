@@ -12,7 +12,7 @@ const KEY = "view-key-0123456789abcdefghijklmnopqrstuvwxyz";
 const SRC = `http://queue.test/inline.js?view=decisions&k=${KEY}`;
 const APP = "t3code://threads/env-home/t1";
 const hrefs = (dq: El) => dq.all((e) => e.tag === "a").map((a) => [a.textContent, a.href]);
-const threadItem = { ...item("x"), server: "mithrandir", threadId: "t1", open: "/open/mithrandir/t1", app: APP };
+const threadItem = { ...item("x"), server: "build-host", threadId: "t1", open: "/open/build-host/t1", app: APP };
 const snoozed = {
 	...item("why it was put off"),
 	id: "Q-snz1",
@@ -53,7 +53,7 @@ describe("the view's links out", () => {
 		expect(hrefs(dq)).toEqual([
 			["", file("shot.png")],
 			["the spec", "https://example.com/spec"],
-			["Open the thread", `http://queue.test/open/mithrandir/t1${k}`],
+			["Open the thread", `http://queue.test/open/build-host/t1${k}`],
 		]);
 		const carrying = dq.all(
 			(e) =>
@@ -80,7 +80,7 @@ describe("the view's links out", () => {
 		const open = hrefs(dq)
 			.map(([, h]) => h ?? "")
 			.filter((h) => h.includes("/open/"));
-		expect(open).toContain("http://queue.test/open/mithrandir/t1?k=k1");
+		expect(open).toContain("http://queue.test/open/build-host/t1?k=k1");
 		expect(open).toContain("http://queue.test/open/mac/t2?k=k2");
 		for (const h of open) expect(h).not.toContain(KEY);
 	});

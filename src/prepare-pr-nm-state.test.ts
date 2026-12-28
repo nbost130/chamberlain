@@ -33,20 +33,30 @@ function tempStateDb(rows: { path: string; upstream: string; runId: string; stat
 describe("listRunningRunIdsFromStateDb", () => {
 	test("discovers all checkouts sharing upstream_url", () => {
 		const dbPath = tempStateDb([
-			{ path: "/cfg/MemberHero", upstream: "git@github.com:org/memberhero.git", runId: "MAIN", status: "running" },
+			{
+				path: "/cfg/example-repo",
+				upstream: "git@github.com:example-org/example-repo.git",
+				runId: "MAIN",
+				status: "running",
+			},
 			{
 				path: "/tmp/agent-tmp/x",
-				upstream: "git@github.com:org/memberhero.git",
+				upstream: "git@github.com:example-org/example-repo.git",
 				runId: "TEMP",
 				status: "running",
 			},
 			{ path: "/other", upstream: "git@github.com:org/other.git", runId: "OTHER", status: "running" },
 		]);
-		expect(listRunningRunIdsFromStateDb(dbPath, "/cfg/MemberHero").sort()).toEqual(["MAIN", "TEMP"]);
+		expect(listRunningRunIdsFromStateDb(dbPath, "/cfg/example-repo").sort()).toEqual(["MAIN", "TEMP"]);
 	});
 	test("unknown working_path fails closed", () => {
 		const dbPath = tempStateDb([
-			{ path: "/cfg/MemberHero", upstream: "git@github.com:org/memberhero.git", runId: "MAIN", status: "running" },
+			{
+				path: "/cfg/example-repo",
+				upstream: "git@github.com:example-org/example-repo.git",
+				runId: "MAIN",
+				status: "running",
+			},
 		]);
 		expect(() => listRunningRunIdsFromStateDb(dbPath, "/missing")).toThrow(/no repo for working_path/);
 	});
@@ -58,7 +68,12 @@ describe("listRunningRunIdsFromStateDb", () => {
 describe("parkedSinceFromStateDb", () => {
 	test("reads awaiting_agent_since as epoch ms", () => {
 		const dbPath = tempStateDb([
-			{ path: "/cfg/MemberHero", upstream: "git@github.com:org/memberhero.git", runId: "MAIN", status: "running" },
+			{
+				path: "/cfg/example-repo",
+				upstream: "git@github.com:example-org/example-repo.git",
+				runId: "MAIN",
+				status: "running",
+			},
 		]);
 		expect(parkedSinceFromStateDb(dbPath, ["MAIN"]).get("MAIN")).toBe(100_000);
 	});

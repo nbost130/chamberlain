@@ -58,7 +58,7 @@ describe("receipts D1–D6 and fail-closed association", () => {
 	});
 
 	test("D1b: a wake as T3 really delivers it (repeat paragraph and fence trailer after the Delivery-id line) gives its id", () => {
-		// Copied from a Steward wake in mithrandir's T3 state database, 2026-11-17.
+		// Copied from a Steward wake in build-host's T3 state database, 2026-11-17.
 		const text = [
 			"/steward-wake",
 			"",

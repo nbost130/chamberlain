@@ -137,13 +137,13 @@ test("worker CLI balances live and reserved work across eligible hosts and retri
 	);
 });
 
-test("Sonnet quota falls back to Grok on Mac then Omar, and launch reservations retain their lifecycle across config changes", async () => {
-	const mithrandir = host("Mithrandir", "Chamberlain", [
+test("Sonnet quota falls back to Grok on Mac then Relay-host, and launch reservations retain their lifecycle across config changes", async () => {
+	const buildHost = host("Build-host", "Chamberlain", [
 		{ id: "steward-id", status: "running" },
-		{ id: "mithrandir-one", status: "running" },
-		{ id: "mithrandir-two", status: "running" },
+		{ id: "build-host-one", status: "running" },
+		{ id: "build-host-two", status: "running" },
 	]);
-	const omar = host("Omar", "Chamberlain", [{ id: "omar-one", status: "running" }]);
+	const relayHost = host("Relay-host", "Chamberlain", [{ id: "relay-host-one", status: "running" }]);
 	const mac = host("Mac", "Chamberlain", [
 		{
 			id: "mac-waiting-for-human",
@@ -151,7 +151,7 @@ test("Sonnet quota falls back to Grok on Mac then Omar, and launch reservations 
 			pendingRuntimeRequest: { id: "human-input", blocking: true },
 		},
 	]);
-	const servers = [mithrandir, omar, mac];
+	const servers = [buildHost, relayHost, mac];
 	const sonnet = { instanceId: "other-provider", model: "claude-sonnet-4-6" };
 	const grok = { instanceId: "backup", model: "grok-4.6" };
 	for (const { state } of servers) {
@@ -161,7 +161,7 @@ test("Sonnet quota falls back to Grok on Mac then Omar, and launch reservations 
 		state.quotaWindow = "seven_day_sonnet";
 		state.backupAvailable = true;
 	}
-	const steward = { ...mithrandir.config.models.steward, server: mithrandir.name, model: sonnet.model };
+	const steward = { ...buildHost.config.models.steward, server: buildHost.name, model: sonnet.model };
 	const config = {
 		servers: servers.map(({ server }) => server),
 		web: { answerTokens: Object.fromEntries(servers.map(({ name }) => [name, "test-token"])) },
@@ -169,22 +169,22 @@ test("Sonnet quota falls back to Grok on Mac then Omar, and launch reservations 
 		threads: { steward: "steward-id" },
 		builderProfiles: { builders: { hosts: servers.map(({ name }) => ({ server: name, candidates: [sonnet, grok] })) } },
 	};
-	const configPath = `${mithrandir.conf}/config.json`;
+	const configPath = `${buildHost.conf}/config.json`;
 	writeFileSync(configPath, JSON.stringify(config));
 
-	const run = cli(mithrandir.conf, `${mithrandir.conf}/state`);
+	const run = cli(buildHost.conf, `${buildHost.conf}/state`);
 	const selection = (...flags: string[]) => run("selection", "worker", "--project", "Chamberlain", ...flags);
 	const reserve = async (id: string) => plan(await selection("--request-id", id));
 	expect(plan(await selection("--explain"))).toMatchObject({
 		server: mac.name,
 		launch: { modelSelection: grok },
 		explanation: {
-			hosts: { Mithrandir: { active: 2 }, Omar: { active: 1 }, Mac: { active: 0 } },
+			hosts: { "Build-host": { active: 2 }, "Relay-host": { active: 1 }, Mac: { active: 0 } },
 			reasons: servers.map(({ name }) => ({ server: name, candidateIndex: 0, reason: "quota-exhausted" })),
 		},
 	});
 	const macPlan = await reserve("mac-job");
-	const denied = await selection("--request-id", "mac-job", "--t3-environment", omar.state.environmentId!);
+	const denied = await selection("--request-id", "mac-job", "--t3-environment", relayHost.state.environmentId!);
 	expect(denied.code).toBe(1);
 	expect(denied.stdout).toBe("");
 	expect(denied.stderr).toContain("reservation retained");
@@ -192,14 +192,14 @@ test("Sonnet quota falls back to Grok on Mac then Omar, and launch reservations 
 		...macPlan,
 		reservation: { ...macPlan.reservation, acquired: false },
 	});
-	const omarPlan = await reserve("omar-job");
+	const relayPlan = await reserve("relay-host-job");
 	expect(macPlan).toMatchObject({
 		server: mac.name,
 		launch: { environmentId: mac.state.environmentId, projectId: mac.projectId, modelSelection: grok },
 	});
-	expect(omarPlan).toMatchObject({
-		server: omar.name,
-		launch: { environmentId: omar.state.environmentId, projectId: omar.projectId, modelSelection: grok },
+	expect(relayPlan).toMatchObject({
+		server: relayHost.name,
+		launch: { environmentId: relayHost.state.environmentId, projectId: relayHost.projectId, modelSelection: grok },
 	});
 
 	expect(await run("confirm", "mac-job", macPlan.reservation.attemptId, "created-on-mac")).toEqual({
@@ -207,14 +207,21 @@ test("Sonnet quota falls back to Grok on Mac then Omar, and launch reservations 
 		stdout: "",
 		stderr: "",
 	});
-	expect(await run("release", "omar-job", omarPlan.reservation.attemptId)).toEqual({ code: 0, stdout: "", stderr: "" });
-	const reacquired = await reserve("omar-job");
-	expect(reacquired).toMatchObject({ server: omar.name, reservation: { acquired: true, status: "pending" } });
-	expect(reacquired.reservation.attemptId).not.toBe(omarPlan.reservation.attemptId);
+	expect(await run("release", "relay-host-job", relayPlan.reservation.attemptId)).toEqual({
+		code: 0,
+		stdout: "",
+		stderr: "",
+	});
+	const reacquired = await reserve("relay-host-job");
+	expect(reacquired).toMatchObject({ server: relayHost.name, reservation: { acquired: true, status: "pending" } });
+	expect(reacquired.reservation.attemptId).not.toBe(relayPlan.reservation.attemptId);
 
 	writeFileSync(
 		configPath,
-		JSON.stringify({ ...config, models: { ...config.models, worker: { adapter: "t3", server: omar.name, ...grok } } }),
+		JSON.stringify({
+			...config,
+			models: { ...config.models, worker: { adapter: "t3", server: relayHost.name, ...grok } },
+		}),
 	);
 	expect(await reserve("mac-job")).toEqual({
 		...macPlan,
@@ -222,7 +229,7 @@ test("Sonnet quota falls back to Grok on Mac then Omar, and launch reservations 
 	});
 	expect((await selection("--explain", "--t3-environment", mac.state.environmentId!)).code).toBe(1);
 	expect(plan<Omit<ModelPlan, "reservation">>(await run("selection", "worker"))).toEqual({
-		server: omar.name,
-		launch: { environmentId: omar.state.environmentId!, modelSelection: { ...grok, options: [] } },
+		server: relayHost.name,
+		launch: { environmentId: relayHost.state.environmentId!, modelSelection: { ...grok, options: [] } },
 	});
 });

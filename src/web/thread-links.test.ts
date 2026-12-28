@@ -13,19 +13,19 @@ const { t3, SERVERS, T1, T2, LAUNCHED, LAUNCHED_PATH } = useWebThreadLinksFixtur
 describe("createLinker", () => {
 	const linker = createLinker({ servers: () => SERVERS });
 	test("each server's link names its own environment", () => {
-		expect(linker.link("mithrandir", T1)).toBe(`t3-thread://v2/env-home/${T1}`);
+		expect(linker.link("build-host", T1)).toBe(`t3-thread://v2/env-home/${T1}`);
 		expect(linker.link("mac", LAUNCHED)).toBe(`t3-thread://v2/env-mac/${LAUNCHED}`);
-		expect(linker.link("omar", T2)).toBe(`t3-thread://v2/env-omar/${T2}`);
+		expect(linker.link("relay-host", T2)).toBe(`t3-thread://v2/env-relay-host/${T2}`);
 	});
 	test("/open sends a device to the app link, which a phone opens in T3 Code", () => {
 		expect(linker.target("mac", T1)).toBe(`t3code://threads/env-mac/${T1}`);
 		expect(linker.openPath("mac", LAUNCHED)).toBe(`/open/mac/${LAUNCHED_PATH}`);
 	});
 	test("a home server whose environment is not known yet has no link and no /open path, never a broken one", () => {
-		const l = createLinker({ servers: () => [t3("mithrandir", {})] });
-		expect(l.link("mithrandir", T1)).toBeUndefined();
-		expect(l.target("mithrandir", T1)).toBeUndefined();
-		expect(l.openPath("mithrandir", T1)).toBeUndefined();
+		const l = createLinker({ servers: () => [t3("build-host", {})] });
+		expect(l.link("build-host", T1)).toBeUndefined();
+		expect(l.target("build-host", T1)).toBeUndefined();
+		expect(l.openPath("build-host", T1)).toBeUndefined();
 	});
 	test("an unknown server or an adapter without threadLinks and no prefix gives nothing", () => {
 		const thin = { server: { name: "thin", adapter: "fake" }, adapter: createFakeAdapter({ capabilities: [] }) };
@@ -72,7 +72,7 @@ describe("createLinker", () => {
 		const l = createLinker({ servers: () => SERVERS, threadLinks: { mac: "https://t3.example/env-mac/" } });
 		expect(l.link("mac", LAUNCHED)).toBe(`https://t3.example/env-mac/${LAUNCHED_PATH}`);
 		expect(l.target("mac", LAUNCHED)).toBe(`https://t3.example/env-mac/${LAUNCHED_PATH}`);
-		expect(l.link("omar", T1)).toBe(`t3-thread://v2/env-omar/${T1}`);
+		expect(l.link("relay-host", T1)).toBe(`t3-thread://v2/env-relay-host/${T1}`);
 	});
 	test("a t3-thread:// override is kept as the link, but /open still goes to the app: no browser opens t3-thread://", () => {
 		const l = createLinker({
@@ -84,8 +84,8 @@ describe("createLinker", () => {
 		expect(l.target("mac", T1)).toBe(`t3code://threads/env-mac/${T1}`);
 	});
 	test("an http(s) web.mirrorLinks prefix is where /open goes for that server", () => {
-		const l = createLinker({ servers: () => SERVERS, mirrorLinks: { omar: "https://omar.example/t/" } });
-		expect(l.target("omar", T1)).toBe(`https://omar.example/t/${T1}`);
+		const l = createLinker({ servers: () => SERVERS, mirrorLinks: { "relay-host": "https://relay-host.example/t/" } });
+		expect(l.target("relay-host", T1)).toBe(`https://relay-host.example/t/${T1}`);
 	});
 	test("a web.mirrorLinks prefix gets the thread id URL-encoded, one path segment, as web.threadLinks does", () => {
 		// T3 accepts percent escapes in a `thread:` id; appended raw, a host that decodes %2F would walk out of the prefix's path.
@@ -111,7 +111,7 @@ describe("the app link a view inside T3's phone app opens directly", () => {
 	test("is the adapter's app link when that is where /open goes", () => {
 		const l = createLinker({ servers: () => SERVERS });
 		expect(l.appLink("mac", LAUNCHED)).toBe(`t3code://threads/env-mac/${LAUNCHED}`);
-		expect(l.appLink("mithrandir", T1)).toBe(`t3code://threads/env-home/${T1}`);
+		expect(l.appLink("build-host", T1)).toBe(`t3code://threads/env-home/${T1}`);
 	});
 	test("is absent when the config sends the thread to an http(s) address, an environment is unknown, or the id is not T3's", () => {
 		const l = createLinker({
@@ -120,7 +120,7 @@ describe("the app link a view inside T3's phone app opens directly", () => {
 		});
 		expect(l.appLink("mac", T1)).toBeUndefined();
 		expect(l.appLink("fresh", T1)).toBeUndefined();
-		expect(l.appLink("omar", "a/b")).toBeUndefined();
+		expect(l.appLink("relay-host", "a/b")).toBeUndefined();
 		expect(l.appLink("nowhere", T1)).toBeUndefined();
 	});
 	test("an appScheme a browser would run is never a target or an app link", () => {

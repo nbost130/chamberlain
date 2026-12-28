@@ -12,7 +12,7 @@ describe("the page", () => {
 		const q = (await (await get("/api/queue", { "x-decision-token": token })).json()) as any;
 		const plain = q.items.find((i: any) => i.id === "Q-abcd");
 		expect(plain.link).toBe(`t3-thread://v2/env-home/${T1}`);
-		expect(plain.open).toBe(`/open/mithrandir/${T1}`);
+		expect(plain.open).toBe(`/open/build-host/${T1}`);
 		const gone = q.items.find((i: any) => i.id === "Q-efgh");
 		expect(gone.link).toBeUndefined();
 		expect(gone.open).toBeUndefined();
@@ -154,7 +154,7 @@ describe("the page", () => {
 			context: "c",
 			options: [],
 			thread: "Mobile app",
-			server: "mithrandir",
+			server: "build-host",
 			threadId: T1,
 			secret: true,
 			createdAt: "2026-11-09T10:00:00.000Z",
@@ -171,7 +171,7 @@ describe("the page", () => {
 		expect(q.items.find((i: any) => i.id === "Q-sec1").secretRequest).toBe("ended");
 		expect(q.items.find((i: any) => i.id === "Q-abcd").secretRequest).toBeUndefined();
 		expect(asked).toHaveLength(1);
-		expect(asked[0]).toMatchObject({ id: "Q-sec1", server: "mithrandir", threadId: T1 });
+		expect(asked[0]).toMatchObject({ id: "Q-sec1", server: "build-host", threadId: T1 });
 	});
 	test("/open goes only where the linker says: a target in the query is ignored", async () => {
 		const { token, get } = page();

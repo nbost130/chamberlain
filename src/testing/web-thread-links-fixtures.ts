@@ -25,9 +25,9 @@ export function useWebThreadLinksFixtures() {
 
 	/** The live layout: a home server with no environmentId (its id given for links), and two linked servers. */
 	const SERVERS = [
-		t3("mithrandir", { linkEnvironmentId: "env-home" }),
+		t3("build-host", { linkEnvironmentId: "env-home" }),
 		t3("mac", { environmentId: "env-mac" }),
-		t3("omar", { environmentId: "env-omar" }),
+		t3("relay-host", { environmentId: "env-relay-host" }),
 	];
 
 	const T1 = "11111111-2222-3333-4444-555555555555";
@@ -87,7 +87,7 @@ export function useWebThreadLinksFixtures() {
 			options: [{ label: "A" }, { label: "B" }],
 			recommended: 0,
 			thread: "Mobile app",
-			server: "mithrandir",
+			server: "build-host",
 			threadId: T1,
 			createdAt: "2026-11-09T10:00:00.000Z",
 		};
