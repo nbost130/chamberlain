@@ -24,7 +24,7 @@ describe("the dock answers with one tap, held five seconds behind the top toast"
 		expect(p.answers()).toHaveLength(0);
 		expect(p.held()).toBe(1);
 		expect(p.location.pathname).toBe("/item/Q-dock2");
-		expect(p.app.innerHTML).toContain("<h1>Next one</h1>");
+		expect(p.app.innerHTML).toContain('<h1 tabindex="-1">Next one</h1>');
 		expect(p.app.innerHTML).toContain('class="held" data-act="undo"');
 		expect(p.app.innerHTML).toContain("Sent “Merge commit”<small>Build: checkout page</small>");
 		expect(p.app.innerHTML).not.toMatch(/data-tap="\d" disabled/);
@@ -38,7 +38,7 @@ describe("the dock answers with one tap, held five seconds behind the top toast"
 		await p.pass(5000);
 		expect(p.answers()).toHaveLength(0);
 		expect(p.location.pathname).toBe("/item/Q-dock1");
-		expect(p.app.innerHTML).toContain("<h1>Squash-merge the checkout PRs?</h1>");
+		expect(p.app.innerHTML).toContain('<h1 tabindex="-1">Squash-merge the checkout PRs?</h1>');
 		expect(p.app.innerHTML).toContain('data-tap="0"');
 		expect(p.app.innerHTML).not.toContain('class="held"');
 	});

@@ -96,6 +96,8 @@ button:disabled { opacity: .5; cursor: default; }
 .chip.ruling { background: var(--amber-bg); color: var(--yellow); } .chip.idea { background: var(--teal-bg); color: var(--teal); } .chip.review { background: var(--teal-bg); color: var(--teal); }
 .crumbs .open { margin-left: auto; font-size: 12px; }
 .detail h1 { margin: 0; font-size: 24px; font-weight: 700; color: var(--head); line-height: 1.25; }
+/* Focus moves to the heading when a tap changes the item under it (app.js focusShown): a place for a screen reader to start, not a control. */
+.detail h1:focus { outline: none; }
 .context { margin: 0; max-width: 720px; color: var(--text2); line-height: 1.55; white-space: pre-wrap; }
 .context > p { margin: 0; }
 .context > * + * { margin-top: 8px; }

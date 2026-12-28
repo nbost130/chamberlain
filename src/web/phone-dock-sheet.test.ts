@@ -74,7 +74,7 @@ describe("the dock starts on the recommended choice", () => {
 		const p = await phonePage([three(), { ...three(), id: "Q-dock2", title: "Next one" }]);
 		await p.tap({ act: "dock-toggle" });
 		await p.tap({ tap: "2" });
-		expect(p.app.innerHTML).toContain("<h1>Next one</h1>");
+		expect(p.app.innerHTML).toContain('<h1 tabindex="-1">Next one</h1>');
 		expect(taps(p)).toEqual(['data-tap="0"']);
 	});
 });

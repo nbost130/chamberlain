@@ -34,15 +34,22 @@ describe("while an answer is held, the page has moved on", () => {
 		expect(p.answers().map((a) => a.path)).toEqual(["/api/items/Q-dock1/answer", "/api/items/Q-dock2/answer"]);
 	});
 
-	test("Back during the hold just goes back; the answer still goes at five seconds", async () => {
-		const p = await two();
-		await p.tap({ tap: "0" });
-		await p.tap({ nav: "/" });
-		expect(p.location.pathname).toBe("/");
-		expect(p.answers()).toHaveLength(0);
-		expect(p.app.innerHTML).not.toContain("Squash-merge the checkout PRs?");
-		await p.pass(5000);
-		expect(p.answers()).toHaveLength(1);
+	test("the page's Back and the browser's Back each send the held answer at once, and only once (#246: Back sends first)", async () => {
+		for (const back of ["page", "browser"]) {
+			const p = await two();
+			await p.tap({ tap: "0" });
+			if (back === "page") await p.tap({ nav: "/" });
+			else {
+				p.location.pathname = "/";
+				p.on["win:popstate"]?.({});
+				await p.settle();
+			}
+			expect(p.location.pathname, back).toBe("/");
+			expect(p.answers(), back).toHaveLength(1);
+			expect(p.held(), back).toBe(0);
+			await p.pass(5000);
+			expect(p.answers(), back).toHaveLength(1);
+		}
 	});
 
 	test("the countdown bar is placed through the style API, never a style attribute the CSP would refuse", async () => {
