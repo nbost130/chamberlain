@@ -290,6 +290,13 @@ a.mini { color: var(--text); }
 .snoozed { border-top: 1px solid var(--line2); margin-top: 10px; }
 .snoozed-head { width: 100%; border: 0; background: transparent; color: var(--muted); text-align: left; cursor: pointer; padding-top: 14px; }
 .snoozed-head .caret { margin-left: auto; font-size: 13px; }
+/* The Reviews tab's repository groups (#261): the heading folds its group; its Accept sits at the right end. */
+.rg-head { padding-right: 16px; }
+.rg-toggle { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 36px; border: 0; background: transparent; color: var(--muted); font: inherit; letter-spacing: inherit; text-transform: none; text-align: left; cursor: pointer; padding: 0; }
+.rg-toggle .caret { width: 12px; font-size: 13px; }
+.rg-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text2); }
+.rg-n { color: var(--muted); }
+.rg-accept { flex: none; }
 .srow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 20px; border-bottom: 1px solid var(--line2); color: var(--text2); }
 .srow .body { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .srow .title { font-weight: 500; }

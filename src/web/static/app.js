@@ -25,6 +25,8 @@ const S = {
 	sheet: false, noteOpen: {}, healthOpen: false, pending: undefined,
 	// Held answers already sent and not yet replied to (#257), by item id: their items stay out of every list until the reply.
 	sending: {},
+	// The Reviews tab's repository groups folded shut (#261), by repo ("" is the Other group).
+	rclosed: {},
 };
 const app = document.getElementById("app");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -202,7 +204,16 @@ const urgentOf = (i) => i.urgent !== false || i.secret === true || Boolean(i.car
 // An answer held in the page, or sent and not yet replied to (#257), has left the lists: its item comes back only on Undo, or with a refusal.
 const away = (i) => i.id === S.pending?.id || Boolean(S.sending[i.id]);
 const listed = (i) => !away(i);
+// The Reviews tab groups its reviews by repository (#261): alphabetically, those with none last as Other, each group in the server's order.
+// visible() lists them in that order, so J and K, the row numbers and the phone's next item all follow the groups.
+const repoOf = (i) => (typeof i.repo === "string" ? i.repo : "");
+function repoGroups(list) {
+	const by = new Map();
+	for (const i of list) { const r = repoOf(i); if (!by.has(r)) by.set(r, []); by.get(r).push(i); }
+	return [...by.entries()].sort(([a], [b]) => Number(a === "") - Number(b === "") || a.localeCompare(b));
+}
 const visible = () => {
+	if (S.sideTab === "reviews") return repoGroups(S.reviews.filter(listed)).flatMap(([, rows]) => rows);
 	if (S.sideTab) return S[S.sideTab].filter(listed);
 	const f = (S.filter === "all" ? S.items : S.items.filter((i) => i.kind === S.filter)).filter(listed);
 	// Urgent first, grouped in kind order, then the non-urgent ones (urgent: false) in kind order; the server ranks within each kind.
@@ -246,9 +257,9 @@ function header() {
 function listHtml() {
 	const v = visible();
 	if (!v.length) return `<section class="list" aria-label="Queue"><div class="empty">${S.sideTab === "ideas" ? "No ideas waiting." : S.sideTab === "reviews" ? "No reviews open." : "Nothing waiting on you.<br>New questions from the Steward land here."}</div>${snoozedHtml()}</section>`;
-	let n = 0;
+	// A row's number is its place in visible(), so a folded review group above it does not renumber it.
 	const rowHtml = (i) => {
-		const idx = n++;
+		const idx = v.indexOf(i);
 		const tag = i.tag || DEFAULT_TAG[i.kind];
 		const img = (i.evidence || []).find((e) => e.type === "image");
 		const tagClass = tag.toLowerCase() === "deploy" ? "t-deploy" : tag.toLowerCase() === "secret" || i.secret ? "t-secret" : `c-${i.kind}`;
@@ -265,7 +276,18 @@ function listHtml() {
 		if (!rows.length) return "";
 		return `<div class="group c-${k.kind}"><span class="dot"></span>${urgent ? "" : "NOT URGENT · "}${k.label}</div>` + rows.map(rowHtml).join("");
 	}).join("");
-	return `<section class="list" aria-label="Queue">${groups(true)}${groups(false)}${snoozedHtml()}</section>`;
+	const body = S.sideTab === "reviews" ? reviewGroupsHtml(v, rowHtml) : groups(true) + groups(false);
+	return `<section class="list" aria-label="Queue">${body}${snoozedHtml()}</section>`;
+}
+// One group per repository on the Reviews tab: its heading folds it (the count stays), and its Accept takes that group's batchable reviews
+// through the same review as Accept all.
+function reviewGroupsHtml(v, rowHtml) {
+	return repoGroups(v).map(([repo, rows]) => {
+		const open = !S.rclosed[repo], name = repo || "Other", n = rows.filter((i) => i.batchable).length;
+		const accept = n ? `<button type="button" class="mini rg-accept" data-act="rgroup-accept" data-repo="${esc(repo)}" aria-label="Accept ${n} review${n === 1 ? "" : "s"} in ${esc(name)}" ${S.busy ? "disabled" : ""}>Accept ${n}</button>` : "";
+		const head = `<div class="group rg-head c-review"><button type="button" class="rg-toggle" data-act="rgroup-toggle" data-repo="${esc(repo)}" aria-expanded="${open}"><span class="caret" aria-hidden="true">${open ? "▾" : "▸"}</span><span class="rg-name">${esc(name)}</span><span class="rg-n">${rows.length}</span></button>${accept}</div>`;
+		return `<div class="rgroup">${head}${open ? rows.map(rowHtml).join("") : ""}</div>`;
+	}).join("");
 }
 
 // ---- snooze, direction, dismiss ----
@@ -694,10 +716,11 @@ async function notNow() {
 }
 // Accept all opens a review first: each item's recommended answer, and for each one that proposes a ruling, the offer to save it with its
 // wording and scope. Nothing is saved unless its box is ticked. Only-you items and secrets never batch.
-function acceptAll() {
-	const items = visible().filter((i) => i.batchable);
+// `repo` (a review group's Accept, #261) narrows it to that repository's reviews; "" is the Other group.
+function acceptAll(repo) {
+	const items = visible().filter((i) => i.batchable && (repo === undefined || repoOf(i) === repo));
 	if (!items.length) return;
-	S.batch = { ids: items.map((i) => i.id), save: {}, wording: {}, scope: {} };
+	S.batch = { ids: items.map((i) => i.id), repo, save: {}, wording: {}, scope: {} };
 	render();
 	document.getElementById("batch")?.querySelector("button")?.focus();
 }
@@ -716,7 +739,7 @@ function batchHtml() {
 	const items = batchItems();
 	if (!items.length) return "";
 	return `<div class="batch-back"><section id="batch" class="batch" role="dialog" aria-modal="true" aria-label="Accept recommendations">
-		<h3>Accept ${items.length} recommendation${items.length === 1 ? "" : "s"}</h3>
+		<h3>Accept ${items.length} recommendation${items.length === 1 ? "" : "s"}${S.batch.repo === undefined ? "" : ` in ${esc(S.batch.repo || "Other")}`}</h3>
 		<p class="safe">Each item gets its recommended answer. A ruling is saved only where you tick it, with the scope you pick.</p>
 		<ul class="blist">${items.map(batchRowHtml).join("")}</ul>
 		<div class="btns"><button type="button" class="btn-primary" data-act="batch-go">Accept ${items.length}</button><button type="button" class="btn-sm" data-act="batch-cancel">Cancel</button></div>
@@ -986,6 +1009,8 @@ app.addEventListener("click", (ev) => {
 	// A tap on the sheet's backdrop closes it; a tap inside the sheet is the sheet's.
 	if (a0 === "sheet-close") { if (ev.target === t) closeSheet(); return; }
 	if (a0 === "dock-toggle") { toggleDock(); return; }
+	if (a0 === "rgroup-toggle") { const r = t.dataset.repo ?? ""; S.rclosed[r] = !S.rclosed[r]; render(); return; }
+	if (a0 === "rgroup-accept") { acceptAll(t.dataset.repo ?? ""); return; }
 	if (t.dataset.tap !== undefined) { tapAnswer(Number(t.dataset.tap)); return; }
 	if (a0 === "more") { if (sheetOpen()) closeSheet(); else openSheet(t); return; }
 	if (a0 === "note-open") { openNote(); return; }
