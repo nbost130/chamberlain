@@ -14,7 +14,7 @@ import type { TransferItem } from "./steward-types.ts";
  * absorbs clock disagreement between them. A run that completed after the switch (a retired Steward still working) never counts, so the new
  * Steward still gets the wake.
  * Unledgered rows never count as discharged via their own receipt (retention must not erase them).
- * The same predicate, with expiry, is SETTLED_SQL in sqlite-wakes.ts (retention).
+ * The same predicate, with expiry, is used by pruneWakes in sqlite-wakes-prune.ts (retention).
  */
 export function countingReceipt(store: Store, outboxId: number): boolean {
 	const r = store.steward.receiptFor(outboxId);
@@ -29,8 +29,8 @@ export function countingReceipt(store: Store, outboxId: number): boolean {
 	);
 }
 
-/** How far before a switch a retired Steward's run must have completed for a late-found receipt to count (also in SETTLED_SQL). */
-const RECEIPT_CLOCK_MARGIN_MS = 60_000;
+/** How far before a switch a retired Steward's run must have completed for a late-found receipt to count. */
+export const RECEIPT_CLOCK_MARGIN_MS = 60_000;
 
 /** True when this outbox id needs nothing more by its own ledger row: a receipt that counts, or it expired (steward-transfer-set.ts). */
 const settles = (store: Store, outboxId: number): boolean =>
