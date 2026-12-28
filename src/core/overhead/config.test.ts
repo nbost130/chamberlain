@@ -1,30 +1,77 @@
 import { describe, expect, test } from "bun:test";
+import { NO_PRIVATE_NAMES, privateNamesPattern } from "../../../scripts/private-names.ts";
 import { PRICE } from "../../testing/overhead-fixtures.ts";
 import { parseConfigDoc } from "../config/layout-schema.ts";
-import { OVERHEAD_DEFAULTS, parseOverhead, perPrConfigured } from "./config.ts";
+import { OVERHEAD_DEFAULTS, parseOverhead as parseRaw, perPrConfigured } from "./config.ts";
 
+const PRIVATE = privateNamesPattern(process.env);
 const prices = { "m-1": PRICE };
+/** A parse a test expects to succeed. A refusal's own text is not repeated: it can carry what the defaults hold. */
+function parseOverhead(section?: unknown, steward?: string) {
+	try {
+		return parseRaw(section, steward);
+	} catch {
+		throw new Error("parseOverhead refused a section that this test expects it to take");
+	}
+}
+// Every check below says true or false. Each one sees the defaults, and a failure is printed in a public CI log.
+const same = (actual: unknown, wanted: unknown) => expect(Bun.deepEquals(actual, wanted)).toBe(true);
+function refusalOf(parse: () => unknown): string {
+	try {
+		parse();
+		return "accepted";
+	} catch (error) {
+		return (error as Error).message;
+	}
+}
+function says(parse: () => unknown, message: string | RegExp): void {
+	const got = refusalOf(parse);
+	expect(typeof message === "string" ? got.includes(message) : message.test(got)).toBe(true);
+}
 const refuses = (section: unknown, message: string | RegExp, steward?: string) =>
-	expect(() => parseOverhead(section, steward)).toThrow(message);
+	says(() => parseRaw(section, steward), message);
+/** Every key and string value, decoded: serialising would escape a quote, a backslash or a control character and hide a name. */
+function textsIn(value: unknown): string[] {
+	if (typeof value === "string") return [value];
+	if (value === null || typeof value !== "object") return [];
+	return Object.entries(value).flatMap(([key, held]) => [key, ...textsIn(held)]);
+}
 
 describe("defaults are neutral", () => {
 	test("no section is the defaults, and nothing in them names a person, a repository, a model or a price", () => {
-		const c = parseOverhead(undefined);
-		expect(c).toEqual(OVERHEAD_DEFAULTS);
-		expect(c.enabled).toBe(false);
-		expect(c.github.owners).toEqual([]);
-		expect(c.github.repos).toEqual([]);
-		expect(c.prices).toEqual({});
-		expect(c.fleet.source).toBe("off");
-		expect(c.investigator.model).toBeNull();
-		expect(c.investigator.projectId).toBeNull();
-		expect(JSON.stringify(c)).not.toMatch(/claude|opus|sonnet|haiku|nbost|chamber-hero|spirit/i);
+		const c = parseRaw(undefined);
+		// Booleans only, in every check that sees the defaults: a failure is printed in a public CI log, and a default could hold a private name.
+		expect({
+			asDeclared: Bun.deepEquals(c, OVERHEAD_DEFAULTS),
+			off: c.enabled === false && c.fleet.source === "off",
+			noOwnersOrRepos: c.github.owners.length === 0 && c.github.repos.length === 0,
+			noPrices: Object.keys(c.prices).length === 0,
+			noModelOrProject: c.investigator.model === null && c.investigator.projectId === null,
+			noOperatorWord: !textsIn(c).some((s) => /claude|opus|sonnet|haiku|nbost/i.test(s)),
+		}).toEqual({
+			asDeclared: true,
+			off: true,
+			noOwnersOrRepos: true,
+			noPrices: true,
+			noModelOrProject: true,
+			noOperatorWord: true,
+		});
 	});
+
+	test.skipIf(!PRIVATE)(
+		PRIVATE
+			? "nothing in the defaults is a name on the private list"
+			: `private names in the defaults: ${NO_PRIVATE_NAMES}`,
+		() => {
+			// true or false only: a failure is printed in a public CI log, which must not show the pattern.
+			expect(textsIn(parseRaw(undefined)).some((s) => PRIVATE!.test(s))).toBe(false);
+		},
+	);
 
 	test("every metric defaults to report-only, so nothing triggers until the operator says so", () => {
 		const t = parseOverhead({}).triggers;
-		expect([t.costPerPr.mode, t.noopRate.mode, t.spendShare.mode]).toEqual(["report", "report", "report"]);
-		expect(t.costPerPr).toEqual({ mode: "report" });
+		expect([t.costPerPr, t.noopRate, t.spendShare].every((x) => x.mode === "report")).toBe(true);
+		expect(Bun.deepEquals(t.costPerPr, { mode: "report" })).toBe(true);
 	});
 
 	test("with no owners or repos the per-PR metric is not configured", () => {
@@ -35,8 +82,8 @@ describe("defaults are neutral", () => {
 
 	test("the window, baseline and cooldown defaults are 24 h, 7 days, 24 h and one open investigation", () => {
 		const c = parseOverhead({});
-		expect([c.windowHours, c.baselineDays, c.checkEveryHours]).toEqual([24, 7, 24]);
-		expect([c.investigator.cooldownHours, c.investigator.maxOpen]).toEqual([24, 1]);
+		same([c.windowHours, c.baselineDays, c.checkEveryHours], [24, 7, 24]);
+		same([c.investigator.cooldownHours, c.investigator.maxOpen], [24, 1]);
 	});
 });
 
@@ -73,24 +120,24 @@ describe("a full section is read", () => {
 				instructions: "Use my worktree tool.",
 			},
 		});
-		expect(c.windowHours).toBe(12);
-		expect(c.github).toEqual({
+		same(c.windowHours, 12);
+		same(c.github, {
 			owners: ["acme"],
 			repos: ["other/app"],
 			excludeRepos: ["acme/docs"],
 			countRollups: true,
 			rollupTitle: "^Batch",
 		});
-		expect(c.triggers.costPerPr).toEqual({ mode: "trigger", baselineMultiplier: 2, fixedUsd: 9, zeroPrFloorUsd: 3 });
-		expect(c.investigator.model).toEqual({
+		same(c.triggers.costPerPr, { mode: "trigger", baselineMultiplier: 2, fixedUsd: 9, zeroPrFloorUsd: 3 });
+		same(c.investigator.model, {
 			adapter: "t3",
 			server: "s",
 			instanceId: "p",
 			model: "x",
 			options: { effort: "high" },
 		});
-		expect(c.investigator.maxOpen).toBe(2);
-		expect(c.investigator.instructions).toBe("Use my worktree tool.");
+		same(c.investigator.maxOpen, 2);
+		same(c.investigator.instructions, "Use my worktree tool.");
 	});
 });
 
@@ -170,10 +217,11 @@ describe("bad values are refused with the key named", () => {
 
 	test("a T3 project id is a UUID or an mcp: one, and nothing else", () => {
 		const model = { adapter: "t3", server: "s", instanceId: "p", model: "m" };
-		expect(
+		same(
 			parseOverhead({ investigator: { model, projectId: "mcp:810af8af-b2ec-475a-9d21-91e636737c7a" } }).investigator
 				.projectId,
-		).toBe("mcp:810af8af-b2ec-475a-9d21-91e636737c7a");
+			"mcp:810af8af-b2ec-475a-9d21-91e636737c7a",
+		);
 		refuses({ investigator: { model, projectId: "a b" } }, /projectId must be a T3 project id/);
 		refuses({ investigator: { model, projectId: "x'; --" } }, /projectId must be a T3 project id/);
 	});
@@ -194,16 +242,31 @@ describe("the price table", () => {
 	});
 
 	test("is not needed while the monitor is off, or counts no PRs", () => {
-		expect(() => parseOverhead({ github: { owners: ["a"] } })).not.toThrow();
-		expect(() => parseOverhead({ enabled: true })).not.toThrow();
+		same(
+			refusalOf(() => parseRaw({ github: { owners: ["a"] } })),
+			"accepted",
+		);
+		same(
+			refusalOf(() => parseRaw({ enabled: true })),
+			"accepted",
+		);
 	});
 
 	test("must list the Steward's model when the monitor is enabled, naming it", () => {
 		const section = { enabled: true, github: { owners: ["a"] }, prices };
 		refuses(section, /no price for the Steward's model "m-2"/, "m-2");
-		expect(() => parseOverhead(section, "m-1")).not.toThrow();
-		expect(() => parseOverhead(section, "m-1[1m]")).not.toThrow();
-		expect(() => parseOverhead(section, undefined)).not.toThrow();
+		same(
+			refusalOf(() => parseRaw(section, "m-1")),
+			"accepted",
+		);
+		same(
+			refusalOf(() => parseRaw(section, "m-1[1m]")),
+			"accepted",
+		);
+		same(
+			refusalOf(() => parseRaw(section, undefined)),
+			"accepted",
+		);
 	});
 
 	test("every model needs all five rates, each zero or more", () => {
@@ -212,17 +275,26 @@ describe("the price table", () => {
 		refuses({ prices: { m: { ...PRICE, output: "20" } } }, /output must be a non-negative number/);
 		refuses({ prices: { m: { ...PRICE, extra: 1 } } }, /overhead.prices.m: unknown key "extra"/);
 		refuses({ prices: { m: 5 } }, /overhead.prices.m: expected an object/);
-		expect(() => parseOverhead({ prices: { m: { ...PRICE, cacheRead: 0 } } })).not.toThrow();
+		same(
+			refusalOf(() => parseRaw({ prices: { m: { ...PRICE, cacheRead: 0 } } })),
+			"accepted",
+		);
 	});
 });
 
 describe("config.json validation reaches the section", () => {
 	test("a bad overhead section fails the whole document, and the steward's model from models.steward is checked against prices", () => {
-		expect(() => parseConfigDoc({ overhead: { windowHours: -1 } })).toThrow(/windowHours must be a positive number/);
+		says(() => parseConfigDoc({ overhead: { windowHours: -1 } }), /windowHours must be a positive number/);
 		const models = { steward: { adapter: "t3", server: "s", instanceId: "p", model: "unpriced", options: {} } };
 		const overhead = { enabled: true, github: { owners: ["a"] }, prices };
-		expect(() => parseConfigDoc({ models, overhead })).toThrow(/no price for the Steward's model "unpriced"/);
-		expect(() => parseConfigDoc({ models: { steward: { ...models.steward, model: "m-1" } }, overhead })).not.toThrow();
-		expect(() => parseConfigDoc({ overhead: null })).not.toThrow();
+		says(() => parseConfigDoc({ models, overhead }), /no price for the Steward's model "unpriced"/);
+		same(
+			refusalOf(() => parseConfigDoc({ models: { steward: { ...models.steward, model: "m-1" } }, overhead })),
+			"accepted",
+		);
+		same(
+			refusalOf(() => parseConfigDoc({ overhead: null })),
+			"accepted",
+		);
 	});
 });

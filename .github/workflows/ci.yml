@@ -37,6 +37,8 @@ jobs:
         run: bun install --frozen-lockfile
         timeout-minutes: 5
       - run: bun run checks
+        env:
+          CHAMBERLAIN_PRIVATE_NAMES: ${{ secrets.CHAMBERLAIN_PRIVATE_NAMES }}
       # Config values typed into code. Fails on a warn-tier hit that plumbline.baseline.json does not hold.
       - run: bun run plumbline:check
         env:

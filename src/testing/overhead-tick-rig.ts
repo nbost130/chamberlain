@@ -23,10 +23,30 @@ type UsageRow = ReturnType<typeof fx.wake>;
 
 export type Thread = { briefSent: boolean; active: boolean; archived: boolean };
 
+/**
+ * One launch as the tests read it. Its fields sit behind getters, so that a failing assertion which prints a launch, or the list
+ * of them, shows no content: a test log is public in CI.
+ */
+class Launch {
+	readonly #sent: { seed: string; title: string; brief: string };
+	constructor(sent: { seed: string; title: string; brief: string }) {
+		this.#sent = sent;
+	}
+	get seed(): string {
+		return this.#sent.seed;
+	}
+	get title(): string {
+		return this.#sent.title;
+	}
+	get brief(): string {
+		return this.#sent.brief;
+	}
+}
+
 /** A T3 that remembers what each seed became, and can lose a response, refuse a launch, or fail to answer. */
 export function fakeT3() {
 	const threads = new Map<string, Thread>();
-	const launched: { seed: string; title: string; brief: string }[] = [];
+	const launched: Launch[] = [];
 	const created = new Map<string, number>();
 	const t3 = {
 		threads,
@@ -44,7 +64,7 @@ export function fakeT3() {
 		inspectFails: false,
 		investigator: {
 			async launch(a) {
-				launched.push(a);
+				launched.push(new Launch(a));
 				if (t3.refuse) throw new LaunchRefused("launch selection unavailable; nothing launched");
 				if (t3.failLaunch) throw Error("connection lost");
 				const t = threads.get(a.seed) ?? { briefSent: false, active: true, archived: false };

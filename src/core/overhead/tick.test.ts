@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { NO_PRIVATE_NAMES, privateNamesPattern } from "../../../scripts/private-names.ts";
 import { cfgWith, HOUR, MODEL, NOW, wake } from "../../testing/overhead-fixtures.ts";
 import { crossing, fakeT3, heldOf, inv, noop, rig, rows, stateOf } from "../../testing/overhead-tick-rig.ts";
 import { memStore } from "../../testing/store.ts";
@@ -12,10 +13,10 @@ describe("a crossing opens an investigator", () => {
 		expect(r.t3.launched).toHaveLength(1);
 		const rec = stateOf(r).investigations[0];
 		expect(rec).toMatchObject({ status: "open", threadId: `thread-${rec?.id}`, openedAt: NOW });
-		expect(rec?.brief).toBeUndefined();
+		expect(rec?.brief === undefined).toBe(true);
 		expect(rec?.crossings[0]).toContain("no-op wake rate 40.0%");
-		expect(r.t3.launched[0]?.seed).toBe(rec?.id as string);
-		expect(r.t3.launched[0]?.title).toBe(`Overhead investigation 2026-11-18 ${rec?.id}`);
+		expect(r.t3.launched[0]?.seed === rec?.id).toBe(true);
+		expect(r.t3.launched[0]?.title === `Overhead investigation 2026-11-18 ${rec?.id}`).toBe(true);
 		expect(r.logs.map((l) => l.event)).toEqual(["overhead-checked", "overhead-investigation"]);
 	});
 
@@ -163,6 +164,16 @@ describe("fails closed", () => {
 	});
 });
 
+const PRIVATE = privateNamesPattern(process.env);
+const OWN_INSTRUCTIONS = "Lease a worktree with the team tool first.";
+
+/** The brief of an investigator whose operator added instructions of their own. */
+async function briefWithInstructions(): Promise<string> {
+	const r = rig({ cfg: crossing({ investigator: { ...inv, instructions: OWN_INSTRUCTIONS } }) });
+	await r.tick();
+	return r.t3.launched[0]?.brief ?? "";
+}
+
 describe("what the investigator is told and what is kept", () => {
 	test("the brief carries what crossed, the numbers, the no-op wakes by kind with example keys, the dearest turns and how to report back", async () => {
 		const withKinds = [
@@ -180,27 +191,37 @@ describe("what the investigator is told and what is kept", () => {
 		await r.tick();
 		const brief = r.t3.launched[0]?.brief ?? "";
 		const id = r.t3.launched[0]?.seed as string;
-		expect(brief).toContain(`Overhead investigation ${id}`);
-		expect(brief).toContain("CROSSED");
-		expect(brief).toContain("THE NUMBERS (the same output as `chamberlain overhead`)");
-		expect(brief).toContain("- turn_ended: 4 wakes, $14.00");
-		expect(brief).toContain("- stalled: 2 wakes, $2.00");
-		expect(brief).toContain("d-ended-3");
-		expect(brief).toMatch(/DEAREST TURNS[\s\S]*\$30\.00/);
-		expect(brief).toContain(`chamberlain note --from "Overhead investigator"`);
-		expect(brief).toContain(`chamberlain overhead close ${id}`);
-		expect(brief).toContain("Do not deploy");
+		const wanted = [
+			`Overhead investigation ${id}`,
+			"CROSSED",
+			"THE NUMBERS (the same output as `chamberlain overhead`)",
+			"- turn_ended: 4 wakes, $14.00",
+			"- stalled: 2 wakes, $2.00",
+			"d-ended-3",
+			`chamberlain note --from "Overhead investigator"`,
+			`chamberlain overhead close ${id}`,
+			"Do not deploy",
+		];
+		// One true or false per wanted text, never the brief: a failure is printed in a public CI log.
+		expect(wanted.map((w) => brief.includes(w))).toEqual(wanted.map(() => true));
+		expect(/DEAREST TURNS[\s\S]*\$30\.00/.test(brief)).toBe(true);
 	});
 
 	test("carries the operator's own instructions at the end, and nothing else operator-specific", async () => {
-		const r = rig({
-			cfg: crossing({ investigator: { ...inv, instructions: "Lease a worktree with the team tool first." } }),
-		});
-		await r.tick();
-		const brief = r.t3.launched[0]?.brief ?? "";
-		expect(brief.trimEnd().endsWith("Lease a worktree with the team tool first.")).toBe(true);
-		expect(brief).not.toMatch(/nbost|chamber-hero|spirit-media|treehouse|~\/dev/i);
+		const brief = await briefWithInstructions();
+		expect(brief.trimEnd().endsWith(OWN_INSTRUCTIONS)).toBe(true);
+		expect(/nbost|treehouse|~\/dev/i.test(brief)).toBe(false);
 	});
+
+	test.skipIf(!PRIVATE)(
+		PRIVATE ? "the brief names nothing on the private list" : `private names in the brief: ${NO_PRIVATE_NAMES}`,
+		async () => {
+			const brief = await briefWithInstructions();
+			expect(brief.length).toBeGreaterThan(0);
+			// true or false only: a failure is printed in a public CI log, which must not show the pattern.
+			expect(PRIVATE!.test(brief)).toBe(false);
+		},
+	);
 
 	test("without a price for the Steward's model the brief ranks and shows tokens, not dollars", async () => {
 		const store = memStore();
@@ -216,7 +237,7 @@ describe("what the investigator is told and what is kept", () => {
 			now: () => NOW,
 			log: () => {},
 		})();
-		expect(t3.launched.at(-1)?.brief).toMatch(/k tokens/);
+		expect(/k tokens/.test(t3.launched.at(-1)?.brief ?? "")).toBe(true);
 	});
 
 	test("a failed read's own text never reaches the report, the stored numbers, the brief or the logs: a dummy credential is redacted", async () => {
@@ -228,11 +249,11 @@ describe("what the investigator is told and what is kept", () => {
 		const everything = JSON.stringify({
 			state: stateOf(r),
 			logs: r.logs.map((l) => ({ ...l, fields: { ...l.fields, error: undefined } })),
-			launched: r.t3.launched,
+			launched: r.t3.launched.map((l) => [l.seed, l.title, l.brief]),
 		});
-		expect(everything).not.toContain(dummy);
-		expect(everything).not.toContain("Bad credentials");
+		expect(everything.includes(dummy)).toBe(false);
+		expect(everything.includes("Bad credentials")).toBe(false);
 		expect(stateOf(r).last?.unavailable.join(" ")).toContain("merged PRs: unavailable (http-4xx)");
-		expect(r.t3.launched[0]?.brief).toContain("UNAVAILABLE: merged PRs: unavailable (http-4xx)");
+		expect(r.t3.launched[0]?.brief.includes("UNAVAILABLE: merged PRs: unavailable (http-4xx)")).toBe(true);
 	});
 });

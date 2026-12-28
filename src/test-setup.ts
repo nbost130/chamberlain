@@ -13,13 +13,17 @@
  *    command (settings.json `alertCommand`, CHAMBERLAIN_ALERT_CMD) cannot be reached from a test.
  *  - The alert command is a sentinel that only records its call. A test that raises an alarm through a real engine must pass `noAlert`
  *    (the `noAlert` helper in the testing directory) or its own command; one that does not leaves a marker, and the run fails at the end with what was called.
+ *  - The one thing read from the developer's machine is their private-name list (scripts/private-names.ts), taken before any of
+ *    the above and handed to the tests in CHAMBERLAIN_PRIVATE_NAMES_FORWARDED, so the guard tests can use it.
  *    (src/test-isolation.test.ts holds these promises.)
  */
 import { afterAll } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { forwardPrivateNames, privateNames } from "../scripts/private-names.ts";
 
 const realHome = process.env.HOME ?? "";
+const names = privateNames(process.env);
 const root = mkdtempSync(`${tmpdir()}/chamberlain-test-run-`);
 process.env.TMPDIR = root;
 
@@ -51,6 +55,7 @@ Object.assign(process.env, {
 	XDG_CACHE_HOME: `${home}/.cache`,
 	XDG_DATA_HOME: `${home}/.local/share`,
 });
+forwardPrivateNames(names, process.env);
 if (realHome)
 	process.env.PATH = (process.env.PATH ?? "")
 		.split(":")

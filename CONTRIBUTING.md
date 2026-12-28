@@ -34,6 +34,8 @@ alert command at a recorder, so it can never read your settings or run your aler
 engine passes `alert: noAlert` (`src/testing/alert.ts`); the run fails at the end if anything called the recorder. Anything that talks to a
 backend takes its network and clock as dependencies so the tests drive the real code.
 
+**Private names.** Some guard tests check that no name of yours (a person, host, organisation or project) is built into the source, and a public repository cannot spell those names out. Give them to the tests in `CHAMBERLAIN_PRIVATE_NAMES` (separated by newlines or commas) or, when that is unset, in `${XDG_CONFIG_HOME:-~/.config}/chamberlain/private-names` (one per line, `#` comments allowed). Without either, those checks are skipped and the run says so; a list that is there but cannot be read fails the run. CI takes the variable from the repository secret of the same name, which pull requests from forks do not receive.
+
 The tests also use a few variables that are not for users: `CHAMBERLAIN_TICK_MS` (the daemon's housekeeping interval),
 `CHAMBERLAIN_RELAY_POLL_MS` (how often the relay looks at the outbox), `CHAMBERLAIN_CRASH_AT` (SIGKILL the process right after a named step
 in `src/core/crash.ts`, used by `crash.test.ts`) and `CHAMBERLAIN_TEST_ONLY=1` (lets the test-only helpers in `src/testing/` run outside `bun test`).
