@@ -91,6 +91,28 @@ describe("E. retention (B2)", () => {
 		expect(store.wakes.prune(before)).toBe(1);
 	});
 
+	test("operator release cannot attach a receipt to a reused outbox rowid", () => {
+		const { t } = fakeClock();
+		const store = memStoreSeeded(confWorld().conf, t);
+		store.wakes.enqueue({ deliveryId: "old-wake", message: "old", queuedAt: t, receiver: "desk" });
+		const oldId = store.wakes.find("old-wake")!.id;
+		store.wakes.finish(oldId, "delivered", t);
+
+		const releaseStore = {
+			...store,
+			tx: <T>(fn: () => T): T => {
+				// Simulate another writer committing just before the release takes the write lock.
+				expect(store.wakes.prune(t + DELIVERED_KEEP_MS + 1)).toBe(1);
+				store.wakes.enqueue({ deliveryId: "new-wake", message: "new", queuedAt: t + DELIVERED_KEEP_MS });
+				expect(store.wakes.find("new-wake")?.id).toBe(oldId);
+				return store.tx(fn);
+			},
+		};
+		const released = releaseWake(releaseStore, "old-wake", t + DELIVERED_KEEP_MS + 1);
+		expect(store.steward.receiptFor(oldId)).toBeUndefined();
+		expect(released).toBe(false);
+	});
+
 	test("E3: after two handoffs, day-40 prune keeps both originals settled (#116)", () => {
 		const clock = fakeClock();
 		const { s, roots, last } = twoHandoffs(clock.t);

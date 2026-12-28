@@ -76,11 +76,12 @@ function envelopeOfDischarged(store: Store, members: { deliveryId: string }[], d
 
 /** Operator release: writes an operator receipt for one outbox id. */
 export function releaseWake(store: Store, deliveryId: string, now = Date.now()): boolean {
-	const row = store.wakes.find(deliveryId);
-	if (!row) return false;
-	if (store.steward.receiptFor(row.id)) return true;
-	store.tx(() => {
-		store.steward.insertReceipt({ outboxId: row.id, kind: "operator", recordedAt: now });
+	return store.tx(() => {
+		const row = store.wakes.find(deliveryId);
+		if (!row) return false;
+		if (!store.steward.receiptFor(row.id)) {
+			store.steward.insertReceipt({ outboxId: row.id, kind: "operator", recordedAt: now });
+		}
+		return true;
 	});
-	return true;
 }

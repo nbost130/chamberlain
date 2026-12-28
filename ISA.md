@@ -263,6 +263,7 @@ Safety regressions cover stale recovered-source failures, unreadable source hold
 | XFER-2 | A transfer whose unreceipted wakes all expired does not seal and close, a recent one no longer transfers and closes on its receipt, or retention frees a root's id while its transfer is open. `bun test src/core/steward/steward-transfer-age.test.ts src/core/steward/steward-expire.relay.test.ts` |
 | XFER-3 | `steward expire` expires anything without `--live`, on a bad argument, for a generation that is not retired, or newer than `--older-than`. `bun test src/core/steward/steward-expire.test.ts src/crash.steward-transfer-age.test.ts` (the second runs the real daemon and command) |
 | XFER-4 | The relay makes a first attempt at a replay that carries only expired wakes, held or already composed; an attempted one is cancelled under the relay; a wake still owed is not sent; or a pass judges the whole backlog. `bun test src/core/steward/steward-expire.relay.test.ts` |
+| XFER-5 (#242) | An operator release succeeds or writes a receipt after retention prunes its wake and a different wake takes that rowid before the write transaction begins. `bun test src/core/steward/steward-switch.e.test.ts` |
 
 ## Fresh-context wakes (#151)
 
