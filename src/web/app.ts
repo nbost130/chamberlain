@@ -38,7 +38,12 @@ async function handle(ctx: Ctx, req: Request): Promise<Response> {
 	if (proof.byLink && (isShell(url.pathname) || isOpen(url.pathname))) return linkRedirect(d, req, url);
 	if (req.method === "POST" && !postAllowed(req, gate)) return withSecurity(fail(403, "refused"));
 	if (url.pathname.startsWith("/api/")) {
-		const r = withSecurity(await api(ctx, req, url, authorityOf(gate.inline || !proof.full, proof.byViewKey)));
+		const r = withSecurity(
+			await api(ctx, req, url, {
+				authority: authorityOf(gate.inline || !proof.full, proof.byViewKey),
+				sameOrigin: gate.sameOrigin,
+			}),
+		);
 		return gate.allowed ? inlineCors(r) : r;
 	}
 	// A request whose only proof is the view key is held to its list on evidence too: only a question its reads show it.

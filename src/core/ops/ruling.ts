@@ -27,11 +27,11 @@ import { defaultStore } from "../store/default-store.ts";
 import type { Store } from "../store/store.ts";
 import { addInForce, propose, type RulingOpts, readRulings } from "./rulings.ts";
 import { scopeRuling } from "./rulings-change.ts";
-import { rewordProposal } from "./rulings-feedback.ts";
+import { pendingFeedback, rewordProposal } from "./rulings-feedback.ts";
 import { parseScope } from "./rulings-scope.ts";
 
 const USAGE =
-	'usage: ruling.ts [--stated-in-chat] [--expires <ISO>] [--until "<event>"] [--supersedes R32,R16] [--scope <scope>] [--until-closed <owner/repo#n>] [--] "<their exact words>" "<what it decides>" | list | scope <id> <scope> [--stated-in-chat "<their exact words>"] | reword <id> "<new wording>"';
+	'usage: ruling.ts [--stated-in-chat] [--expires <ISO>] [--until "<event>"] [--supersedes R32,R16] [--scope <scope>] [--until-closed <owner/repo#n>] [--] "<their exact words>" "<what it decides>" | list | scope <id> <scope> [--stated-in-chat "<their exact words>"] | reword <id> [--for-feedback <n>] "<new wording>"';
 
 /** The flags that carry a value: what each does to the options. */
 const VALUE_FLAGS = new Map<string, (opts: RulingOpts, value: string) => void>([
@@ -172,22 +172,37 @@ function changeScope(store: Store, argv: string[]): string {
 	return `${r.id} now reaches: ${r.scope}`;
 }
 
-/** Pure: `reword <id> "<new wording>"`, checked. Throws on a missing part or extra arguments. */
-export function parseRewordArgs(argv: string[]): { id: string; decides: string } {
-	const [id, decides, ...rest] = argv;
-	if (!id || !/^R\d+$/.test(id) || decides === undefined || rest.length > 0)
-		throw Error("reword needs a ruling id (R12) and the new wording");
-	if (!decides.trim()) throw Error("reword needs non-empty wording");
-	return { id, decides };
+/** Pure: `reword <id> [--for-feedback <n>] "<new wording>"`, checked. Throws on a missing part or unknown flag. */
+export function parseRewordArgs(argv: string[]): { id: string; decides: string; forFeedback?: number } {
+	const [id, ...rest] = argv;
+	if (!id || !/^R\d+$/.test(id)) throw Error("reword needs a ruling id (R12) and the new wording");
+	let forFeedback: number | undefined;
+	if (rest[0] === "--for-feedback") {
+		const raw = rest[1] ?? "";
+		if (!/^[1-9]\d*$/.test(raw)) throw Error("--for-feedback needs a positive integer feedback id");
+		forFeedback = Number(raw);
+		rest.splice(0, 2);
+	}
+	if (rest.length !== 1 || !rest[0]?.trim()) throw Error("reword needs non-empty wording");
+	return { id, decides: rest[0], ...(forFeedback !== undefined ? { forFeedback } : {}) };
 }
 
 /** Updates a proposed ruling's wording in place without putting it in force. Says what happened. */
 function rewordProposed(store: Store, argv: string[]): string {
 	const a = parseRewordArgs(argv);
-	const { ruling, changed } = rewordProposal(store, a.id, a.decides);
+	const { ruling, changed } = rewordProposal(
+		store,
+		a.id,
+		a.decides,
+		a.forFeedback !== undefined ? { forFeedback: a.forFeedback } : {},
+	);
+	const stillWaiting = pendingFeedback(ruling);
+	const tail = stillWaiting
+		? ` (newer feedback${stillWaiting.seq !== undefined ? ` #${stillWaiting.seq}` : ""} is still waiting)`
+		: "";
 	return changed
-		? `reworded ${ruling.id}: still proposed, not in force until ${principal()} confirms it on the rulings page`
-		: `${ruling.id} wording is unchanged (still proposed)`;
+		? `reworded ${ruling.id}: still proposed, not in force until ${principal()} confirms it on the rulings page${tail}`
+		: `${ruling.id} wording is unchanged (still proposed)${tail}`;
 }
 
 export function main(argv: string[] = process.argv.slice(2)) {

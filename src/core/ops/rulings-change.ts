@@ -76,16 +76,19 @@ function retireNamedNarrower(list: Ruling[], r: Ruling, copies: PreviewCopy[], n
 	}
 }
 
-/** Throws when the live proposal no longer has the scope or time bounds the page displayed. */
+/** Throws when the live proposal no longer has the wording, scope or time bounds the page displayed. */
 function checkExpectedPreview(
 	r: Ruling,
 	opts: {
+		expectedDecides?: string;
 		expectedScope?: string;
 		expectedExpires?: string;
 		expectedUntil?: string;
 		expectedUntilClosed?: string;
 	},
 ) {
+	if (opts.expectedDecides !== undefined && r.decides !== opts.expectedDecides)
+		throw Error(`${r.id} changed since the page was shown`);
 	if (opts.expectedScope === undefined) return;
 	const same =
 		(r.scope ?? "steward").toLowerCase() === opts.expectedScope.toLowerCase() &&
@@ -110,41 +113,26 @@ function checkPreviewedSupersedes(list: Ruling[], r: Ruling, previewed: PreviewC
 		throw Error(`confirming ${r.id}: supersedes changed since the page was shown`);
 }
 
+/** What a confirm from the rulings page carries: optional wording/scope edits and the previewed ruling fields it expects. */
+export type ConfirmRulingOpts = {
+	decides?: string;
+	scope?: string;
+	retireNarrower?: PreviewCopy[];
+	willRetire?: PreviewCopy[];
+	expectedDecides?: string;
+	expectedScope?: string;
+	expectedExpires?: string;
+	expectedUntil?: string;
+	expectedUntilClosed?: string;
+};
+
 /**
  * Confirm from the rulings page: in force, confirmed, optionally with new wording for what it decides and a scope (the page's tap is the
  * principal's own act, so it may set any scope). An expired ruling can't be confirmed. `retireNarrower` retires only those named ids, and
  * only when each is still a live narrower copy of this ruling (#185).
  */
-export const confirmRuling = (
-	store: Store,
-	id: string,
-	edit?:
-		| string
-		| {
-				decides?: string;
-				scope?: string;
-				retireNarrower?: PreviewCopy[];
-				willRetire?: PreviewCopy[];
-				expectedScope?: string;
-				expectedExpires?: string;
-				expectedUntil?: string;
-				expectedUntilClosed?: string;
-		  },
-	clock: Clock = Date.now,
-) => {
-	const opts =
-		typeof edit === "object"
-			? edit
-			: {
-					decides: edit,
-					scope: undefined,
-					retireNarrower: undefined,
-					willRetire: undefined,
-					expectedScope: undefined,
-					expectedExpires: undefined,
-					expectedUntil: undefined,
-					expectedUntilClosed: undefined,
-				};
+export const confirmRuling = (store: Store, id: string, edit?: string | ConfirmRulingOpts, clock: Clock = Date.now) => {
+	const opts: ConfirmRulingOpts = typeof edit === "object" ? edit : { decides: edit };
 	return change(
 		store,
 		id,

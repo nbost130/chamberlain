@@ -74,7 +74,7 @@ describe("ruling.ts as a command", () => {
 		};
 	};
 	const USAGE =
-		'usage: ruling.ts [--stated-in-chat] [--expires <ISO>] [--until "<event>"] [--supersedes R32,R16] [--scope <scope>] [--until-closed <owner/repo#n>] [--] "<their exact words>" "<what it decides>" | list | scope <id> <scope> [--stated-in-chat "<their exact words>"] | reword <id> "<new wording>"';
+		'usage: ruling.ts [--stated-in-chat] [--expires <ISO>] [--until "<event>"] [--supersedes R32,R16] [--scope <scope>] [--until-closed <owner/repo#n>] [--] "<their exact words>" "<what it decides>" | list | scope <id> <scope> [--stated-in-chat "<their exact words>"] | reword <id> [--for-feedback <n>] "<new wording>"';
 
 	test("a proposal is recorded, and the same words again add nothing", () => {
 		const run = scratch();
@@ -166,6 +166,11 @@ describe("ruling.ts as a command", () => {
 			out: "R1 wording is unchanged (still proposed)",
 			code: 0,
 		});
+		expect(run("reword", "R1", "--for-feedback", "3", "tighter wording")).toMatchObject({
+			out: "reworded R1: still proposed, not in force until the operator confirms it on the rulings page",
+			code: 0,
+		});
+		expect(run("reword", "R1", "--for-feedback", "abc", "x").code).toBe(1);
 		expect(run("reword", "R2", "cannot touch").code).toBe(1);
 		expect(run("reword", "R2", "cannot touch").err).toContain("R2 is already in force");
 		expect(run("reword", "R1", "   ").code).toBe(1);

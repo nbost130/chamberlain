@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { memStore } from "../../testing/store.ts";
 import { composeWake, debouncing, hasOwnCeiling, holdable, overdue } from "../decide/hold.ts";
+import { exceedsEncodedCap, TRANSFER_DIGEST_MAX_BYTES } from "../steward/steward-types.ts";
 import { addInForce, propose, readRulings } from "./rulings.ts";
 import { confirmRuling, editRuling, retireRuling } from "./rulings-change.ts";
 import { pendingFeedback, requestRulingFeedback, rewordProposal } from "./rulings-feedback.ts";
@@ -38,6 +39,7 @@ describe("requestRulingFeedback and rewordProposal", () => {
 		expect(pendingFeedback(res.ruling)).toEqual({
 			t: new Date(NOW + 1000).toISOString(),
 			note: "Drop R193 mention and keep it to one sentence.",
+			seq: res.seq,
 		});
 
 		const held = store.wakes.held();
@@ -45,7 +47,7 @@ describe("requestRulingFeedback and rewordProposal", () => {
 		expect(held[0]!.deliveryId).toBe(res.deliveryId);
 		expect(held[0]!.kind).toBe("ruling_feedback");
 		expect(held[0]!.message).toContain("[chamberlain] ruling-feedback:");
-		expect(held[0]!.message).toContain(`reword ${p.id} "<new wording>"`);
+		expect(held[0]!.message).toContain(`reword ${p.id} --for-feedback ${res.seq} "<new wording>"`);
 		expect(held[0]!.message).toContain("scope: repo:acme/site");
 		expect(held[0]!.message).toContain("time-bound: expires 2027-01-15");
 		expect(held[0]!.message).toContain("supersedes: R1");
@@ -59,7 +61,9 @@ describe("requestRulingFeedback and rewordProposal", () => {
 			store,
 			p.id,
 			"Route first PR growth stop to Steward; drop repeats under 50 lines.",
-			() => NOW + 5000,
+			{
+				clock: () => NOW + 5000,
+			},
 		);
 		expect(reworded.changed).toBe(true);
 		expect(reworded.ruling).toMatchObject({
@@ -74,12 +78,9 @@ describe("requestRulingFeedback and rewordProposal", () => {
 		expect(pendingFeedback(reworded.ruling)).toBeUndefined();
 
 		// Same wording again is a no-op.
-		const same = rewordProposal(
-			store,
-			p.id,
-			"Route first PR growth stop to Steward; drop repeats under 50 lines.",
-			() => NOW + 6000,
-		);
+		const same = rewordProposal(store, p.id, "Route first PR growth stop to Steward; drop repeats under 50 lines.", {
+			clock: () => NOW + 6000,
+		});
 		expect(same.changed).toBe(false);
 		expect(same.ruling.history).toEqual(reworded.ruling.history);
 
@@ -89,8 +90,46 @@ describe("requestRulingFeedback and rewordProposal", () => {
 		expect(pendingFeedback(res2.ruling)).toEqual({
 			t: new Date(NOW + 7000).toISOString(),
 			note: "Make it even shorter.",
+			seq: res2.seq,
 		});
 		expect(store.wakes.held()).toHaveLength(2);
+	});
+
+	test("a rewrite answering older feedback keeps newer feedback pending until answered", () => {
+		const store = memStore();
+		const p = propose(store, { words: "w", decides: "v0" }, clock);
+		const fb1 = requestRulingFeedback(store, p.id, { note: "first note" }, () => NOW + 1000);
+		const fb2 = requestRulingFeedback(store, p.id, { note: "second note" }, () => NOW + 2000);
+
+		const r1 = rewordProposal(store, p.id, "v1", { forFeedback: fb1.seq, clock: () => NOW + 3000 });
+		expect(r1.changed).toBe(true);
+		expect(pendingFeedback(r1.ruling)).toEqual({
+			t: new Date(NOW + 2000).toISOString(),
+			note: "second note",
+			seq: fb2.seq,
+		});
+
+		const r2 = rewordProposal(store, p.id, "v2", { forFeedback: fb2.seq, clock: () => NOW + 4000 });
+		expect(r2.changed).toBe(true);
+		expect(pendingFeedback(r2.ruling)).toBeUndefined();
+
+		// Answering a third feedback with identical wording still clears that feedback when forFeedback is given.
+		const fb3 = requestRulingFeedback(store, p.id, { note: "actually v2 is fine" }, () => NOW + 5000);
+		const r3 = rewordProposal(store, p.id, "v2", { forFeedback: fb3.seq, clock: () => NOW + 6000 });
+		expect(r3.changed).toBe(false);
+		expect(pendingFeedback(r3.ruling)).toBeUndefined();
+	});
+
+	test("bounds the held feedback wake to the relay replay cap even with huge draft or ruling text", () => {
+		const store = memStore();
+		const huge = "x".repeat(25_000);
+		const p = propose(store, { words: huge, decides: huge }, clock);
+		const res = requestRulingFeedback(store, p.id, { note: "Shorten this.", draft: "d".repeat(25_000) }, clock);
+		const held = store.wakes.held();
+		expect(held).toHaveLength(1);
+		expect(exceedsEncodedCap(held[0]!.message, held[0]!.deliveryId, TRANSFER_DIGEST_MAX_BYTES)).toBe(false);
+		expect(held[0]!.message).toContain("feedback: Shorten this.");
+		expect(held[0]!.deliveryId).toBe(res.deliveryId);
 	});
 
 	test("fences angle brackets in feedback so it cannot break out of the wake block", () => {
@@ -130,11 +169,11 @@ describe("requestRulingFeedback and rewordProposal", () => {
 			requestRulingFeedback(store, exp.id, { note: "fix" }, () => Date.parse("2027-01-01T00:00:00Z")),
 		).toThrow("expired on 2026-12-29");
 
-		expect(() => rewordProposal(store, exp.id, "   ", clock)).toThrow("empty wording");
-		expect(() => rewordProposal(store, "R999", "new", clock)).toThrow("no ruling R999");
-		expect(() => rewordProposal(store, live.id, "new", clock)).toThrow("already in force");
-		expect(() => rewordProposal(store, ret.id, "new", clock)).toThrow("is retired");
-		expect(() => rewordProposal(store, exp.id, "new", () => Date.parse("2027-01-01T00:00:00Z"))).toThrow(
+		expect(() => rewordProposal(store, exp.id, "   ", { clock })).toThrow("empty wording");
+		expect(() => rewordProposal(store, "R999", "new", { clock })).toThrow("no ruling R999");
+		expect(() => rewordProposal(store, live.id, "new", { clock })).toThrow("already in force");
+		expect(() => rewordProposal(store, ret.id, "new", { clock })).toThrow("is retired");
+		expect(() => rewordProposal(store, exp.id, "new", { clock: () => Date.parse("2027-01-01T00:00:00Z") })).toThrow(
 			"expired on 2026-12-29",
 		);
 
