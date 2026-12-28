@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scratchGitHome, testRunEnv } from "../scripts/git-env.ts";
@@ -49,33 +49,67 @@ test("a directory at the file path is an error, not an empty list", () => {
 	expect(fromFile).toThrow("is not a regular file");
 });
 
+const errorOf = (env: Record<string, string>) => {
+	try {
+		privateNames(env);
+		return "no error";
+	} catch (error) {
+		return (error as Error).message;
+	}
+};
+
+test("the errors name the file symbolically, never by its real path", () => {
+	mkdirSync(file);
+	expect(errorOf({ XDG_CONFIG_HOME: dir })).toBe("$XDG_CONFIG_HOME/chamberlain/private-names is not a regular file");
+	mkdirSync(join(dir, ".config", "chamberlain", "private-names"), { recursive: true });
+	expect(errorOf({ HOME: dir })).toBe("~/.config/chamberlain/private-names is not a regular file");
+});
+
+test.skipIf(process.getuid?.() === 0)(
+	"a file that may not be read is an error that keeps its code and hides its path",
+	() => {
+		writeFileSync(file, "zedcorp\n");
+		chmodSync(file, 0o000);
+		expect(errorOf({ XDG_CONFIG_HOME: dir })).toBe(
+			"$XDG_CONFIG_HOME/chamberlain/private-names cannot be read (EACCES)",
+		);
+	},
+);
+
+test("masking replaces every listed name, the longest first", async () => {
+	const { maskPrivateNames } = await import("../scripts/private-names.ts");
+	const pattern = privateNamesPattern({ [PRIVATE_NAMES_ENV]: "zed,zed-corp" });
+	expect(maskPrivateNames("core/Zed-Corp/zed.ts:1", pattern)).toBe("core/<private>/<private>.ts:1");
+});
+
 test("the pattern matches any name in any case, and takes each name literally", () => {
 	const pattern = privateNamesPattern({ [PRIVATE_NAMES_ENV]: "zed.corp,a(b" })!;
 	expect(["ZED.CORP", "x a(b y", "zedXcorp"].map((s) => pattern.test(s))).toEqual([true, true, false]);
 });
 
 test("the pre-push test run is handed the list although its HOME is scratch", () => {
-	writeFileSync(file, "zedcorp\nquux\n");
+	writeFileSync(file, "zed, corp\nquux\n");
 	const scratch = scratchGitHome();
 	try {
 		const env = testRunEnv({ XDG_CONFIG_HOME: dir }, scratch);
-		expect(privateNames(env)).toEqual(["zedcorp", "quux"]);
+		expect(privateNames(env)).toEqual(["zed, corp", "quux"]);
 	} finally {
 		rmSync(scratch.root, { recursive: true, force: true });
 	}
 });
 
-test("the test preload hands the developer's file to the tests although it replaces HOME", () => {
-	writeFileSync(file, "zedcorp\n");
+test("the test preload hands the developer's file to the tests although it replaces HOME, each name whole", () => {
+	writeFileSync(file, "zed, corp\nquux\n");
 	const probe = join(dir, "probe.test.ts");
+	const helper = JSON.stringify(join(import.meta.dir, "../scripts/private-names.ts"));
 	writeFileSync(
 		probe,
-		`import { expect, test } from "bun:test";\ntest("probe", () => expect(process.env.${PRIVATE_NAMES_ENV}).toBe("zedcorp"));\n`,
+		`import { expect, test } from "bun:test";\nimport { privateNames } from ${helper};\ntest("probe", () => expect(privateNames(process.env)).toEqual(["zed, corp", "quux"]));\n`,
 	);
 	const run = Bun.spawnSync({
 		cmd: [process.execPath, "test", probe],
 		cwd: join(import.meta.dir, ".."),
-		env: { PATH: process.env.PATH ?? "", XDG_CONFIG_HOME: dir },
+		env: { PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR ?? "", XDG_CONFIG_HOME: dir },
 		stdout: "pipe",
 		stderr: "pipe",
 	});

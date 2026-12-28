@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { NO_PRIVATE_NAMES, privateNamesPattern } from "../../../scripts/private-names.ts";
+import { maskPrivateNames, NO_PRIVATE_NAMES, privateNamesPattern } from "../../../scripts/private-names.ts";
 
 /**
  * The overhead monitor is a general Chamberlain feature, so no operator's name, repository, host, tool or model is built into its source or
@@ -18,14 +18,17 @@ const GENERIC = /nbost|treehouse|\/home\/|~\/dev/i;
 const MODELS = /claude-(opus|sonnet|haiku|fable)|\b(opus|sonnet|haiku) ?5/i;
 const PRIVATE = privateNamesPattern(process.env);
 
-/** Every source line any of the patterns matches, as its place and its text. */
-function hitsOf(...patterns: RegExp[]): { at: string; line: string }[] {
+/**
+ * The place of every source line any of the patterns matches. Places only, with listed names masked: a failure is printed in a
+ * public CI log, so no line, pattern or name goes into it.
+ */
+function hitsOf(...patterns: RegExp[]): string[] {
 	return files.flatMap((f) =>
 		readFileSync(`${root}${f}`, "utf8")
 			.split("\n")
-			.map((line, i) => ({ at: `${f}:${i + 1}`, line: line.trim() }))
-			.filter((hit) => patterns.some((p) => p.test(hit.line)))
-			.map(({ at, line }) => ({ at, line: line.slice(0, 100) })),
+			.flatMap((line, i) =>
+				patterns.some((p) => p.test(line.trim())) ? [maskPrivateNames(`${f}:${i + 1}`, PRIVATE)] : [],
+			),
 	);
 }
 
@@ -34,12 +37,11 @@ test("no operator path, account, tool or model is hard-coded in the overhead sou
 	expect(hitsOf(GENERIC, MODELS)).toEqual([]);
 });
 
-// Only places are reported: a failure is printed in a public CI log, so neither the line nor the pattern goes into it.
 test.skipIf(!PRIVATE)(
 	PRIVATE
 		? "no name on the private list is in the overhead source"
 		: `private names in the source: ${NO_PRIVATE_NAMES}`,
 	() => {
-		expect(hitsOf(PRIVATE!).map((hit) => hit.at)).toEqual([]);
+		expect(hitsOf(PRIVATE!)).toEqual([]);
 	},
 );

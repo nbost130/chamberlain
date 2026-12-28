@@ -1,26 +1,48 @@
 import { describe, expect, test } from "bun:test";
-import { NO_PRIVATE_NAMES, privateNamesPattern } from "../../../scripts/private-names.ts";
+import { maskPrivateNames, NO_PRIVATE_NAMES, privateNamesPattern } from "../../../scripts/private-names.ts";
 import { PRICE } from "../../testing/overhead-fixtures.ts";
-import { parseConfigDoc } from "../config/layout-schema.ts";
-import { OVERHEAD_DEFAULTS, parseOverhead, perPrConfigured } from "./config.ts";
+import { parseConfigDoc as parseDocRaw } from "../config/layout-schema.ts";
+import { OVERHEAD_DEFAULTS, parseOverhead as parseRaw, perPrConfigured } from "./config.ts";
 
 const PRIVATE = privateNamesPattern(process.env);
+/**
+ * `parse` with listed names masked in what it returns and throws. Every test here sees the defaults, and a failing assertion prints
+ * what it saw into a public CI log. Only the guard checks read them unmasked, and report booleans.
+ */
+function masked<A extends unknown[], R>(parse: (...args: A) => R): (...args: A) => R {
+	return (...args) => {
+		try {
+			return JSON.parse(maskPrivateNames(JSON.stringify(parse(...args)), PRIVATE));
+		} catch (error) {
+			throw new Error(maskPrivateNames((error as Error).message, PRIVATE));
+		}
+	};
+}
+const parseOverhead = masked(parseRaw);
+const parseConfigDoc = masked(parseDocRaw);
 const prices = { "m-1": PRICE };
 const refuses = (section: unknown, message: string | RegExp, steward?: string) =>
 	expect(() => parseOverhead(section, steward)).toThrow(message);
 
 describe("defaults are neutral", () => {
 	test("no section is the defaults, and nothing in them names a person, a repository, a model or a price", () => {
-		const c = parseOverhead(undefined);
-		expect(c).toEqual(OVERHEAD_DEFAULTS);
-		expect(c.enabled).toBe(false);
-		expect(c.github.owners).toEqual([]);
-		expect(c.github.repos).toEqual([]);
-		expect(c.prices).toEqual({});
-		expect(c.fleet.source).toBe("off");
-		expect(c.investigator.model).toBeNull();
-		expect(c.investigator.projectId).toBeNull();
-		expect(JSON.stringify(c)).not.toMatch(/claude|opus|sonnet|haiku|nbost/i);
+		const c = parseRaw(undefined);
+		// Booleans only, in every check that sees the defaults: a failure is printed in a public CI log, and a default could hold a private name.
+		expect({
+			asDeclared: Bun.deepEquals(c, OVERHEAD_DEFAULTS),
+			off: c.enabled === false && c.fleet.source === "off",
+			noOwnersOrRepos: c.github.owners.length === 0 && c.github.repos.length === 0,
+			noPrices: Object.keys(c.prices).length === 0,
+			noModelOrProject: c.investigator.model === null && c.investigator.projectId === null,
+			noOperatorWord: !/claude|opus|sonnet|haiku|nbost/i.test(JSON.stringify(c)),
+		}).toEqual({
+			asDeclared: true,
+			off: true,
+			noOwnersOrRepos: true,
+			noPrices: true,
+			noModelOrProject: true,
+			noOperatorWord: true,
+		});
 	});
 
 	test.skipIf(!PRIVATE)(
@@ -29,14 +51,14 @@ describe("defaults are neutral", () => {
 			: `private names in the defaults: ${NO_PRIVATE_NAMES}`,
 		() => {
 			// true or false only: a failure is printed in a public CI log, which must not show the pattern.
-			expect(PRIVATE!.test(JSON.stringify(parseOverhead(undefined)))).toBe(false);
+			expect(PRIVATE!.test(JSON.stringify(parseRaw(undefined)))).toBe(false);
 		},
 	);
 
 	test("every metric defaults to report-only, so nothing triggers until the operator says so", () => {
 		const t = parseOverhead({}).triggers;
-		expect([t.costPerPr.mode, t.noopRate.mode, t.spendShare.mode]).toEqual(["report", "report", "report"]);
-		expect(t.costPerPr).toEqual({ mode: "report" });
+		expect([t.costPerPr, t.noopRate, t.spendShare].every((x) => x.mode === "report")).toBe(true);
+		expect(Bun.deepEquals(t.costPerPr, { mode: "report" })).toBe(true);
 	});
 
 	test("with no owners or repos the per-PR metric is not configured", () => {

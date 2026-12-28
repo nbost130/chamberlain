@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { NO_PRIVATE_NAMES, privateNamesPattern } from "../../../scripts/private-names.ts";
+import { maskPrivateNames, NO_PRIVATE_NAMES, privateNamesPattern } from "../../../scripts/private-names.ts";
 import { cfgWith, HOUR, MODEL, NOW, wake } from "../../testing/overhead-fixtures.ts";
 import { crossing, fakeT3, heldOf, inv, noop, rig, rows, stateOf } from "../../testing/overhead-tick-rig.ts";
 import { memStore } from "../../testing/store.ts";
@@ -189,7 +189,8 @@ describe("what the investigator is told and what is kept", () => {
 		];
 		const r = rig({ rows: withKinds });
 		await r.tick();
-		const brief = r.t3.launched[0]?.brief ?? "";
+		// Masked: these assertions print the brief when they fail.
+		const brief = maskPrivateNames(r.t3.launched[0]?.brief ?? "", PRIVATE);
 		const id = r.t3.launched[0]?.seed as string;
 		expect(brief).toContain(`Overhead investigation ${id}`);
 		expect(brief).toContain("CROSSED");
@@ -206,7 +207,7 @@ describe("what the investigator is told and what is kept", () => {
 	test("carries the operator's own instructions at the end, and nothing else operator-specific", async () => {
 		const brief = await briefWithInstructions();
 		expect(brief.trimEnd().endsWith(OWN_INSTRUCTIONS)).toBe(true);
-		expect(brief).not.toMatch(/nbost|treehouse|~\/dev/i);
+		expect(/nbost|treehouse|~\/dev/i.test(brief)).toBe(false);
 	});
 
 	test.skipIf(!PRIVATE)(

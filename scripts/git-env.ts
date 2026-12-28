@@ -11,7 +11,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PRIVATE_NAMES_ENV, privateNames } from "./private-names.ts";
+import { forwardPrivateNames, privateNames } from "./private-names.ts";
 
 /**
  * Every variable that names a repository, an index, an object store, a config source or a git program, or that git exports to a hook.
@@ -102,8 +102,7 @@ export function scratchGitHome(): { root: string; home: string; env: Env } {
  */
 export function testRunEnv(base: Record<string, string | undefined>, scratch: { env: Env }): Env {
 	const env = { ...sealedGitEnv(base), ...scratch.env };
-	const names = privateNames(base);
-	if (names.length > 0) env[PRIVATE_NAMES_ENV] = names.join("\n");
+	forwardPrivateNames(privateNames(base), env);
 	if (base.HOME && env.PATH !== undefined)
 		env.PATH = env.PATH.split(":")
 			.filter((entry) => entry !== `${base.HOME}/bin`)
