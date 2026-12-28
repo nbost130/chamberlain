@@ -1,6 +1,6 @@
 /** Retention pruning for the wake outbox: in-transaction graph walk matching `isDischarged` in steward-discharge.ts. */
 
-import { RECEIPT_CLOCK_MARGIN_MS } from "../steward/steward-discharge.ts";
+import { MAX_DISCHARGE_DEPTH, RECEIPT_CLOCK_MARGIN_MS } from "../steward/steward-discharge.ts";
 import type { Db, Row } from "./sqlite-db.ts";
 
 type Candidate = { id: number; receiver: string | null; status: string };
@@ -17,7 +17,6 @@ type PruneGraph = {
 	hopSettled: Set<number>;
 };
 
-const MAX_DISCHARGE_DEPTH = 3;
 const DELETE_CHUNK_SIZE = 500;
 
 const LIVE_MEMBER_ITEMS_SQL = `SELECT ti.item_id, ti.orig_outbox_id, ti.root_outbox_id, m.outbox_id AS env_id
