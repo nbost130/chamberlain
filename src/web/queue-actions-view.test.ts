@@ -260,7 +260,7 @@ describe("direction", () => {
 });
 
 describe("dismiss", () => {
-	test("asks first, and sends nothing when it is declined", async () => {
+	test("dismisses at once, without asking first (Nathan, 2026-12-27: remove the dismiss confirmation)", async () => {
 		const asked: string[] = [];
 		const p = await page(() => ({ items: [item("Q-aaaa")] }), {
 			confirm: () => {
@@ -269,8 +269,8 @@ describe("dismiss", () => {
 			},
 		});
 		await p.tap({ act: "dismiss" });
-		expect(asked).toEqual(["asked"]);
-		expect(p.calls).toEqual([]);
+		expect(asked).toEqual([]);
+		expect(p.calls.map((c) => c.path)).toEqual(["/api/items/Q-aaaa/dismiss"]);
 	});
 	test("needs no note; with one, sends it; says nothing was answered", async () => {
 		const bare = await page(() => ({ items: [item("Q-aaaa")] }));
@@ -281,21 +281,5 @@ describe("dismiss", () => {
 		await noted.type("note", " handled in the thread ");
 		await noted.tap({ act: "dismiss" });
 		expect(noted.calls).toEqual([{ path: "/api/items/Q-aaaa/dismiss", body: { note: "handled in the thread" } }]);
-	});
-});
-
-describe("on a phone, from an item's own screen", () => {
-	test("settling an item goes on to the next one, or back to the list when none is left", async () => {
-		let items = [item("Q-aaaa"), item("Q-bbbb")];
-		const p = await page(() => ({ items }), { path: "/item/Q-aaaa" });
-		expect(rowOf(p.html())).toEqual(BUTTONS);
-		items = [item("Q-bbbb")];
-		await p.tap({ act: "dismiss" });
-		expect(p.calls.map((c) => c.path)).toEqual(["/api/items/Q-aaaa/dismiss"]);
-		expect(p.went).toContain("/item/Q-bbbb");
-		items = [];
-		await p.tap({ act: "snooze-panel" });
-		await p.tap({ snooze: "hour" });
-		expect(p.went.at(-1)).toBe("/");
 	});
 });

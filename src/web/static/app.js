@@ -631,11 +631,13 @@ async function answerItem(i, choice, moveOn) {
 		if (onItem && moveOn) go(next ? `/item/${next.id}` : "/", true);
 	} catch (e) { S.busy = false; failed(e); }
 }
-// Direction, Dismiss and Snooze each leave the queue the way an answer does. On a phone the item screen goes on to the next one.
-async function afterSettle(onItem) {
+// Direction, Dismiss, Snooze and Not now each move off the item the way an answer does. On a phone the item screen goes on to the next one:
+// `after` names it when the item stays in the list (Not now puts it last), else it is whatever now holds the item's place.
+async function afterSettle(onItem, after) {
 	S.busy = false;
 	await load();
-	const next = current();
+	if (after) reselect(after);
+	const next = after === undefined || current()?.id === after ? current() : undefined;
 	if (onItem) go(next ? `/item/${next.id}` : "/", true);
 }
 // Direction sends the note with no option chosen, so the note is required. Dismiss sends it if there is one. Neither is an answer to the question.
@@ -646,7 +648,6 @@ async function settleCurrent(kind) {
 	if (kind === "direction" && (i.secret || i.cardRequest)) return;
 	const note = (S.note[i.id] || "").trim();
 	if (kind === "direction" && !note) { S.noteOpen[i.id] = true; S.sheet = false; render(); toast("Write your direction in the note first. It goes to the Steward with no option chosen.", true); document.getElementById("note")?.focus(); return; }
-	if (kind === "dismiss" && !confirm(`Dismiss “${i.title}”? It leaves the queue and its hold closes. This is not an answer: nothing is settled.`)) return;
 	const waiting = isWaiting(i);
 	S.busy = true; render();
 	try {
@@ -678,10 +679,18 @@ function snoozeCustom() {
 async function unsnooze(id) {
 	try { await api(`/api/items/${encodeURIComponent(id)}/unsnooze`, {}); toast("Back on the active list."); await load(); } catch (e) { failed(e); }
 }
+// Not now puts the item last, so the item after it (or the first, from the last) is next. With nothing else waiting, a phone goes to the list.
 async function notNow() {
 	const i = current();
 	if (!i || S.busy) return;
-	try { await api(`/api/items/${encodeURIComponent(i.id)}/not-now`, {}); toast("Moved to the end of the queue."); await load(); } catch (e) { failed(e); }
+	const v = visible();
+	const after = (v[S.sel + 1] ?? v.find((x) => x.id !== i.id))?.id;
+	S.busy = true; render();
+	try {
+		await api(`/api/items/${encodeURIComponent(i.id)}/not-now`, {});
+		toast("Moved to the end of the queue.");
+		await afterSettle(S.route === "item", after ?? null);
+	} catch (e) { S.busy = false; failed(e); }
 }
 // Accept all opens a review first: each item's recommended answer, and for each one that proposes a ruling, the offer to save it with its
 // wording and scope. Nothing is saved unless its box is ticked. Only-you items and secrets never batch.
