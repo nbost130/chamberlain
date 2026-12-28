@@ -22,7 +22,11 @@ export function previewCarry(r: Ctx, l: Lane, row: OutboxRow): Carried | undefin
 	const now = r.clock();
 	pruneHeld(r, l, now);
 	const carriesNews = immediate(row) && row.kind !== "digest" && row.kind !== "transfer";
-	const held = r.store.wakes.held(l.name).filter((h) => (carriesNews ? h.kind !== "transfer" : !triggersWake(h)));
+	const inLanding = new Set([...r.landing.values()].flatMap((g) => g.carried?.members ?? []));
+	const held = r.store.wakes
+		.held(l.name)
+		.filter((h) => !inLanding.has(h.deliveryId))
+		.filter((h) => (carriesNews ? h.kind !== "transfer" : !triggersWake(h)));
 	const room = TRANSFER_DIGEST_MAX_BYTES - encodedSendBytes(row.message, row.deliveryId) - RIGHTS_RESERVE_BYTES;
 	if (!held.length || room <= 0) return undefined;
 	try {

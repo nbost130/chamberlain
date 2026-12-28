@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { HOLD_CEILING_MS } from "../core/decide/hold.ts";
+import { STALE_AFTER_MS } from "../core/delivery/deliver.ts";
 import { createRelay } from "../core/delivery/relay.ts";
 import { askQuestion, getQuestion } from "../core/items/questions.ts";
 import { heldOpen } from "../core/ops/afk-held.ts";
@@ -18,7 +19,7 @@ function scenario(debounceMs = 0) {
 	r.clock.t = T0;
 	askQuestion(web.store, question(id));
 	hold(web.store, id);
-	return { ...r, web, relay: r.relay() };
+	return { ...r, web, makeRelay: r.relay, relay: r.relay() };
 }
 
 test("dismissal closes the item and hold immediately, then waits through idle and busy deadlines", async () => {
@@ -61,6 +62,52 @@ test("an old dismissal does not shorten the debounce and rides the resulting dig
 	expect(r.posts[0]?.message).toContain(`dismissed decision-queue item ${id}`);
 	expect(r.store.wakes.find(deliveryId)?.status).toBe("delivered");
 	expect(r.store.wakes.held(null)).toEqual([]);
+});
+
+test("a passive dismissal stays held past the stale deadline without a warning or alarm", async () => {
+	const r = scenario();
+	expect((await r.web.post(id, "dismiss", {})).status).toBe(200);
+	r.clock.t += STALE_AFTER_MS + 1;
+	r.relay.audit();
+	expect(r.store.wakes.held(null).map((h) => h.deliveryId)).toEqual([deliveryId]);
+	expect(r.alarms).toEqual([]);
+	expect(r.events.map((e) => e.event)).not.toContain("deliver-stale");
+});
+
+test("a sibling wake cannot carry a dismissal whose first POST still owes its delivered commit", async () => {
+	const r = scenario();
+	expect((await r.web.post(id, "dismiss", {})).status).toBe(200);
+	r.outbox.deliver("First thread needs input", "thread:first", { kind: "needs_input" });
+	r.clock.t++;
+	r.outbox.deliver("Second thread needs input", "thread:second", { kind: "needs_input" });
+	const first = r.store.wakes.find("thread:first")!;
+	const store = r.store;
+	let fail = true;
+	const relay = r.makeRelay({
+		...store,
+		wakes: {
+			...store.wakes,
+			finish: (rowId, status, now) => {
+				if (fail && rowId === first.id && status === "delivered") throw new Error("SQLITE_FULL");
+				return store.wakes.finish(rowId, status, now);
+			},
+		},
+	});
+	await relay.pass();
+	expect(r.ids()).toEqual(["thread:first", "thread:second"]);
+	const notice = `dismissed decision-queue item ${id}`;
+	expect(r.posts[0]?.message).toContain(notice);
+	expect(store.wakes.find("thread:first")?.status).toBe("pending");
+	expect(store.wakes.find("thread:second")?.status).toBe("delivered");
+	expect(r.posts[1]?.message).not.toContain(notice);
+	expect(store.wakes.held(null).map((h) => h.deliveryId)).toEqual([deliveryId]);
+
+	fail = false;
+	await relay.pass();
+	expect(r.ids()).toEqual(["thread:first", "thread:second"]);
+	expect(store.wakes.find("thread:first")?.status).toBe("delivered");
+	expect(store.wakes.find(deliveryId)?.status).toBe("delivered");
+	expect(store.wakes.held(null)).toEqual([]);
 });
 
 test("a dismissal with a note still wakes an idle Steward", async () => {
