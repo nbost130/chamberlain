@@ -1,15 +1,16 @@
 /**
- * The phone's item screen (#246, Nathan 2026-12-27): the answers dock at the bottom, a tap is held five seconds with an Undo before it is sent,
- * and leaving the page sends a held answer at once. Plus the Deepfield / Tokyo Night switch, saved per device and applied before the first paint
+ * The phone's item screen (#246, #257, Nathan 2026-12-27): the answers dock at the bottom, and a tap moves straight on to the next item while the
+ * answer is held five seconds behind the top toast's Undo; leaving the page sends a held answer at once. Plus the Deepfield / Tokyo Night switch, saved per device and applied before the first paint
  * (static/theme.js). The server's answer is unchanged: one POST, sent once.
  */
 import { describe, expect, test } from "bun:test";
 import { phoneItem, phonePage, themeOnLoad } from "../testing/web-phone-dock-fixtures.ts";
 
-describe("the dock answers with one tap, held five seconds", () => {
-	test("one tap target per option, the recommended one marked, and the ruling as a switch", async () => {
+describe("the dock answers with one tap, held five seconds behind the top toast", () => {
+	test("opened: one tap target per option, the recommended one marked, and the ruling as a switch", async () => {
 		const p = await phonePage([phoneItem()]);
-		const dock = p.app.innerHTML.slice(p.app.innerHTML.indexOf('<div class="dock"'));
+		await p.tap({ act: "dock-toggle" });
+		const dock = p.app.innerHTML.slice(p.app.innerHTML.indexOf('<div class="dock'));
 		expect(dock.match(/data-tap="\d"/g)).toEqual(['data-tap="0"', 'data-tap="1"']);
 		expect(dock).toMatch(/class="tap rec-tap"[^>]*data-tap="0"/);
 		expect(dock).toContain('role="switch" aria-checked="false" data-act="rule-toggle"');
@@ -17,25 +18,37 @@ describe("the dock answers with one tap, held five seconds", () => {
 		expect(dock).toContain('data-act="more"');
 	});
 
-	test("a tap sends nothing yet: it shows Undo, holds every other control, and sets one five-second timer", async () => {
-		const p = await phonePage([phoneItem()]);
+	test("a tap sends nothing yet and moves straight on: the next item, unheld, under the top toast with its Undo", async () => {
+		const p = await phonePage([phoneItem(), phoneItem({ id: "Q-dock2", title: "Next one" })]);
 		await p.tap({ tap: "1" });
 		expect(p.answers()).toHaveLength(0);
 		expect(p.held()).toBe(1);
-		expect(p.app.innerHTML).toContain("Sending “Merge commit” to Build: checkout page");
-		expect(p.app.innerHTML).toContain('data-act="undo"');
-		expect(p.app.innerHTML).toMatch(/class="tap sending" data-tap="1" disabled/);
-		expect(p.app.innerHTML).toMatch(/class="tap rec-tap" data-tap="0" disabled/);
+		expect(p.location.pathname).toBe("/item/Q-dock2");
+		expect(p.app.innerHTML).toContain("<h1>Next one</h1>");
+		expect(p.app.innerHTML).toContain('class="held" data-act="undo"');
+		expect(p.app.innerHTML).toContain("Sent “Merge commit”<small>Build: checkout page</small>");
+		expect(p.app.innerHTML).not.toMatch(/data-tap="\d" disabled/);
 	});
 
-	test("Undo cancels: the timer is gone and nothing is ever sent", async () => {
-		const p = await phonePage([phoneItem()]);
+	test("the toast's Undo sends nothing and goes back to the item, with its choices", async () => {
+		const p = await phonePage([phoneItem(), phoneItem({ id: "Q-dock2", title: "Next one" })]);
 		await p.tap({ tap: "1" });
 		await p.tap({ act: "undo" });
 		expect(p.held()).toBe(0);
 		await p.pass(5000);
 		expect(p.answers()).toHaveLength(0);
-		expect(p.app.innerHTML).not.toContain('data-act="undo"');
+		expect(p.location.pathname).toBe("/item/Q-dock1");
+		expect(p.app.innerHTML).toContain("<h1>Squash-merge the checkout PRs?</h1>");
+		expect(p.app.innerHTML).toContain('data-tap="0"');
+		expect(p.app.innerHTML).not.toContain('class="held"');
+	});
+
+	test("the last item answered goes to the queue, with the toast", async () => {
+		const p = await phonePage([phoneItem()]);
+		await p.tap({ tap: "0" });
+		expect(p.location.pathname).toBe("/");
+		expect(p.app.innerHTML).toContain('class="held" data-act="undo"');
+		expect(p.app.innerHTML).not.toContain("Squash-merge the checkout PRs?");
 	});
 
 	test("the hold running out sends the answer once, with the tapped choice and the ruling as it stands then", async () => {
@@ -52,6 +65,8 @@ describe("the dock answers with one tap, held five seconds", () => {
 		expect(a!.keepalive).toBe(true);
 		expect(a!.headers).toMatchObject({ "content-type": "application/json", "x-decision-queue": "1" });
 		expect(a!.body).toMatchObject({ choice: 0, saveRuling: true, rulingWording: "Squash-merge every PR in acme/shop" });
+		expect(p.toast.textContent, "the top toast already said it: no second toast").toBe("");
+		expect(p.app.innerHTML).not.toContain('class="held"');
 	});
 
 	test("leaving the page sends a held answer at once, with keepalive; the cleared timer sends nothing more", async () => {

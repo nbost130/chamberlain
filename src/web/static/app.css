@@ -31,7 +31,7 @@
 :root[data-theme="deepfield"] body { background-image: radial-gradient(ellipse 100% 360px at 50% -80px, var(--bg-glow), transparent 70%); background-repeat: no-repeat; }
 :root[data-theme="deepfield"] *, :root[data-theme="deepfield"] *::before, :root[data-theme="deepfield"] *::after { border-radius: 2px !important; }
 /* Square corners are for boxes: a status dot and the switch's track and thumb stay round. */
-:root[data-theme="deepfield"] :is(.dot, .sw), :root[data-theme="deepfield"] .sw::after { border-radius: 999px !important; }
+:root[data-theme="deepfield"] :is(.dot, .sw, .grab span), :root[data-theme="deepfield"] .sw::after { border-radius: 999px !important; }
 :root[data-theme="deepfield"] :is(.group, .legend, .lbl, .chip, .pos) { letter-spacing: .16em; text-transform: uppercase; }
 /* An option's label is the answer itself, read as written; it only shares the .lbl class with the small headings. */
 :root[data-theme="deepfield"] .opt .lbl { letter-spacing: normal; text-transform: none; }
@@ -364,7 +364,7 @@ a.mini { color: var(--text); }
 .banner > svg { color: var(--yellow); flex: none; }
 .theme-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--cyan); }
 .theme-btn:hover { border-color: var(--blue); }
-.mhealth, .dock, .sheet-back, .mtop .more, .rgrid { display: none; }
+.mhealth, .dock, .sheet-back, .mtop .more, .rgrid, .held { display: none; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* Phone keyboards aside, a touch screen has no use for the key hints. */
 @media (pointer: coarse) { .kbd, .hints { display: none !important; } }
@@ -428,14 +428,22 @@ a.mini { color: var(--text); }
 	.tap .det { font-size: 13px; color: var(--text2); }
 	.tap .rec { margin-left: 6px; font-family: var(--mono); font-size: 10px; letter-spacing: .08em; color: var(--blue); }
 	.tap.rec-tap { border-color: var(--blue); box-shadow: var(--glow); }
-	.tap.sending { border-color: var(--blue); background: var(--pick); opacity: 1; }
-	.tap:disabled:not(.sending) { opacity: .4; }
+	.tap:disabled { opacity: .4; }
+	/* The dock is a bottom sheet (#257): a grabber on top, folded to the recommended choice until opened. */
+	.grab { display: flex; justify-content: center; align-items: center; width: calc(100% + 24px); height: 22px; margin: -8px -12px -4px; padding: 0; border: 0; background: transparent; touch-action: none; }
+	.grab span { width: 40px; height: 5px; border-radius: 999px; background: var(--edge); }
+	.more-choices { align-self: center; min-height: 36px; padding: 0 14px; border: 0; background: transparent; color: var(--blue); font-family: var(--mono); font-size: 12px; letter-spacing: .06em; }
+	.dock.open { max-height: 78vh; overflow-y: auto; overscroll-behavior: contain; }
+	.dock.open .tap:not(.rec-tap) { animation: tap-in .18s ease-out; }
 	.dock-subs { display: flex; gap: 6px; }
 	.dsub { flex: 1; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--text2); font-size: 13px; text-decoration: none; }
 	a.dsub:hover { color: var(--text); }
-	.undo { position: relative; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 4px 8px 2px; overflow: hidden; font-size: 13.5px; color: var(--text); }
-	.undo span { flex: 1; min-width: 0; }
-	.undo-btn { min-height: 40px; border: 1px solid var(--edge); border-radius: 999px; background: var(--raise); padding: 0 16px; color: var(--cyan); font-family: var(--mono); font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+	/* A held answer's toast, at the top of the screen; the whole toast is its Undo (#257). */
+	.held { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 10px; right: 10px; z-index: 60; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 14px 12px; overflow: hidden; border: 1px solid var(--edge); border-radius: 14px; background: var(--raise); color: var(--text); text-align: left; font-size: 14px; box-shadow: 0 8px 24px var(--shadow), var(--btn-glow); animation: held-in .2s ease-out; }
+	.held-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+	.held-t, .held-t small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.held-t small { font-size: 12px; color: var(--muted); }
+	.held-u { flex: none; padding: 8px 14px; border: 1px solid var(--edge); border-radius: 999px; color: var(--cyan); font-family: var(--mono); font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 	.undo-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--blue); transform-origin: left; animation: undo-drain 5s linear forwards; }
 	.sheet-back { display: flex; align-items: flex-end; position: fixed; inset: 0; background: var(--scrim); z-index: 40; }
 	.sheet { width: 100%; display: flex; flex-direction: column; padding: 14px 12px calc(18px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--edge); border-radius: 16px 16px 0 0; box-shadow: var(--btn-glow); }
@@ -446,4 +454,6 @@ a.mini { color: var(--text); }
 	.sheet .snooze-panel { padding: 8px 10px 12px; }
 }
 @keyframes undo-drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
-@media (prefers-reduced-motion: reduce) { .undo-bar { animation: none; } }
+@keyframes tap-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes held-in { from { opacity: 0; transform: translateY(-12px); } }
+@media (prefers-reduced-motion: reduce) { .undo-bar, .held, .dock.open .tap:not(.rec-tap) { animation: none; } }

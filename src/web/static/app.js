@@ -92,9 +92,8 @@ function openLinkedRuling() {
 	if (r) { S.rfilter = r.status === "proposed" ? "proposed" : r.status === "retired" ? "retired" : "all"; reselect(id); }
 	history.replaceState({}, "", "/rulings");
 }
-function go(path, replace) { S.sheet = false; (replace ? history.replaceState : history.pushState).call(history, {}, "", path); load(); }
-// Browser Back with an answer held sends it first, then reads the page the address now names (#246).
-window.addEventListener("popstate", () => (S.pending ? sendPending(false).then(() => load()) : load()));
+function go(path, replace) { S.sheet = false; S.dockOpen = false; (replace ? history.replaceState : history.pushState).call(history, {}, "", path); load(); }
+window.addEventListener("popstate", load);
 
 // `opts.keep` (a reload nobody asked for: the page came back into view, a snooze ran out) keeps the selected item or ruling by its id, not its
 // place, and puts the cursor back in the field being typed in. popstate passes its event here, which has no `keep`.
@@ -193,8 +192,10 @@ function scheduleReturn() {
 // A flagged risk declaration (the server's riskView, src/core/items/risk.ts) is always urgent too: the flag only ever adds urgency.
 const urgentOf = (i) => i.urgent !== false || i.secret === true || Boolean(i.cardRequest) || /^\s*(approval|secret)\s*$/i.test(i.tag || "") || Boolean(i.riskView?.flagged);
 const visible = () => {
-	if (S.sideTab) return S[S.sideTab];
-	const f = S.filter === "all" ? S.items : S.items.filter((i) => i.kind === S.filter);
+	// An answer held in the page (#257) has left the list: its item comes back only on Undo, or with a refusal.
+	const out = (i) => i.id !== S.pending?.id;
+	if (S.sideTab) return S[S.sideTab].filter(out);
+	const f = (S.filter === "all" ? S.items : S.items.filter((i) => i.kind === S.filter)).filter(out);
 	// Urgent first, grouped in kind order, then the non-urgent ones (urgent: false) in kind order; the server ranks within each kind.
 	const byKind = (list) => KINDS.flatMap((k) => list.filter((i) => i.kind === k.kind));
 	return [...byKind(f.filter(urgentOf)), ...byKind(f.filter((i) => !urgentOf(i)))];
@@ -295,22 +296,33 @@ function actionsHtml(i, settles, lead = "") {
 	return `<div class="item-actions" role="group" aria-label="Ways to handle this">${lead}${link}<button type="button" class="mini" data-act="snooze-panel" aria-expanded="${open}" title="Put it off until later; it returns on its own">Snooze</button>${direction}${dismiss}</div>${choices}`;
 }
 
-// ---- the phone's dock and More sheet (#246) ----
-// On a phone the answers dock at the bottom of the item screen: one tap target per option. A tap is held UNDO_MS with an Undo before it is sent
-// (tapAnswer); the server's answer stays one step. Desktop never draws the dock (app.css), so nothing there is held.
+// ---- the phone's dock and More sheet (#246, #257) ----
+// On a phone the answers dock at the bottom of the item screen, a bottom sheet with a grabber: it opens on the recommended choice alone, and the
+// grabber, a swipe up or "N more" shows every choice (a swipe down folds it again). A tap answers and moves straight on to the next item; the
+// answer is held UNDO_MS in the page behind the top toast's Undo before it is sent (tapAnswer). Desktop never draws the dock (app.css).
 const UNDO_MS = 5000;
+const recOf = (i) => (Number.isInteger(i.recommended) && i.options[i.recommended] ? i.recommended : undefined);
+// Folded only when there is a recommendation to fold to and something else to hide; S.dockOpen is the id of the item opened, as S.sheet is.
+const dockFolded = (i) => recOf(i) !== undefined && i.options.length > 1 && S.dockOpen !== i.id;
 function dockHtml(i, answerable) {
-	const p = S.pending?.id === i.id ? S.pending : undefined;
-	const hold = Boolean(p) || S.busy;
+	const hold = S.busy;
 	const link = threadHref(i) ? `<a class="dsub" href="${esc(threadHref(i))}">Open thread</a>` : "";
 	const subs = `<div class="dock-subs">${answerable ? `<button type="button" class="dsub" data-act="note-open" ${hold ? "disabled" : ""}>Note</button>` : link}<button type="button" class="dsub" data-act="not-now" ${hold ? "disabled" : ""}>Not now</button><button type="button" class="dsub" data-act="more" aria-haspopup="dialog" aria-expanded="${S.sheet === i.id}" ${hold ? "disabled" : ""}>More…</button></div>`;
 	if (!answerable) return `<div class="dock" role="group" aria-label="Ways to handle this">${subs}</div>`;
 	const on = Boolean(S.save[i.id]);
-	const undo = p ? `<div class="undo" role="status"><span>Sending “${esc(p.label)}” to ${esc(p.thread)}</span><button type="button" class="undo-btn" data-act="undo">Undo</button><i class="undo-bar"></i></div>` : "";
+	const folded = dockFolded(i), n = i.options.length, foldable = recOf(i) !== undefined && n > 1;
+	const grab = foldable ? `<button type="button" class="grab" data-act="dock-toggle" aria-expanded="${!folded}" aria-label="${folded ? `Show all ${n} choices` : "Show only the recommended choice"}"><span aria-hidden="true"></span></button>` : "";
+	const more = folded ? `<button type="button" class="more-choices" data-act="dock-toggle" aria-expanded="false">${n - 1} more choice${n === 2 ? "" : "s"} <span aria-hidden="true">▴</span></button>` : "";
 	const head = `<div class="dock-h"><span class="lbl">Tap to answer</span><button type="button" class="rswitch" role="switch" aria-checked="${on}" data-act="rule-toggle" ${hold ? "disabled" : ""}><span class="sw" aria-hidden="true"></span>Save as a ruling</button></div>`;
-	const taps = i.options.map((o, k) => `<button type="button" class="tap${k === i.recommended ? " rec-tap" : ""}${p?.choice === k ? " sending" : ""}" data-tap="${k}" ${hold ? "disabled" : ""}>
-		<span class="lbl2">${inlineHtml(o.label)}${k === i.recommended ? '<span class="rec">RECOMMENDED</span>' : ""}</span>${o.detail ? `<span class="det">${inlineHtml(o.detail)}</span>` : ""}</button>`).join("");
-	return `<div class="dock" role="group" aria-label="Answer">${undo || head}${taps}${subs}</div>`;
+	const taps = i.options.map((o, k) => (folded && k !== i.recommended ? "" : `<button type="button" class="tap${k === i.recommended ? " rec-tap" : ""}" data-tap="${k}" ${hold ? "disabled" : ""}>
+		<span class="lbl2">${inlineHtml(o.label)}${k === i.recommended ? '<span class="rec">RECOMMENDED</span>' : ""}</span>${o.detail ? `<span class="det">${inlineHtml(o.detail)}</span>` : ""}</button>`)).join("");
+	return `<div class="dock${foldable && !folded ? " open" : ""}" role="group" aria-label="Answer">${grab}${head}${taps}${more}${subs}</div>`;
+}
+// The held answer's toast, at the top of the screen: the whole toast is its Undo.
+function heldToastHtml() {
+	const p = S.pending;
+	if (!p) return "";
+	return `<button type="button" class="held" data-act="undo" aria-label="Sent “${esc(p.label)}” to ${esc(p.thread)}. Undo"><span class="held-t">Sent “${esc(p.label)}”<small>${esc(p.thread)}</small></span><span class="held-u">Undo</span><i class="undo-bar"></i></button>`;
 }
 // More: the ways to handle an item that are not an answer. Snooze opens its choices in place; the rest act at once and close the sheet.
 // S.sheet is the id of the item it was opened on: it never shows over another one.
@@ -334,23 +346,33 @@ function openNote() {
 	document.getElementById("note")?.focus();
 }
 const findItem = (id) => [...S.items, ...S.ideas, ...S.reviews].find((i) => i.id === id);
+// A tap holds the answer and shows the next item at once (the held item leaves the list, so the same place holds the next one). An answer
+// already held for another item is sent first: one is held at a time.
 function tapAnswer(k) {
 	const i = current();
-	if (!i || i.secret || i.cardRequest || S.busy || S.pending || !i.options[k]) return;
+	if (!i || i.secret || i.cardRequest || S.busy || !i.options[k]) return;
+	if (S.pending) sendPending(false);
 	S.pick[i.id] = k;
 	S.pending = { id: i.id, choice: k, label: plainLabel(i.options[k].label), thread: i.thread, at: Date.now() };
-	S.pending.timer = setTimeout(() => sendPending(true), UNDO_MS);
+	S.pending.timer = setTimeout(() => sendPending(false), UNDO_MS);
+	S.sheet = false; S.dockOpen = false;
+	if (!current() && visible().length) S.sel = 0; // the last one in order: on to the first still waiting
+	const next = current();
+	if (next) history.replaceState({}, "", `/item/${next.id}`);
+	else { S.route = "queue"; S.sel = 0; history.replaceState({}, "", "/"); }
 	render();
 }
+// Undo: nothing is sent, and the page goes back to the item, with its choices as they were.
 function undoPending() {
-	if (!S.pending) return;
-	clearTimeout(S.pending.timer);
+	const p = S.pending;
+	if (!p) return;
+	clearTimeout(p.timer);
 	S.pending = undefined;
-	render();
+	go(`/item/${p.id}`, true);
 }
-// The hold ran out, or the page is moving on (Back) or leaving: send it now, with keepalive so it outlives a page being left. The send is the
-// desktop answer's own (answerItem): S.busy holds every control and the page's reads until its reply, progress counts only a recorded answer,
-// and a refusal is shown with the item still there to answer again. `moveOn` goes to the next item afterwards, as an answer does.
+// The hold ran out, another answer was tapped, or the page is leaving: send it now, with keepalive so it outlives a page being left. The send
+// is the desktop answer's own (answerItem): S.busy holds every control and the page's reads until its reply, progress counts only a recorded
+// answer, and a refusal is toasted with the item back in the list to answer again. The page has already moved on, so `moveOn` is false.
 async function sendPending(moveOn) {
 	const p = S.pending;
 	if (!p) return;
@@ -358,7 +380,7 @@ async function sendPending(moveOn) {
 	S.pending = undefined;
 	const i = findItem(p.id);
 	if (!i) { toast("That question was settled elsewhere; nothing was sent.", true); render(); return; }
-	await answerItem(i, p.choice, moveOn, true);
+	await answerItem(i, p.choice, moveOn, { keepalive: true, quiet: true });
 }
 // Leaving the page is not an undo: going hidden or the page closing sends a held answer at once.
 const sendPendingOnLeave = () => { if (S.pending) sendPending(false); };
@@ -508,7 +530,7 @@ function detailHtml() {
 	const link = threadHref(i) ? "" : `<span class="open">${esc(i.server)} · ${esc(i.threadId || "")}</span>`;
 	const done = S.sideTab ? 0 : S.done;
 	const pos = done + S.sel + 1, total = S.sideTab ? v.length : S.total || v.length;
-	const mtop = `<div class="mtop"><a href="/" data-nav="/" aria-label="Back to decisions">${ICON.back}</a><span class="pos">${S.sel + 1} of ${v.length}</span><div class="bar" aria-hidden="true">${Array.from({ length: Math.min(total, 12) }, (_, k) => `<span class="${k < S.done ? "done" : k === pos - 1 ? "here" : ""}"></span>`).join("")}</div>${themeBtn()}<button type="button" class="more" data-act="more" aria-label="More ways to handle this" aria-haspopup="dialog" aria-expanded="${S.sheet === i.id}" ${S.pending || S.busy ? "disabled" : ""}>${ICON.more}</button></div>`;
+	const mtop = `<div class="mtop"><a href="/" data-nav="/" aria-label="Back to decisions">${ICON.back}</a><span class="pos">${S.sel + 1} of ${v.length}</span><div class="bar" aria-hidden="true">${Array.from({ length: Math.min(total, 12) }, (_, k) => `<span class="${k < S.done ? "done" : k === pos - 1 ? "here" : ""}"></span>`).join("")}</div>${themeBtn()}<button type="button" class="more" data-act="more" aria-label="More ways to handle this" aria-haspopup="dialog" aria-expanded="${S.sheet === i.id}" ${S.busy ? "disabled" : ""}>${ICON.more}</button></div>`;
 	// The phone opens the note and the ruling's wording only when asked (app.css); desktop shows both always.
 	const cls = `detail${S.noteOpen[i.id] || S.note[i.id] ? " note-open" : ""}${S.save[i.id] ? " rule-on" : ""}`;
 	const head = `<div class="crumbs"><span class="chip ${i.kind}">${kind.chip}</span>${riskChipHtml(i)}<span>${esc(i.thread)}</span><span>${agoLong(i.createdAt)}</span>${i.blocks ? `<span>${esc(i.blocks)}</span>` : ""}${link}</div>
@@ -546,7 +568,7 @@ function renderQueue() {
 	app.className = `app ${S.route === "item" ? "on-item" : ""}${S.healthOpen ? " health-open" : ""}`;
 	app.innerHTML = `${header()}<details><summary>${esc(S.health ? `Steward: ${S.health.verdict} · ${S.health.at}${Date.now() - Date.parse(S.health.at) > 2 * 3600_000 ? " · stale" : ""}` : "Steward health: awaiting first measurement")}</summary><pre>${esc(S.health?.report ?? "")}${S.overhead ? esc(`\n\nOverhead (24 h): ${S.overhead.line}${S.overhead.crossed.map((c) => `\nOver threshold: ${c}`).join("")}${S.overhead.open ? `\nInvestigation ${S.overhead.open} is open.` : ""}${S.overhead.unavailable.map((u) => `\nUnavailable: ${u}`).join("")}`) : ""}</pre></details><main class="main">${listHtml()}${detailHtml()}</main>${cardsHtml()}${batchHtml()}
 		<footer class="hints"><span><span class="kbd">J</span> <span class="kbd">K</span> move</span><span><span class="kbd">1</span>–<span class="kbd">9</span> choose</span><span><span class="kbd">Enter</span> answer</span><span><span class="kbd">H</span> not now</span><span><span class="kbd">R</span> note</span><span><span class="kbd">S</span> save as ruling</span><span><span class="kbd">Shift</span> <span class="kbd">Enter</span> accept every recommendation</span><span class="right">Only-you items and secrets never batch</span></footer>
-		<footer class="mbar q-mbar"><button type="button" class="btn-primary" data-act="accept-all" ${batch ? "" : "disabled"}>Accept ${batch} recommendation${batch === 1 ? "" : "s"}</button></footer>`;
+		<footer class="mbar q-mbar"><button type="button" class="btn-primary" data-act="accept-all" ${batch ? "" : "disabled"}>Accept ${batch} recommendation${batch === 1 ? "" : "s"}</button></footer>${heldToastHtml()}`;
 }
 
 // An answer's body: the choice, the note, and the ruling as they stand when it is sent.
@@ -557,15 +579,16 @@ function answerBody(i, choice) {
 }
 async function answerCurrent() {
 	const i = current();
-	if (!i || i.secret || i.cardRequest || S.busy || S.pending) return;
+	if (!i || i.secret || i.cardRequest || S.busy) return;
 	await answerItem(i, defaultPick(i), true);
 }
-async function answerItem(i, choice, moveOn, keepalive) {
+// `held` is a held answer's send (sendPending): keepalive, and no toast, since the top toast already said it.
+async function answerItem(i, choice, moveOn, held) {
 	S.busy = true; render();
 	try {
-		const r = await api(`/api/items/${encodeURIComponent(i.id)}/answer`, answerBody(i, choice), keepalive);
+		const r = await api(`/api/items/${encodeURIComponent(i.id)}/answer`, answerBody(i, choice), held?.keepalive);
 		if (!S.sideTab) S.done++;
-		toast(`Answered “${i.title}”${r.ruling ? `, and saved ruling ${r.ruling} (${scopeLabel(r.scope ?? "steward")})` : ""}. ${r.to === "thread" ? "It goes straight to its thread." : "Recorded; the wake to the Steward is queued."}`);
+		if (!held?.quiet) toast(`Answered “${i.title}”${r.ruling ? `, and saved ruling ${r.ruling} (${scopeLabel(r.scope ?? "steward")})` : ""}. ${r.to === "thread" ? "It goes straight to its thread." : "Recorded; the wake to the Steward is queued."}`);
 		const onItem = S.route === "item";
 		S.busy = false;
 		await load();
@@ -856,7 +879,35 @@ function render() {
 	// A redraw mid-hold (a snooze ran out) keeps the bar where the hold is; CSP refuses a style="" attribute, so it is set here.
 	const bar = S.pending && app.querySelector(".undo-bar");
 	if (bar) bar.style.animationDelay = `-${Math.min(UNDO_MS, Date.now() - S.pending.at)}ms`;
+	// The toast slides in once: a redraw after that (the next item's read) draws it in place.
+	const held = S.pending && Date.now() - S.pending.at > 250 && app.querySelector(".held");
+	if (held) held.style.animationName = "none";
 }
+// The dock folds to the recommended choice and opens to all of them (#257).
+function toggleDock(open) {
+	const i = current();
+	if (!i || recOf(i) === undefined || i.options.length < 2) return;
+	const now = S.dockOpen === i.id;
+	const want = open ?? !now;
+	if (want === now) return;
+	S.dockOpen = want ? i.id : false;
+	render();
+}
+// A swipe on the dock, as a bottom sheet takes one: up opens it, down folds it (a swipe down in an open dock scrolled into its choices scrolls).
+const SWIPE_PX = 40;
+let swipe;
+app.addEventListener("touchstart", (ev) => {
+	const d = ev.target.closest?.(".dock");
+	swipe = d && ev.touches?.length === 1 ? { y: ev.touches[0].clientY, top: d.scrollTop } : undefined;
+}, { passive: true });
+app.addEventListener("touchend", (ev) => {
+	const s0 = swipe;
+	swipe = undefined;
+	const y = ev.changedTouches?.[0]?.clientY;
+	if (!s0 || y === undefined) return;
+	if (y - s0.y <= -SWIPE_PX) toggleDock(true);
+	else if (y - s0.y >= SWIPE_PX && s0.top <= 0) toggleDock(false);
+}, { passive: true });
 // The More sheet is a modal dialog: opening it moves focus into it, closing puts focus back on the More that opened it.
 function openSheet(trigger) {
 	const i = current();
@@ -883,12 +934,7 @@ app.addEventListener("click", (ev) => {
 	if (a0 === "health") { S.healthOpen = !S.healthOpen; render(); return; }
 	// A tap on the sheet's backdrop closes it; a tap inside the sheet is the sheet's.
 	if (a0 === "sheet-close") { if (ev.target === t) closeSheet(); return; }
-	// While an answer is held only Undo, the theme and health act, and Back moves on: the held answer is sent and its reply comes in before the
-	// page goes back. Every other control is held (drawn disabled); a link out of the page sends it as the page leaves (sendPendingOnLeave).
-	if (S.pending) {
-		if (t.dataset.nav) { ev.preventDefault(); const to = t.dataset.nav; sendPending(false).then(() => go(to)); }
-		return;
-	}
+	if (a0 === "dock-toggle") { toggleDock(); return; }
 	if (t.dataset.tap !== undefined) { tapAnswer(Number(t.dataset.tap)); return; }
 	if (a0 === "more") { if (sheetOpen()) closeSheet(); else openSheet(t); return; }
 	if (a0 === "note-open") { openNote(); return; }
@@ -973,8 +1019,6 @@ document.addEventListener("keydown", (ev) => {
 		return;
 	}
 	if (typing) return;
-	// While an answer is held no shortcut acts: Undo, or the hold running out, comes first.
-	if (S.pending) return;
 	// A focused radar dot reads itself on Enter or Space; neither answers the question from there.
 	if (el?.dataset?.riskDim !== undefined && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); showRisk(el); return; }
 	const k = ev.key;
