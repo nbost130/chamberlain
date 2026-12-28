@@ -92,9 +92,24 @@ function openLinkedRuling() {
 	if (r) { S.rfilter = r.status === "proposed" ? "proposed" : r.status === "retired" ? "retired" : "all"; reselect(id); }
 	history.replaceState({}, "", "/rulings");
 }
-function go(path, replace) { S.sheet = false; (replace ? history.replaceState : history.pushState).call(history, {}, "", path); load(); }
-// Browser Back with an answer held sends it first, then reads the page the address now names (#246).
-window.addEventListener("popstate", () => (S.pending ? sendPending(false).then(() => load()) : load()));
+// The phone breakpoint (matches @media (max-width: 760px) in app.css).
+const phoneMq = typeof matchMedia === "function" ? matchMedia("(max-width: 760px)") : null;
+const isPhone = () => Boolean(phoneMq?.matches);
+
+// Navigation counter and in-flight mutation tracker: Back waits for a held or in-flight answer before reading the new address, and bumping
+// `navSeq` prevents a completing answer/settle/snooze from clobbering the user's new route (#246).
+let navSeq = 0;
+let inflight = null;
+function go(path, replace) { navSeq++; S.sheet = false; (replace ? history.replaceState : history.pushState).call(history, {}, "", path); load(); }
+// Browser Back with an answer held or in flight waits for it first, then reads the page the address now names (#246).
+window.addEventListener("popstate", () => {
+	const nav = ++navSeq;
+	S.sheet = false;
+	const after = () => { if (nav === navSeq) load(); };
+	if (S.pending) sendPending(false, false).then(after);
+	else if (inflight) inflight.then(after);
+	else load();
+});
 
 // `opts.keep` (a reload nobody asked for: the page came back into view, a snooze ran out) keeps the selected item or ruling by its id, not its
 // place, and puts the cursor back in the field being typed in. popstate passes its event here, which has no `keep`.
@@ -303,7 +318,7 @@ function dockHtml(i, answerable) {
 	const p = S.pending?.id === i.id ? S.pending : undefined;
 	const hold = Boolean(p) || S.busy;
 	const link = threadHref(i) ? `<a class="dsub" href="${esc(threadHref(i))}">Open thread</a>` : "";
-	const subs = `<div class="dock-subs">${answerable ? `<button type="button" class="dsub" data-act="note-open" ${hold ? "disabled" : ""}>Note</button>` : link}<button type="button" class="dsub" data-act="not-now" ${hold ? "disabled" : ""}>Not now</button><button type="button" class="dsub" data-act="more" aria-haspopup="dialog" aria-expanded="${S.sheet === i.id}" ${hold ? "disabled" : ""}>More…</button></div>`;
+	const subs = `<div class="dock-subs">${answerable ? `<button type="button" class="dsub" data-act="note-open" ${hold ? "disabled" : ""}>Note</button>` : link}<button type="button" class="dsub" data-act="not-now" ${hold ? "disabled" : ""}>Not now</button><button type="button" class="dsub" data-act="more" aria-haspopup="dialog" aria-expanded="${S.sheet === i.id && isPhone()}" ${hold ? "disabled" : ""}>More…</button></div>`;
 	if (!answerable) return `<div class="dock" role="group" aria-label="Ways to handle this">${subs}</div>`;
 	const on = Boolean(S.save[i.id]);
 	const undo = p ? `<div class="undo" role="status"><span>Sending “${esc(p.label)}” to ${esc(p.thread)}</span><button type="button" class="undo-btn" data-act="undo">Undo</button><i class="undo-bar"></i></div>` : "";
@@ -313,10 +328,10 @@ function dockHtml(i, answerable) {
 	return `<div class="dock" role="group" aria-label="Answer">${undo || head}${taps}${subs}</div>`;
 }
 // More: the ways to handle an item that are not an answer. Snooze opens its choices in place; the rest act at once and close the sheet.
-// S.sheet is the id of the item it was opened on: it never shows over another one.
-const sheetOpen = () => Boolean(S.sheet) && S.sheet === current()?.id;
+// S.sheet is the id of the item it was opened on: it never shows over another one, and only exists at phone width (<= 760 px).
+const sheetOpen = () => Boolean(S.sheet) && S.sheet === current()?.id && isPhone();
 function sheetHtml(i, answerable) {
-	if (S.sheet !== i.id) return "";
+	if (S.sheet !== i.id || !isPhone()) return "";
 	const open = S.panel[i.id] === "snooze";
 	return `<div class="sheet-back" data-act="sheet-close"><section class="sheet" role="dialog" aria-modal="true" aria-label="More ways to handle this">
 		<span class="lbl">More ways to handle this</span>
@@ -351,14 +366,14 @@ function undoPending() {
 // The hold ran out, or the page is moving on (Back) or leaving: send it now, with keepalive so it outlives a page being left. The send is the
 // desktop answer's own (answerItem): S.busy holds every control and the page's reads until its reply, progress counts only a recorded answer,
 // and a refusal is shown with the item still there to answer again. `moveOn` goes to the next item afterwards, as an answer does.
-async function sendPending(moveOn) {
+async function sendPending(moveOn, reload = true) {
 	const p = S.pending;
 	if (!p) return;
 	clearTimeout(p.timer);
 	S.pending = undefined;
 	const i = findItem(p.id);
 	if (!i) { toast("That question was settled elsewhere; nothing was sent.", true); render(); return; }
-	await answerItem(i, p.choice, moveOn, true);
+	await answerItem(i, p.choice, moveOn, true, reload);
 }
 // Leaving the page is not an undo: going hidden or the page closing sends a held answer at once.
 const sendPendingOnLeave = () => { if (S.pending) sendPending(false); };
@@ -508,7 +523,7 @@ function detailHtml() {
 	const link = threadHref(i) ? "" : `<span class="open">${esc(i.server)} · ${esc(i.threadId || "")}</span>`;
 	const done = S.sideTab ? 0 : S.done;
 	const pos = done + S.sel + 1, total = S.sideTab ? v.length : S.total || v.length;
-	const mtop = `<div class="mtop"><a href="/" data-nav="/" aria-label="Back to decisions">${ICON.back}</a><span class="pos">${S.sel + 1} of ${v.length}</span><div class="bar" aria-hidden="true">${Array.from({ length: Math.min(total, 12) }, (_, k) => `<span class="${k < S.done ? "done" : k === pos - 1 ? "here" : ""}"></span>`).join("")}</div>${themeBtn()}<button type="button" class="more" data-act="more" aria-label="More ways to handle this" aria-haspopup="dialog" aria-expanded="${S.sheet === i.id}" ${S.pending || S.busy ? "disabled" : ""}>${ICON.more}</button></div>`;
+	const mtop = `<div class="mtop"><a href="/" data-nav="/" aria-label="Back to decisions">${ICON.back}</a><span class="pos">${S.sel + 1} of ${v.length}</span><div class="bar" aria-hidden="true">${Array.from({ length: Math.min(total, 12) }, (_, k) => `<span class="${k < S.done ? "done" : k === pos - 1 ? "here" : ""}"></span>`).join("")}</div>${themeBtn()}<button type="button" class="more" data-act="more" aria-label="More ways to handle this" aria-haspopup="dialog" aria-expanded="${S.sheet === i.id && isPhone()}" ${S.pending || S.busy ? "disabled" : ""}>${ICON.more}</button></div>`;
 	// The phone opens the note and the ruling's wording only when asked (app.css); desktop shows both always.
 	const cls = `detail${S.noteOpen[i.id] || S.note[i.id] ? " note-open" : ""}${S.save[i.id] ? " rule-on" : ""}`;
 	const head = `<div class="crumbs"><span class="chip ${i.kind}">${kind.chip}</span>${riskChipHtml(i)}<span>${esc(i.thread)}</span><span>${agoLong(i.createdAt)}</span>${i.blocks ? `<span>${esc(i.blocks)}</span>` : ""}${link}</div>
@@ -557,28 +572,38 @@ function answerBody(i, choice) {
 }
 async function answerCurrent() {
 	const i = current();
-	if (!i || i.secret || i.cardRequest || S.busy || S.pending) return;
+	if (!i || i.secret || i.cardRequest || S.busy || S.pending || sheetOpen()) return;
 	await answerItem(i, defaultPick(i), true);
 }
-async function answerItem(i, choice, moveOn, keepalive) {
+// Runs an item mutation (answer, direction, dismiss, snooze) with controls held and in-flight tracking, then reloads and advances on a phone item screen unless the user moved on.
+async function mutate(run, { moveOn = true, reload = true } = {}) {
+	const nav = navSeq;
+	const onItem = S.route === "item" && parseRoute().route === "item";
+	let done;
+	const p = new Promise((r) => (done = r));
+	inflight = p;
+	const finish = () => { S.busy = false; if (inflight === p) inflight = null; done(); };
 	S.busy = true; render();
 	try {
+		await run();
+		finish();
+		if (!reload || nav !== navSeq) return;
+		await load();
+		if (nav !== navSeq) return;
+		const next = current();
+		if (onItem && moveOn) go(next ? `/item/${next.id}` : "/", true);
+	} catch (e) {
+		finish();
+		if (!reload || nav !== navSeq) toast(e.message, true);
+		else failed(e);
+	}
+}
+async function answerItem(i, choice, moveOn, keepalive, reload = true) {
+	await mutate(async () => {
 		const r = await api(`/api/items/${encodeURIComponent(i.id)}/answer`, answerBody(i, choice), keepalive);
 		if (!S.sideTab) S.done++;
 		toast(`Answered “${i.title}”${r.ruling ? `, and saved ruling ${r.ruling} (${scopeLabel(r.scope ?? "steward")})` : ""}. ${r.to === "thread" ? "It goes straight to its thread." : "Recorded; the wake to the Steward is queued."}`);
-		const onItem = S.route === "item";
-		S.busy = false;
-		await load();
-		const next = current();
-		if (onItem && moveOn) go(next ? `/item/${next.id}` : "/", true);
-	} catch (e) { S.busy = false; failed(e); }
-}
-// Direction, Dismiss and Snooze each leave the queue the way an answer does. On a phone the item screen goes on to the next one.
-async function afterSettle(onItem) {
-	S.busy = false;
-	await load();
-	const next = current();
-	if (onItem) go(next ? `/item/${next.id}` : "/", true);
+	}, { moveOn, reload });
 }
 // Direction sends the note with no option chosen, so the note is required. Dismiss sends it if there is one. Neither is an answer to the question.
 // A secret and a card pointer may be dismissed (never directed): that stops tracking them and never enters a secret or answers the card.
@@ -589,25 +614,21 @@ async function settleCurrent(kind) {
 	const note = (S.note[i.id] || "").trim();
 	if (kind === "direction" && !note) { S.noteOpen[i.id] = true; S.sheet = false; render(); toast("Write your direction in the note first. It goes to the Steward with no option chosen.", true); document.getElementById("note")?.focus(); return; }
 	if (kind === "dismiss" && !confirm(`Dismiss “${i.title}”? It leaves the queue and its hold closes. This is not an answer: nothing is settled.`)) return;
-	S.busy = true; render();
-	try {
+	await mutate(async () => {
 		await api(`/api/items/${encodeURIComponent(i.id)}/${kind}`, { note: note || undefined });
 		delete S.note[i.id];
 		if (!S.sideTab) S.done++;
 		toast(kind === "direction" ? `Direction sent on “${i.title}”. The Steward reads your note; no option was chosen.` : `Dismissed “${i.title}”. It is off the queue and nothing was answered.`);
-		await afterSettle(S.route === "item");
-	} catch (e) { S.busy = false; failed(e); }
+	});
 }
 async function snoozeCurrent(at) {
 	const i = current();
 	if (!i || S.busy) return;
-	S.busy = true; render();
-	try {
+	await mutate(async () => {
 		const r = await api(`/api/items/${encodeURIComponent(i.id)}/snooze`, { until: at.toISOString() });
 		delete S.panel[i.id];
 		toast(`Snoozed “${i.title}” until ${when(r.until)}. It comes back by itself.`);
-		await afterSettle(S.route === "item");
-	} catch (e) { S.busy = false; failed(e); }
+	});
 }
 // A custom time is read in this browser's own time zone; the server checks it is ahead of now and within a year.
 function snoozeCustom() {
@@ -858,19 +879,26 @@ function render() {
 	if (bar) bar.style.animationDelay = `-${Math.min(UNDO_MS, Date.now() - S.pending.at)}ms`;
 }
 // The More sheet is a modal dialog: opening it moves focus into it, closing puts focus back on the More that opened it.
+// Resizing above 760 px hides the phone sheet, so close it without focusing hidden controls or trapping Tab.
 function openSheet(trigger) {
 	const i = current();
-	if (!i) return;
+	if (!i || !isPhone()) return;
 	S.sheet = i.id; S.sheetFrom = trigger?.closest?.(".mtop") ? ".mtop .more" : '.dock [data-act="more"]';
 	render();
 	app.querySelector(".sheet button, .sheet a")?.focus();
 }
 function closeSheet() {
-	if (!sheetOpen()) return;
+	if (!S.sheet) return;
+	const wasOpen = sheetOpen();
 	S.sheet = false;
 	render();
-	app.querySelector(S.sheetFrom)?.focus();
+	if (wasOpen) app.querySelector(S.sheetFrom)?.focus();
 }
+function closeSheetOnDesktop() {
+	if (S.sheet && !isPhone()) { S.sheet = false; render(); }
+}
+phoneMq?.addEventListener?.("change", closeSheetOnDesktop);
+window.addEventListener("resize", closeSheetOnDesktop);
 
 // ---- events ----
 app.addEventListener("click", (ev) => {
@@ -883,10 +911,17 @@ app.addEventListener("click", (ev) => {
 	if (a0 === "health") { S.healthOpen = !S.healthOpen; render(); return; }
 	// A tap on the sheet's backdrop closes it; a tap inside the sheet is the sheet's.
 	if (a0 === "sheet-close") { if (ev.target === t) closeSheet(); return; }
-	// While an answer is held only Undo, the theme and health act, and Back moves on: the held answer is sent and its reply comes in before the
-	// page goes back. Every other control is held (drawn disabled); a link out of the page sends it as the page leaves (sendPendingOnLeave).
-	if (S.pending) {
-		if (t.dataset.nav) { ev.preventDefault(); const to = t.dataset.nav; sendPending(false).then(() => go(to)); }
+	// While an answer is held or in flight only Undo, the theme and health act, and Back moves on: the answer finishes before the
+	// page goes back. Every other control is held (drawn disabled); a link out of the page sends a held answer as the page leaves (sendPendingOnLeave).
+	if (S.pending || inflight) {
+		if (t.dataset.nav) {
+			ev.preventDefault();
+			const to = t.dataset.nav;
+			const nav = ++navSeq;
+			S.sheet = false;
+			(S.pending ? sendPending(false, false) : inflight).then(() => { if (nav === navSeq) go(to); });
+		}
+		if (t.dataset.sel !== undefined) ev.preventDefault();
 		return;
 	}
 	if (t.dataset.tap !== undefined) { tapAnswer(Number(t.dataset.tap)); return; }
@@ -900,13 +935,13 @@ app.addEventListener("click", (ev) => {
 		ev.preventDefault();
 		S.sel = Number(t.dataset.sel);
 		const i = current();
-		if (matchMedia("(max-width: 760px)").matches) go(`/item/${i.id}`); else { history.replaceState({}, "", "/"); render(); }
+		if (isPhone()) go(`/item/${i.id}`); else { history.replaceState({}, "", "/"); render(); }
 		return;
 	}
 	if (t.dataset.filter) { S.filter = t.dataset.filter; S.sel = 0; render(); return; }
 	if (t.dataset.list) { S.sideTab = t.dataset.list === "ideas" ? "ideas" : t.dataset.list === "reviews" ? "reviews" : false; S.sel = 0; render(); return; }
 	if (t.dataset.rfilter) { S.rfilter = t.dataset.rfilter; S.rsel = 0; render(); return; }
-	if (t.dataset.rsel !== undefined) { S.rsel = Number(t.dataset.rsel); render(); if (matchMedia("(max-width: 760px)").matches) document.querySelector(".raside")?.scrollIntoView({ behavior: "smooth" }); return; }
+	if (t.dataset.rsel !== undefined) { S.rsel = Number(t.dataset.rsel); render(); if (isPhone()) document.querySelector(".raside")?.scrollIntoView({ behavior: "smooth" }); return; }
 	if (t.dataset.ract) { rulingAct(t.dataset.ract); return; }
 	if (t.dataset.cact) { cardAct(t.dataset.cact, t.dataset.cid); return; }
 	if (t.dataset.snooze) { const c = snoozeChoices(new Date()).find((x) => x.id === t.dataset.snooze); if (c) snoozeCurrent(c.at); return; }
@@ -955,21 +990,26 @@ const ownActivation = (el) => Boolean(el) && (ACTIVATES.has(el.tagName) || ACTIV
 document.addEventListener("keydown", (ev) => {
 	const el = document.activeElement;
 	const typing = el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type !== "radio" && el.type !== "checkbox"));
-	if (ev.key === "Escape" && typing) { el.blur(); return; }
-	if (ev.metaKey || ev.ctrlKey || ev.altKey) {
-		if (typing && ev.key === "Enter" && S.route !== "rulings") { ev.preventDefault(); answerCurrent(); }
-		return;
-	}
-	if (S.batch) { if (ev.key === "Escape") { S.batch = undefined; render(); } return; }
-	// The sheet is modal: Escape closes it, Tab stays inside it, and the page behind takes no shortcut. Enter and Space work its own buttons.
+	// The sheet is modal: Escape closes it, Tab stays inside it, and no page shortcut (including Ctrl/Cmd+Enter) reaches behind it.
 	if (sheetOpen()) {
-		if (ev.key === "Escape") closeSheet();
-		else if (ev.key === "Tab") {
+		if (ev.key === "Escape" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) { ev.preventDefault(); closeSheet(); }
+		else if (ev.key === "Tab" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
 			const f = [...app.querySelectorAll(".sheet button, .sheet a, .sheet input")];
 			const k = f.indexOf(el);
 			const to = f[(k + (ev.shiftKey ? -1 : 1) + f.length) % f.length] ?? f[0];
 			if (to) { ev.preventDefault(); to.focus(); }
 		}
+		return;
+	}
+	if (S.batch) {
+		if (ev.key === "Escape" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+			if (typing) el.blur(); else { S.batch = undefined; render(); }
+		}
+		return;
+	}
+	if (ev.key === "Escape" && typing) { el.blur(); return; }
+	if (ev.metaKey || ev.ctrlKey || ev.altKey) {
+		if (typing && el.id !== "snooze-custom" && ev.key === "Enter" && S.route !== "rulings") { ev.preventDefault(); answerCurrent(); }
 		return;
 	}
 	if (typing) return;
