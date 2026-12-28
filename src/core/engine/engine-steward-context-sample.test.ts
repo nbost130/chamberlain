@@ -14,21 +14,34 @@ const AT = new Date(NOW).toISOString();
 const MIN = 60_000;
 afterEach(() => setSystemTime());
 
-test("back-to-back running turns queue one compaction at the first exact sample over the line", async () => {
-	setSystemTime(NOW);
-	const adapter = createFakeAdapter({ capabilities: ["stewardProbe", "compact"] });
-	const r = rig({ adapter, steward: STEWARD, housekeeping: true, compactAt: 130_000 });
-	const running = (turn: number, tokens: number, compactions = 0): StewardProbe => ({
+function running(turn: number, tokens: number, compactions = 0): StewardProbe {
+	return {
 		readable: true,
 		contextSession: "active-session",
 		contextPending: true,
 		contextTurn: turn,
-		completedTurn: turn - 1,
+		completedTurn: turn > 1 ? turn - 1 : undefined,
+		previousCompletedTurn: turn > 2 ? turn - 2 : undefined,
+		partialContextHistory: turn > 1 ? true : undefined,
 		context: { tokens, source: "fixture", at: AT, beforeTurnEffects: true, midTurn: true },
-		unknownTurns: [turn],
+		unknownTurns: turn > 1 ? [turn - 1] : undefined,
 		compactions,
 		retryLostCompact: false,
+	};
+}
+
+test("back-to-back running turns queue one compaction at the first exact sample over the line", async () => {
+	setSystemTime(NOW);
+	const adapter = createFakeAdapter({ capabilities: ["stewardProbe", "compact", "handoffInstruction"] });
+	const r = rig({
+		adapter,
+		steward: STEWARD,
+		housekeeping: true,
+		compactAt: 130_000,
+		config: { contextGuard: { unknownTurns: 1, handoffTurns: 4 } },
 	});
+	adapter.probe = running(1, 125_000);
+	await r.engine.tick();
 	adapter.probe = running(2, 125_000);
 	await r.engine.tick();
 	expect(adapter.compactions).toHaveLength(0);
@@ -55,7 +68,22 @@ test("back-to-back running turns queue one compaction at the first exact sample 
 	await r.engine.tick();
 	expect(r.store.state.get(COMPACT_STATE_KEY)).toEqual(queued);
 	expect(adapter.compactions).toHaveLength(1);
-	expect(r.store.state.get(`context-unknown:${STEWARD}`)).toBeUndefined();
+	expect(r.events.filter((e) => e.event === "alarm" && e.key === `context-unknown:${STEWARD}`)).toHaveLength(0);
+	expect(r.store.wakes.find("steward-handoff:active-session")).toBeUndefined();
+});
+
+test("an over-limit running sample hands off when the provider cannot compact", async () => {
+	const adapter = createFakeAdapter({ capabilities: ["stewardProbe", "compact", "handoffInstruction"] });
+	const r = rig({ adapter, steward: STEWARD, housekeeping: true, compactAt: 130_000 });
+	adapter.probe = { ...running(2, 125_000), canCompact: false };
+	await r.engine.tick();
+	expect(r.store.wakes.find("steward-handoff:active-session")).toBeUndefined();
+
+	adapter.probe = { ...running(2, 150_000), canCompact: false };
+	await r.engine.tick();
+	expect(adapter.compactions).toHaveLength(0);
+	expect(readHealth(r.store)?.report).toContain("cannot compact");
+	expect(r.store.wakes.find("steward-handoff:active-session")).toBeDefined();
 });
 
 test.each([
@@ -135,23 +163,18 @@ test("a low running sample after a completed compaction does not persist a failu
 	expect(r.store.wakes.find("steward-handoff:session")).toBeUndefined();
 });
 
-test("completed unknown turns still alarm when every poll finds the next turn running", async () => {
-	const adapter = createFakeAdapter({ capabilities: ["stewardProbe"] });
-	const r = rig({ adapter, steward: STEWARD, housekeeping: true });
-	for (let completed = 1; completed <= 29; completed++) {
+test("completed unknown turns still alarm and hand off when every poll finds the next turn running", async () => {
+	const adapter = createFakeAdapter({ capabilities: ["stewardProbe", "handoffInstruction"] });
+	const r = rig({ adapter, steward: STEWARD, housekeeping: true, config: { contextGuard: { handoffTurns: 4 } } });
+	for (let completed = 1; completed <= 5; completed++) {
 		adapter.probe = {
-			readable: true,
-			contextSession: "session",
-			contextPending: true,
-			contextTurn: completed + 1,
-			completedTurn: completed,
-			previousCompletedTurn: completed - 1,
+			...running(completed + 1, 125_000),
 			context: { unknown: "running" },
-			unknownTurns: Array.from({ length: completed }, (_, i) => completed - i),
 		};
 		await r.engine.tick();
 		const alarms = r.events.filter((e) => e.event === "alarm" && String(e.key).startsWith("context-unknown:"));
 		expect(alarms).toHaveLength(completed < 3 ? 0 : 1);
+		expect(Boolean(r.store.wakes.find("steward-handoff:active-session"))).toBe(completed >= 4);
 	}
 });
 

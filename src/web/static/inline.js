@@ -139,7 +139,7 @@
 		if (!h) return;
 		if (stale) { root.style.setProperty?.("--health-tone", "var(--warning)"); root.append(el("div", "dq-health-warning", `Last known status: ${h.verdict}. Waiting for a fresh check.`)); }
 		const known = Number.isFinite(h.tokens), hard = limits?.compactContext;
-		const context = el("div", "dq-health-context", h.contextPending ? "Last measured context" : "Context used");
+		const context = el("div", "dq-health-context", h.contextMidTurn ? "Context this turn" : h.contextPending ? "Last measured context" : "Context used");
 		context.append(el("span", "dq-health-value", known ? `${short(h.tokens)}${hard ? ` / ${short(hard)}` : " tokens"}` : h.contextPending ? "After this turn" : "Unavailable")); root.append(context);
 		if (known && hard > 0) {
 			const track = el("div", "dq-health-track");

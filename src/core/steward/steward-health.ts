@@ -218,13 +218,16 @@ async function measuredHealth(meter: StewardMeterRead, find?: () => Promise<Tran
 	return h;
 }
 
+function displayReading(probe: StewardProbe | undefined, priorContext: StewardProbe["lastMeasuredContext"]) {
+	const context = probe?.context;
+	if (!probe?.contextPending || !context || !("unknown" in context)) return context;
+	const [previous] = [probe.lastMeasuredContext, priorContext].sort((a, b) => (b?.at ?? "").localeCompare(a?.at ?? ""));
+	return previous ?? context;
+}
+
 function applyReading(h: Health, probe: StewardProbe | undefined, priorContext?: StewardProbe["lastMeasuredContext"]) {
 	h.contextPending = probe?.contextPending;
-	const previous = [probe?.lastMeasuredContext, priorContext].sort((a, b) =>
-		(b?.at ?? "").localeCompare(a?.at ?? ""),
-	)[0];
-	const reading =
-		h.contextPending && probe?.context && "unknown" in probe.context ? (previous ?? probe.context) : probe?.context;
+	const reading = displayReading(probe, priorContext);
 	if (reading || probe?.contextTokens !== undefined) {
 		h.unknown = h.unknown.filter((signal) => signal !== "context usage unavailable");
 		h.tokens = reading ? undefined : probe?.contextTokens;
@@ -235,7 +238,7 @@ function applyReading(h: Health, probe: StewardProbe | undefined, priorContext?:
 		h.usageAt = reading.at;
 		h.window = reading.window;
 		h.source = reading.source;
-		h.contextMidTurn = reading.midTurn;
+		h.contextMidTurn = h.contextPending && reading === probe?.context ? reading.midTurn : undefined;
 	}
 	if (h.tokens === undefined && !h.contextPending && !h.unknown.includes("context usage unavailable"))
 		h.unknown.push(reading && "unknown" in reading ? reading.unknown : "context usage unavailable");

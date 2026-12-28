@@ -3,10 +3,11 @@ import type { StewardProbe } from "../adapter/adapter-inspect.ts";
 import { effectiveLimits, type GuardedThread, type parseContextGuard } from "../config/context-guard.ts";
 import type { Log } from "../log.ts";
 import type { Store } from "../store/store.ts";
-import { type CompactState, createCompactionCheck } from "./engine-steward.ts";
+import { type CompactState, compactionTokens, createCompactionCheck } from "./engine-steward.ts";
 
 type Policy = ReturnType<typeof parseContextGuard>;
 type Episode = { session: string; turn: number; count: number; first: number };
+type RunningSample = Pick<Episode, "session" | "turn">;
 type Notice = (key: string, title: string, summary: string) => void;
 type GuardDeps = { store: Store; policy: Policy; alarm: Notice };
 
@@ -32,36 +33,54 @@ function episode(prior: Episode | undefined, probe: StewardProbe): Episode | und
 	};
 }
 
-/** A later projection cannot tell whether the exact native read of this completed turn succeeded. */
-function rememberKnown(store: Store, key: string, probe: StewardProbe, prior: Episode | undefined) {
+/** A later projection cannot tell whether an exact native reading was observed for the completed turn. */
+function rememberKnown(
+	store: Store,
+	key: string,
+	probe: StewardProbe,
+	{ prior, sampledWhileRunning }: { prior?: Episode; sampledWhileRunning: boolean },
+) {
 	const {
 		context,
 		contextPending,
 		contextSession: session,
-		contextTurn: turn,
-		completedTurn,
+		contextTurn,
+		completedTurn: turn,
 		partialContextHistory,
 	} = probe;
-	if (contextPending || !context || !("tokens" in context)) return;
-	if (partialContextHistory && session && turn !== undefined && turn === completedTurn) {
+	if (!sampledWhileRunning && (contextPending || !context || !("tokens" in context))) return;
+	if (partialContextHistory && session && turn !== undefined && (sampledWhileRunning || contextTurn === turn)) {
 		if (prior?.session !== session || prior.turn !== turn || prior.count !== 0)
 			store.state.set(key, { session, turn, count: 0, first: turn } satisfies Episode);
 	} else if (prior) store.state.delete(key);
 }
 
+function rememberRunning(store: Store, key: string, probe: StewardProbe, prior: RunningSample | undefined) {
+	const { contextPending, contextSession: session, contextTurn: turn } = probe;
+	if (!contextPending || !session || turn === undefined || compactionTokens(probe) === undefined) return;
+	if (prior?.session !== session || prior.turn !== turn)
+		store.state.set(key, { session, turn } satisfies RunningSample);
+}
+
 function watchUnknown({ store, policy, alarm }: GuardDeps, id: string, probe: StewardProbe): string | undefined {
 	const key = `context-unknown:${id}`;
 	const prior = store.state.get<Episode>(key);
-	const next = episode(prior, probe);
-	if (!next) {
-		rememberKnown(store, key, probe, prior);
-		return undefined;
+	const runningKey = `context-running-sample:${id}`;
+	const running = store.state.get<RunningSample>(runningKey);
+	const sampledWhileRunning =
+		running !== undefined && running.session === probe.contextSession && running.turn === probe.completedTurn;
+	const next = sampledWhileRunning ? undefined : episode(prior, probe);
+	if (next) {
+		if (next !== prior) store.state.set(key, next);
+	} else {
+		rememberKnown(store, key, probe, { prior, sampledWhileRunning });
 	}
+	rememberRunning(store, runningKey, probe, running);
+	if (!next) return undefined;
 	// Raised for as long as it stays true and keyed by the thread alone: the alarm item tells it once a day (`alarmRepeatMs`), however
 	// often the provider session rotates.
 	if (next.count >= policy.unknownTurns)
 		alarm(key, "Thread context is unknown", `Thread ${id}: ${next.count} completed turns without a context reading.`);
-	if (next !== prior) store.state.set(key, next);
 	return next.count >= policy.handoffTurns
 		? `Context is unknown after at least ${policy.handoffTurns} consecutive completed turns. The turn-count fallback calls for a hand-off.`
 		: undefined;
@@ -70,10 +89,13 @@ function watchUnknown({ store, policy, alarm }: GuardDeps, id: string, probe: St
 type HandoffReason = { thread: string; session: string; reason: string };
 
 function compactionHandoff(id: string, p: StewardProbe, compactAt: number, last?: CompactState) {
-	const used = p.contextPending ? undefined : p.contextTokens;
-	if (used !== undefined && used <= compactAt) return undefined;
+	const used = compactionTokens(p);
+	if (!p.contextPending && used !== undefined && used <= compactAt) return undefined;
 	const pending = last?.thread === id && last.session === p.contextSession && !last.cleared;
-	if ((pending && last.unsupported) || (p.canCompact === false && (pending || used !== undefined)))
+	if (
+		(pending && last.unsupported) ||
+		(p.canCompact === false && (pending || (used !== undefined && used > compactAt)))
+	)
 		return { unsupported: true, reason: "This provider cannot compact the thread. The Steward needs a hand-off." };
 	if (pending && last.failed)
 		return {
@@ -135,9 +157,10 @@ function guardedCheck(d: ThreadGuardDeps, thread: GuardedThread) {
 	};
 	const checkPending = async (p: StewardProbe) => {
 		const pending = compactState.get();
-		if (!pending || pending.session !== p.contextSession) return;
+		if (!pending || pending.cleared || pending.session !== p.contextSession) return;
 		if (p.canCompact === false) notice("this provider refused compaction.");
-		else await tryCompact({ ...p, contextTokens: undefined }, limits.compactAt);
+		else if (!p.contextPending || compactionTokens(p) === undefined)
+			await tryCompact({ ...p, contextTokens: undefined }, limits.compactAt);
 	};
 	return async (p: StewardProbe) => {
 		watchUnknown(d, id, p);
