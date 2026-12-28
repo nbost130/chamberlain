@@ -10,6 +10,52 @@ import { checkFreshStart } from "./fresh-start.ts";
 
 const { make, drain } = useFreshRig();
 
+test.each(["off", "every-wake"] as const)(
+	"held items survive webhook acceptance and a crash without being sent twice (initially %s)",
+	async (policy) => {
+		const r = make({ policy });
+		r.world.noCommands = true;
+		r.world.busy = true;
+		r.hold("held-item");
+		r.enqueue("carrier");
+		r.crashAt("accepted");
+		await r.pass();
+		expect(r.truth.web[0]?.text).toContain("news text held-item");
+		if (policy === "off") r.cancel("carrier");
+		r.world.policy = "every-wake";
+		r.world.noCommands = false;
+		r.world.busy = false;
+		r.restart();
+		r.enqueue("next-wake");
+		await drain(r, 3);
+		expect(r.refusals).toEqual([]);
+		expect(r.row("next-wake")?.status).toBe("delivered");
+		expect(r.store.fresh.webhookClaims()).toEqual([{ item: "held-item", wake: "carrier" }]);
+		expect(r.truth.messages.some(({ text }) => text.includes("news text held-item"))).toBe(false);
+		expect(r.truth.web.filter(({ text }) => text.includes("news text held-item"))).toHaveLength(1);
+	},
+);
+
+test("cancelling after a lost RPC reply allows off without releasing its held items", async () => {
+	const r = make();
+	r.world.busy = true;
+	r.hold("held-item");
+	r.enqueue("carrier");
+	r.plan.t3.push("lost");
+	await r.pass();
+	expect(r.truth.messages[0]?.text).toContain("news text held-item");
+	r.cancel("carrier");
+	r.world.policy = "off";
+	r.world.busy = false;
+	r.restart();
+	r.enqueue("next-wake");
+	await drain(r, 3);
+	expect(r.refusals).toEqual([]);
+	expect(r.row("next-wake")?.status).toBe("delivered");
+	expect(r.truth.web.some(({ text }) => text.includes("news text held-item"))).toBe(false);
+	expect(r.truth.requests).toHaveLength(1);
+});
+
 /** Everything the database holds that a start could change. */
 const dump = (r: FreshRig) =>
 	JSON.stringify({

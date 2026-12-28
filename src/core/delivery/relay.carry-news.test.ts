@@ -94,13 +94,13 @@ describe("an immediate wake carries or flushes the held news in the same wake", 
 		expect(r.store.wakes.held(null).map((h) => h.deliveryId)).toEqual(["note:big"]);
 	});
 
-	test("a refused POST consumes nothing: the news is still held and rides again on the retry", async () => {
+	test("a confirmed no-send releases held items for the retry", async () => {
 		const r = rig({ debounceMs: MS });
 		const relay = r.relay();
 		r.outbox.deliver("note from t1", "note:a", { kind: "note", thread: "t1" });
 		await relay.pass();
 		r.outbox.deliver("a thread needs your answer", "t2:input:q1", { kind: "needs_input", thread: "t2" });
-		r.w.answer = async () => ({ ok: false, status: 503 });
+		r.w.answer = async () => ({ ok: false, unsent: true, retryAfterMs: 1000 });
 		await relay.pass();
 		expect(r.store.wakes.held(null).map((h) => h.deliveryId)).toEqual(["note:a"]);
 		r.w.answer = async () => ({ ok: true, status: 202 });
@@ -133,7 +133,8 @@ describe("an immediate wake carries or flushes the held news in the same wake", 
 		// POSTed once, with the news; neither the wake nor the news is recorded: one commit, both or neither.
 		expect(r.posts).toHaveLength(1);
 		expect(base.wakes.find("t2:input:q1")).toMatchObject({ status: "pending" });
-		expect(base.wakes.held(null).map((h) => h.deliveryId)).toEqual(["note:a"]);
+		expect(base.wakes.held(null)).toEqual([]);
+		expect(base.fresh.webhookClaims()).toEqual([{ item: "note:a", wake: "t2:input:q1" }]);
 		expect(r.events.some((e) => e.event === "delivered-record-failed")).toBe(true);
 		fail.on = false;
 		await relay.pass();
@@ -142,6 +143,7 @@ describe("an immediate wake carries or flushes the held news in the same wake", 
 		expect(base.wakes.find("t2:input:q1")).toMatchObject({ status: "delivered" });
 		expect(base.wakes.held(null)).toEqual([]);
 		expect(base.wakes.find("note:a")).toMatchObject({ status: "delivered" });
+		expect(base.fresh.webhookClaims()).toEqual([]);
 		r.clock.t += MS * 2;
 		await relay.pass();
 		expect(r.posts).toHaveLength(1);

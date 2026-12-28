@@ -57,8 +57,12 @@ import { listRunningRunIdsFromStateDb, parkedSinceFromStateDb } from "./prepare-
 export async function main(argv: string[] = process.argv.slice(2)) {
 	if (argv[0] === RECEIPT_WORKER_ARG) return runReceiptWorker();
 	const store = defaultStore();
+	const lock = takeRelayLock(store);
+	startup();
+	const { policy, unknown } = parseFreshPolicy(setting("freshContext", CONF));
+	const refusal = checkFreshStart(store, policy);
+	if (refusal) refuseFreshStart(refusal);
 	const log = logFor(store);
-	const lock = takeRelayLock(store, log);
 	const netfs = networkFilesystem(STATE);
 	if (netfs) {
 		console.error(
@@ -68,7 +72,14 @@ export async function main(argv: string[] = process.argv.slice(2)) {
 	}
 	// Refuse a file from a newer Chamberlain, and upgrade older ones, before anything reads them.
 	startup({ migrate: true, log });
-	const fresh = startFreshContext(store, log);
+	if (unknown !== undefined) log("fresh-context-unknown-policy", { value: unknown.slice(0, 40), using: policy });
+	const fresh: Readonly<FreshConfig> = Object.freeze({
+		policy,
+		thresholdTokens: setting("freshContextTokens", CONF) ?? DEFAULT_FRESH_TOKENS,
+		state: STATE,
+	});
+	recordFreshStart(store, policy);
+	if (policy !== "off") ensureFreshFiles(STATE);
 	/** Bound once the engine exists; recovery/notice before that no-ops until raise is wired. */
 	let raise: (key: string, title: string, summary: string) => void = () => {};
 	await startStewardRecovery(store, log, (k, t, s) => raise(k, t, s));
@@ -135,10 +146,11 @@ function makeServers(
 }
 
 /** The relay's flock on the state directory, held for this process's life: the operating system lets one process hold it, and frees it when this one dies. A refusal is logged and exits. */
-function takeRelayLock(store: ReturnType<typeof defaultStore>, log: Logger): RelayLock {
+function takeRelayLock(store: ReturnType<typeof defaultStore>): RelayLock {
 	try {
 		return holdRelayLock(store.path);
 	} catch (e) {
+		const log = logFor(store);
 		if (e instanceof RelayLockUnavailableError) {
 			console.error(`chamberlain: ${e.message}`);
 			log("relay-lock-unavailable", { error: e.message.slice(0, 200) });
@@ -177,43 +189,15 @@ function overheadTick(store: ReturnType<typeof defaultStore>, log: Logger) {
 	});
 }
 
-/**
- * The fresh-context policy (`freshContext`: every-wake, threshold or off; default off) with its threshold (`freshContextTokens`, default 120000),
- * and the two files a fresh start reads, made if missing. See src/core/steward/fresh-context.ts.
- */
-function freshContextConfig(log: Logger): Readonly<FreshConfig> {
-	const { policy, unknown } = parseFreshPolicy(setting("freshContext", CONF));
-	if (unknown !== undefined) log("fresh-context-unknown-policy", { value: unknown.slice(0, 40), using: policy });
-	return Object.freeze({
-		policy,
-		thresholdTokens: setting("freshContextTokens", CONF) ?? DEFAULT_FRESH_TOKENS,
-		state: STATE,
-	});
-}
-
-/**
- * freshContext is read ONCE, into one frozen value that builds the adapter, the relay and the wake. A start whose mode does not match what is in flight is
- * refused before anything is written (src/core/delivery/fresh-start.ts); there is no mode switch while running.
- */
-function startFreshContext(store: ReturnType<typeof defaultStore>, log: Logger): Readonly<FreshConfig> {
-	const fresh = freshContextConfig(log);
-	const refusal = checkFreshStart(store, fresh.policy);
-	if (refusal) refuseFreshStart(refusal, log);
-	recordFreshStart(store, fresh.policy);
-	if (fresh.policy !== "off") ensureFreshFiles(STATE);
-	return fresh;
-}
-
-/** A start the fresh-lane guard refuses (src/core/delivery/fresh-start.ts): the reason on stderr, in the log and to the operator's alert command, and exit 6. Nothing was written. */
-function refuseFreshStart(refusal: { title: string; summary: string }, log: Logger): never {
+/** A refused fresh-mode start reports on stderr and to the operator without opening the telemetry database. */
+function refuseFreshStart(refusal: { title: string; summary: string }): never {
 	console.error(`chamberlain: ${refusal.title}\n${refusal.summary}`);
-	log("fresh-start-refused", { title: refusal.title });
 	const cmd = alertCommand();
 	if (cmd) {
 		try {
 			execFileSync(cmd, ["warning", refusal.title, refusal.summary], { timeout: 30_000, stdio: "ignore" });
 		} catch {
-			// EMPTY_CATCH_OK: the reason is already on stderr and in the log; an alert command that fails changes nothing about the refusal.
+			// EMPTY_CATCH_OK: the reason is already on stderr; an alert command that fails changes nothing about the refusal.
 		}
 	}
 	process.exit(6);

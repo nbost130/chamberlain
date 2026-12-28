@@ -48,6 +48,12 @@ export interface FreshStore {
 	record(commandId: string, outcome: CommandOutcome, at: number, lastAttemptAt?: number): boolean;
 	/** From now on this connection's reads of the held news leave a claimed item out. Called once, by the relay that runs the lane; no other reader composes news. */
 	claimNews(): void;
+	/** Reserves the items of this webhook attempt before sending, in the attempt transaction. */
+	claimWebhook(deliveryId: string, items: string[], at: number): void;
+	/** Releases this attempt's claims after proof it sent nothing or while binding its accepted items. */
+	releaseWebhook(deliveryId: string, items: string[]): void;
+	/** Webhook claims waiting for a confirmed outcome, including across a restart. */
+	webhookClaims(): { item: string; wake: string }[];
 	/** Binds a landed command's news, exactly its `newsIds`, as one delivered row, in the caller's transaction. Throws when an item is not held. */
 	bindNews(c: WakeCommand, now: number): OutboxRow | undefined;
 	/** Records that the wake left the lane for the webhook: it is never given another command. Written BEFORE the webhook attempt is counted. */

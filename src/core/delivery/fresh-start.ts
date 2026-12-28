@@ -6,7 +6,7 @@
  *
  *   turning ON  (the last start was off): refused while a Steward wake that went by the webhook, or that an earlier build sent over RPC, is not settled.
  *               Such a wake may already have landed, and the lane would send it, or its news, a second time over another transport.
- *   turning OFF (or starting off at all): refused while a fresh command has no answer from T3. It may have landed, and the webhook would send it again.
+ *   turning OFF (or starting off at all): refused while an uncancelled wake has an unanswered command. A cancelled wake preserves its item claims.
  *
  * Restarting in the SAME mode is never refused: whatever is in flight then belongs to that mode's own path (the lane resends an unanswered command, main's
  * transport settles its own records), and a crash must never leave the daemon unable to start.
@@ -56,14 +56,14 @@ function refuseOff(deliveryIds: string[]): FreshStartRefusal {
 	const many = deliveryIds.length !== 1;
 	return {
 		title: "chamberlain will not start with freshContext off: fresh commands have no answer from T3",
-		summary: `${deliveryIds.length} fresh wake command${many ? "s have" : " has"} no answer from T3: ${named(deliveryIds)}. ${many ? "They" : "It"} may already have landed, and starting off would send ${many ? "those wakes" : "that wake"} again by the webhook. Nothing was changed. Check: \`${wakes()} fresh-check off\`. Drain by hand: start with freshContext on and leave it on until the check says none is unanswered (the daemon sends each command again, unchanged, until T3 answers). \`${wakes()} cancel <id>\` gives a wake up but does not answer its command, so this check keeps refusing (issue 167).`,
+		summary: `${deliveryIds.length} fresh wake command${many ? "s have" : " has"} no answer from T3: ${named(deliveryIds)}. ${many ? "They" : "It"} may already have landed, and starting off would send ${many ? "those wakes" : "that wake"} again by the webhook. Nothing was changed. Check: \`${wakes()} fresh-check off\`. Start with freshContext on to retry the same commands until T3 answers, or use \`${wakes()} cancel <id>\` to give up a wake and keep the items it carried reserved.`,
 	};
 }
 
 /** Pure read: why the daemon must not start in this mode, or undefined. Writes nothing, so a refused start changes nothing. */
 export function checkFreshStart(store: Store, policy: FreshPolicy): FreshStartRefusal | undefined {
 	if (policy === "off") {
-		const open = store.fresh.unresolved();
+		const open = store.fresh.unresolved().filter((c) => store.wakes.status(c.deliveryId) !== "cancelled");
 		return open.length ? refuseOff(open.map((c) => c.deliveryId)) : undefined;
 	}
 	if (store.state.get(FRESH_MODE_KEY) === "on") return undefined;

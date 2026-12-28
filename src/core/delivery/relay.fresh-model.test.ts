@@ -46,7 +46,10 @@ const newsIn = (text: string, id: string) => new RegExp(`news text ${id}(?![0-9]
 /** The reference model's checks: they read the outbox, the command rows and the rig's truth, never the relay's own state. */
 function check(r: FreshRig, m: Model, final: boolean): void {
 	const { wakes, news, seen } = m;
-	if (r.running() === "off" && r.store.fresh.unresolved().length)
+	if (
+		r.running() === "off" &&
+		r.store.fresh.unresolved().some((c) => r.store.wakes.status(c.deliveryId) !== "cancelled")
+	)
 		throw new Error("G the daemon runs with freshContext off while a command has no answer");
 	const claimed = new Map<string, number>();
 	for (const id of wakes) {
@@ -89,7 +92,8 @@ function check(r: FreshRig, m: Model, final: boolean): void {
 	}
 	for (const [n, k] of claimed) if (k > 1) throw new Error(`I2 news ${n} is claimed ${k} times`);
 	for (const id of news) {
-		const n = r.truth.messages.filter((m) => newsIn(m.text, id)).length;
+		const webCarriers = new Set(r.truth.web.filter((m) => newsIn(m.text, id)).map((m) => m.id));
+		const n = r.truth.messages.filter((m) => newsIn(m.text, id)).length + webCarriers.size;
 		if (n > 1) throw new Error(`M1 news ${id} is in ${n} messages in T3`);
 	}
 	for (const w of r.truth.web) {
@@ -116,6 +120,7 @@ function checkEnd(r: FreshRig, wakes: string[], news: string[]): void {
 	}
 	// Kept for the operator, never lost: claimed by a command T3 has not answered, or bound into a row that was dead-lettered or cancelled.
 	const kept = new Set([
+		...r.store.fresh.webhookClaims().map(({ item }) => item),
 		...r.store.fresh
 			.unresolved()
 			.filter((c) => r.row(c.deliveryId)?.status !== "delivered")
@@ -129,7 +134,12 @@ function checkEnd(r: FreshRig, wakes: string[], news: string[]): void {
 			throw new Error(`F news ${n} is neither delivered nor kept for the operator`);
 	for (const c of r.store.fresh.unresolved()) {
 		const w = r.row(c.deliveryId)?.status;
-		if (w === "cancelled" && c.newsIds.length && !r.alerts.includes(`wake-news-cancelled:${c.deliveryId}:${c.seq}`))
+		if (
+			r.running() !== "off" &&
+			w === "cancelled" &&
+			c.newsIds.length &&
+			!r.alerts.includes(`wake-news-cancelled:${c.deliveryId}:${c.seq}`)
+		)
 			throw new Error(`F the cancel of ${c.deliveryId} named its news in no alarm`);
 	}
 }

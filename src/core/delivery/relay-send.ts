@@ -81,6 +81,7 @@ export async function send(r: Ctx, l: Lane, row: OutboxRow, prerequisite = false
 	const n = store.tx(() => {
 		if (!l.desk && cancelSettledReplay(store, row.id, r.clock())) return undefined;
 		const n = store.wakes.beginAttempt(row.id, r.clock(), expectGen);
+		if (n !== undefined && carried) store.fresh.claimWebhook(row.deliveryId, carried.members, r.clock());
 		crashPoint("attempt-begun");
 		return n;
 	});
@@ -117,6 +118,8 @@ async function posted(
 		own,
 	});
 	const res = await r.post(l, row, { ...(target ? { target } : {}), ...(text !== undefined ? { message: text } : {}) });
+	if (carried && (res.unsent || res.settled))
+		r.store.tx(() => r.store.fresh.releaseWebhook(row.deliveryId, carried.members));
 	const p: Posted = {
 		l,
 		row,

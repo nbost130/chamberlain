@@ -321,15 +321,12 @@ function createLane(r: Ctx): FreshLane {
 }
 
 /**
- * Called once, when the relay is built (it holds the lock). Without `freshContext` on it does nothing at all: the relay is main's own, with no lane and no
- * read of a fresh table. With it, the claim on the news is made visible to this connection and the lane starts. The value is the one the daemon read once
- * and froze (daemon.ts), the same one the adapter was built from, and the startup guard (fresh-start.ts) has already refused any restart whose mode does
- * not match what is in flight, so there is nothing to finish, fence or drain here.
+ * Every relay filters claimed items, including when freshContext is off. Only the on modes create the RPC lane.
  */
 export function withFresh(r: Ctx): Ctx {
 	const cfg = r.d.freshContext;
-	if (!cfg || cfg.policy === "off") return r;
 	r.store.fresh.claimNews();
+	if (!cfg || cfg.policy === "off") return r;
 	r.fresh = createLane(r);
 	return r;
 }

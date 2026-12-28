@@ -767,6 +767,23 @@ ALTER TABLE transfer_items_v26 RENAME TO transfer_items;
 CREATE INDEX idx_transfer_items_from_orig ON transfer_items (from_gen, orig_outbox_id);
 `,
 	},
+	{
+		version: 27,
+		name: "wake item claims",
+		sql: `
+CREATE TABLE wake_item_claims (
+	item_delivery_id TEXT PRIMARY KEY NOT NULL,
+	wake_delivery_id TEXT NOT NULL,
+	rpc_command_id TEXT REFERENCES wake_command(command_id),
+	claimed_at INTEGER NOT NULL
+);
+CREATE INDEX wake_item_claims_by_command ON wake_item_claims (rpc_command_id);
+INSERT INTO wake_item_claims (item_delivery_id, wake_delivery_id, rpc_command_id, claimed_at)
+SELECT j.value, c.delivery_id, c.command_id, c.created_at
+FROM wake_command c JOIN json_each(c.news_ids) j
+WHERE NOT EXISTS (SELECT 1 FROM wake_command_result r WHERE r.command_id = c.command_id);
+`,
+	},
 ];
 const lastMigration = MIGRATIONS.at(-1);
 if (!lastMigration) throw Error("MIGRATIONS lists no migration");
