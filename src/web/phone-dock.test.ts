@@ -168,6 +168,45 @@ describe("the dock for what is never answered here, and the More sheet", () => {
 		expect(p.sheet()).toContain('id="snooze-custom"');
 		expect(p.app.innerHTML.match(/id="snooze-custom"/g)).toHaveLength(1);
 	});
+
+	test("Ctrl+Enter or Cmd+Enter in More -> Snooze's custom date field never submits an answer without Undo", async () => {
+		const p = await phonePage([phoneItem()]);
+		await p.tap({ act: "more" });
+		await p.tap({ act: "snooze-panel" });
+		p.document.activeElement = { tagName: "INPUT", type: "datetime-local", id: "snooze-custom", blur() {} };
+		expect(await p.key("Enter", { ctrlKey: true })).toBe(false);
+		expect(await p.key("Enter", { metaKey: true })).toBe(false);
+		expect(await p.key("Enter")).toBe(false);
+		expect(p.answers()).toHaveLength(0);
+		expect(p.sent.filter((s) => s.method === "POST")).toHaveLength(0);
+		expect(p.held()).toBe(0);
+		expect(p.sheet()).not.toBe("");
+		await p.key("Escape");
+		expect(p.sheet()).toBe("");
+	});
+
+	test("resizing above 760 px closes the More sheet and stops trapping Tab without focusing hidden controls", async () => {
+		for (const via of ["media", "resize"] as const) {
+			const p = await phonePage([phoneItem()]);
+			await p.tap({ act: "more" });
+			await p.tap({ act: "snooze-panel" });
+			expect(p.sheet(), via).not.toBe("");
+			expect(await p.key("Tab"), via).toBe(true);
+			const focusedBefore = p.focused.length;
+			await p.resize(false, via);
+			expect(p.sheet(), via).toBe("");
+			expect(p.focused.length, `${via}: never focuses hidden phone controls`).toBe(focusedBefore);
+			expect(await p.key("Tab"), `${via}: Tab is no longer trapped`).toBe(false);
+			expect(p.app.innerHTML.match(/id="snooze-custom"/g), via).toHaveLength(1);
+			await p.resize(true, via);
+			expect(p.sheet(), `${via}: resizing back never resurrects a closed sheet`).toBe("");
+		}
+		// Even before a resize/media event fires, a non-phone viewport stops trapping Tab.
+		const p = await phonePage([phoneItem()]);
+		await p.tap({ act: "more" });
+		await p.resize(false, "none");
+		expect(await p.key("Tab")).toBe(false);
+	});
 });
 
 describe("the theme: Deepfield by default, Tokyo Night a tap away, saved on this device", () => {

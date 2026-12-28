@@ -100,6 +100,62 @@ describe("a held answer that has been sent: one in flight, and nothing counted u
 		expect(p.app.innerHTML).not.toContain("Squash-merge the checkout PRs?");
 		expect(p.app.innerHTML).toContain("Next one");
 	});
+
+	test("browser Back while a slow answer POST is in flight waits for it and is never clobbered by a delayed queue read", async () => {
+		const p = await phonePage([phoneItem(), phoneItem({ id: "Q-dock2", title: "Next one" })]);
+		await p.tap({ tap: "0" });
+		const releasePost = p.gate("POST");
+		await p.pass(5000);
+		const at = p.sent.length;
+		expect(p.sent[at - 1]!.path).toBe("/api/items/Q-dock1/answer");
+		expect(p.held()).toBe(0);
+		const releaseGet = p.gate("GET");
+		p.location.pathname = "/";
+		p.on["win:popstate"]?.({});
+		await p.settle();
+		expect(p.sent.length, "popstate waits for the in-flight POST before reading the queue").toBe(at);
+		await releasePost();
+		expect(p.location.pathname).toBe("/");
+		await releaseGet();
+		expect(p.location.pathname).toBe("/");
+		expect(p.app.className).not.toContain("on-item");
+		expect(p.app.innerHTML).not.toContain("Squash-merge the checkout PRs?");
+		expect(p.app.innerHTML).toContain("Next one");
+		expect(p.answers()).toHaveLength(1);
+	});
+
+	test("browser Back during a delayed post-answer queue read stays on / instead of replacing it with the next item", async () => {
+		const p = await phonePage([phoneItem(), phoneItem({ id: "Q-dock2", title: "Next one" })]);
+		await p.tap({ tap: "0" });
+		const releaseAnswerRead = p.gate("GET");
+		await p.pass(5000);
+		const releaseBackRead = p.gate("GET");
+		p.location.pathname = "/";
+		p.on["win:popstate"]?.({});
+		await p.settle();
+		await releaseAnswerRead();
+		expect(p.location.pathname).toBe("/");
+		await releaseBackRead();
+		expect(p.location.pathname).toBe("/");
+		expect(p.app.className).not.toContain("on-item");
+		expect(p.app.innerHTML).not.toContain("Squash-merge the checkout PRs?");
+		expect(p.app.innerHTML).toContain("Next one");
+	});
+
+	test("tapping Back while a slow answer POST is in flight waits for it and stays on /", async () => {
+		const p = await phonePage([phoneItem(), phoneItem({ id: "Q-dock2", title: "Next one" })]);
+		await p.tap({ tap: "0" });
+		const releasePost = p.gate("POST");
+		await p.pass(5000);
+		const at = p.sent.length;
+		await p.tap({ nav: "/" });
+		expect(p.sent.length, "no read goes out before the in-flight answer completes").toBe(at);
+		await releasePost();
+		expect(p.location.pathname).toBe("/");
+		expect(p.app.className).not.toContain("on-item");
+		expect(p.app.innerHTML).not.toContain("Squash-merge the checkout PRs?");
+		expect(p.app.innerHTML).toContain("Next one");
+	});
 });
 
 describe("while an answer is held, nothing else acts (Sol review)", () => {
