@@ -15,6 +15,25 @@ const tapsEnabled = (html: string) => (html.match(/data-tap="\d"(?! disabled)/g)
 const ticks = (html: string) => (html.match(/<span class="done">/g) ?? []).length;
 
 describe("Undo, and answers in flight", () => {
+	test("a held answer's reply never unlocks the page under an action still in flight, whichever replies first (Sol, #261)", async () => {
+		for (const first of ["send", "action"]) {
+			const p = await phonePage([A, B, C]);
+			const action = p.gate("POST");
+			const send = first === "action" ? p.gate("POST") : undefined;
+			await p.tap({ tap: "0" });
+			await p.tap({ act: "not-now" });
+			await p.pass(5000);
+			expect(
+				p.sent.filter((s) => s.method === "POST").map((s) => s.path),
+				first,
+			).toEqual(["/api/items/Q-dock2/not-now", "/api/items/Q-dock1/answer"]);
+			if (first === "action") await action();
+			expect(tapsEnabled(p.app.innerHTML), `${first} replied, the other has not: still held`).toBe(0);
+			await (first === "action" ? send!() : action());
+			expect(tapsEnabled(p.app.innerHTML), first).toBeGreaterThan(0);
+		}
+	});
+
 	test("Undo shows the item before the queue is read again: a tap in the meantime answers the item on screen", async () => {
 		const p = await phonePage([A, B]);
 		await p.tap({ tap: "0" });

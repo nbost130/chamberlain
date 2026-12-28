@@ -1,6 +1,7 @@
 /**
  * The queue page on a phone, from an item's own screen (static/app.js): every way off the item (Dismiss, Snooze, Direction, Not now) goes on
- * to the next one, or back to the list when none is left. Not now keeps the item, last, so it names the next one itself (Nathan, 2026-12-27).
+ * to the next one, or back to the list when none is left. Not now keeps the item, last, so it names the next one itself (Nathan, 2026-12-27);
+ * on desktop the item it selects is the one drawn.
  */
 import { describe, expect, test } from "bun:test";
 import { BUTTONS, item, page, rowOf } from "../testing/web-queue-actions-view-fixtures.ts";
@@ -49,5 +50,17 @@ describe("on a phone, from an item's own screen", () => {
 		const only = await page(() => ({ items }), { path: "/item/Q-aaaa" });
 		await only.tap({ act: "not-now" });
 		expect(only.went).toEqual(["/"]);
+	});
+});
+
+describe("Not now on desktop", () => {
+	test("an item that keeps its place after Not now (first of its kind) is not left on screen while the next one is selected: Answer posts for the item shown", async () => {
+		let items = [item("Q-aaaa"), item("Q-bbbb", { kind: "ruling" })];
+		const p = await page(() => ({ items }));
+		items = [item("Q-bbbb", { kind: "ruling" }), item("Q-aaaa")];
+		await p.tap({ act: "not-now" });
+		expect(p.html()).toContain('<h1 tabindex="-1">Title Q-bbbb</h1>');
+		await p.tap({ act: "answer" });
+		expect(p.calls.map((c) => c.path)).toEqual(["/api/items/Q-aaaa/not-now", "/api/items/Q-bbbb/answer"]);
 	});
 });
