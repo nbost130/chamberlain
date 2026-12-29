@@ -1,21 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { overheadRefusal, parseTestOverhead as parseOverhead } from "../../testing/overhead-fixtures.ts";
 import { memStore } from "../../testing/store.ts";
-import { parseOverhead } from "./config.ts";
+import { parseOverhead as parseRaw } from "./config.ts";
 import { ownThreads } from "./settings.ts";
 import { recordOpened } from "./trigger.ts";
 
-const refuses = (section: unknown, message: RegExp) => expect(() => parseOverhead(section)).toThrow(message);
+const refuses = (section: unknown, message: RegExp) =>
+	expect(message.test(overheadRefusal(() => parseRaw(section)))).toBe(true);
 
 describe("triggers.managedRatio", () => {
 	test("is report only by default, judged only at 90% coverage", () => {
-		expect(parseOverhead(undefined).triggers.managedRatio).toEqual({ mode: "report", minCoverage: 0.9 });
-		expect(parseOverhead({ triggers: { managedRatio: { threshold: 0.2 } } }).triggers.managedRatio).toEqual({
-			mode: "report",
-			threshold: 0.2,
-			minCoverage: 0.9,
-		});
+		expect(Bun.deepEquals(parseOverhead(undefined).triggers.managedRatio, { mode: "report", minCoverage: 0.9 })).toBe(
+			true,
+		);
+		const ratio = parseOverhead({ triggers: { managedRatio: { threshold: 0.2 } } }).triggers.managedRatio;
+		expect(Bun.deepEquals(ratio, { mode: "report", threshold: 0.2, minCoverage: 0.9 })).toBe(true);
 	});
 
 	test("takes a mode, a threshold and a minimum coverage", () => {
@@ -23,7 +24,7 @@ describe("triggers.managedRatio", () => {
 			fleet: { source: "lifeos" },
 			triggers: { managedRatio: { mode: "trigger", threshold: 0.25, minCoverage: 0.75 } },
 		}).triggers.managedRatio;
-		expect(t).toEqual({ mode: "trigger", threshold: 0.25, minCoverage: 0.75 });
+		expect(Bun.deepEquals(t, { mode: "trigger", threshold: 0.25, minCoverage: 0.75 })).toBe(true);
 	});
 
 	test("refuses a coverage that is not above 0 and up to 1, a threshold that is not above 0, an unknown key and a mode that is neither", () => {

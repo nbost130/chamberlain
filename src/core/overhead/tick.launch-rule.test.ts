@@ -26,8 +26,9 @@ describe("a delayed retry and a new reservation never start two threads close to
 		expect(r.t3.launched.length - before).toBe(1);
 		expect(r.t3.created.size).toBe(1);
 		expect(stateOf(r).investigations).toHaveLength(1);
-		expect(stateOf(r).investigations[0]).toMatchObject({ status: "open" });
-		expect(lastLog(r)).toMatchObject({ opened: false, skipped: "cooldown" });
+		expect(stateOf(r).investigations[0]?.status === "open").toBe(true);
+		expect(lastLog(r)?.opened === false).toBe(true);
+		expect(lastLog(r)?.skipped === "cooldown").toBe(true);
 
 		r.advance(10 * 60_000);
 		await r.tick();
@@ -66,7 +67,7 @@ describe("a delayed retry and a new reservation never start two threads close to
 		r.advance(3 * HOUR);
 		await r.tick(); // the retry fails too: still pending
 		expect(stateOf(r).investigations).toHaveLength(1);
-		expect(lastLog(r)).toMatchObject({ skipped: "open-investigation" });
+		expect(lastLog(r)?.skipped === "open-investigation").toBe(true);
 	});
 
 	test("a retry reuses its key and never makes another reservation", async () => {

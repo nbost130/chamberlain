@@ -320,6 +320,14 @@ The CLI also issued a token through the active T3 binary against a disposable da
 | Thread state, goal scans and prepare-pr use the same settlement timestamp comparison. A newer unset wins, equal timestamps count as settled, and malformed timestamps are ignored. | `bun test src/adapters/t3/state.test.ts src/adapters/t3/waiting.secret-or-link-request.test.ts` |
 | A hook-drop notice after the latest user message suppresses the resend wake. Silent drops and unrelated notices still count, and a later user message is evaluated on its own. | `bun test src/core/decide/undelivered.test.ts src/adapters/t3/watch.test.ts` |
 
+## Private-name guard test output (#249)
+
+| Criterion | Evidence |
+| --- | --- |
+| Failed tick assertions on stored records or launch errors and failed managed ratio checks report boolean results. | `bun test src/private-names.guards.test.ts` plants synthetic names in records, errors and defaults and checks the captured Bun output. |
+| An unexpected tick or defaults parse failure reports a fixed diagnostic. | The same suite injects exceptions into the ticker and default parser and checks that their messages stay out of the captured output. |
+| The source guard scans a checkout whose path contains spaces. Directory read failures report a masked relative path and an error code. | The same suite runs the source guard from a path with spaces and captures a directory failure. |
+
 ## Steward receipt scans (#204)
 
 | Criterion | Evidence |

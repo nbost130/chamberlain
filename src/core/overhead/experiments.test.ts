@@ -1,6 +1,6 @@
 /** Experiments (eval runs) are in no overhead figure: not the fleet total, not a Chamberlain-caused slice, not either share. */
 import { describe, expect, test } from "bun:test";
-import { cfgWith, MODEL, NOW, wake } from "../../testing/overhead-fixtures.ts";
+import { cfgWith, MODEL, NOW, overheadRefusal, parseTestOverhead, wake } from "../../testing/overhead-fixtures.ts";
 import { memStore } from "../../testing/store.ts";
 import { collect } from "./collect.ts";
 import { parseOverhead } from "./config.ts";
@@ -19,8 +19,8 @@ const stewardDay = () => Array.from({ length: 10 }, (_, i) => wake({ hoursAgo: 1
 
 describe("the exclusion is configuration, empty by default", () => {
 	test("nothing is excluded unless the operator says so, and the query then has no join to sessions for the total", () => {
-		const none = parseOverhead(undefined);
-		expect([none.excludeProjects, none.excludeLabels]).toEqual([[], []]);
+		const none = parseTestOverhead();
+		expect(Bun.deepEquals([none.excludeProjects, none.excludeLabels], [[], []])).toBe(true);
 		const sql = fleetSql(cfgWith({ fleet: { source: "lifeos" } }), NOW - 1000, NOW);
 		expect(sql).not.toContain("NOT (");
 		expect(sql).not.toContain("'excluded'");
@@ -28,10 +28,10 @@ describe("the exclusion is configuration, empty by default", () => {
 	});
 
 	test("names that reach a query must be plain", () => {
-		expect(() => parseOverhead({ excludeProjects: ["a'; --"] })).toThrow(
-			/excludeProjects must be a list of plain names/,
-		);
-		expect(() => parseOverhead({ excludeLabels: "assay" })).toThrow(/excludeLabels must be a list of plain names/);
+		const projects = overheadRefusal(() => parseOverhead({ excludeProjects: ["a'; --"] }));
+		const labels = overheadRefusal(() => parseOverhead({ excludeLabels: "assay" }));
+		expect(projects.includes("excludeProjects must be a list of plain names")).toBe(true);
+		expect(labels.includes("excludeLabels must be a list of plain names")).toBe(true);
 	});
 });
 

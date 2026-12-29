@@ -1,5 +1,5 @@
 /** Fixtures for the overhead monitor's tests: round-number prices and tokens, so every expected dollar figure can be checked by eye. All names are made up. */
-import { type OverheadConfig, parseOverhead } from "../core/overhead/config.ts";
+import { type OverheadConfig, parseOverhead as parseRaw } from "../core/overhead/config.ts";
 import type { MergedPr } from "../core/overhead/metrics.ts";
 import type { Price } from "../core/overhead/prices.ts";
 import type { WakeUsage } from "../core/store/store-records.ts";
@@ -11,9 +11,27 @@ export const MODEL = "test-model";
 /** $1 in, $10 out, $0.50 cache read, $2 and $3 cache write, per million tokens. */
 export const PRICE: Price = { input: 1, cacheWrite5m: 2, cacheWrite1h: 3, cacheRead: 0.5, output: 10 };
 
+/** The parser's refusal can contain defaults that would become visible in a public test log. */
+export function parseTestOverhead(section?: unknown, steward?: string): OverheadConfig {
+	try {
+		return parseRaw(section, steward);
+	} catch {
+		throw new Error("parseOverhead refused a section that this test expects it to take");
+	}
+}
+
+export function overheadRefusal(parse: () => unknown): string {
+	try {
+		parse();
+		return "accepted";
+	} catch (error) {
+		return error instanceof Error ? error.message : "";
+	}
+}
+
 /** A parsed config that counts PRs of one made-up owner and prices one made-up model; `section` adds to or replaces keys of the section. */
 export function cfgWith(section: Record<string, unknown> = {}): OverheadConfig {
-	return parseOverhead({ github: { owners: ["acme"] }, prices: { [MODEL]: PRICE }, ...section }, MODEL);
+	return parseTestOverhead({ github: { owners: ["acme"] }, prices: { [MODEL]: PRICE }, ...section }, MODEL);
 }
 
 let seq = 0;

@@ -1,29 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { NO_PRIVATE_NAMES, privateNamesPattern } from "../../../scripts/private-names.ts";
-import { PRICE } from "../../testing/overhead-fixtures.ts";
+import {
+	PRICE,
+	parseTestOverhead as parseOverhead,
+	overheadRefusal as refusalOf,
+} from "../../testing/overhead-fixtures.ts";
 import { parseConfigDoc } from "../config/layout-schema.ts";
 import { OVERHEAD_DEFAULTS, parseOverhead as parseRaw, perPrConfigured } from "./config.ts";
 
 const PRIVATE = privateNamesPattern(process.env);
 const prices = { "m-1": PRICE };
-/** A parse a test expects to succeed. A refusal's own text is not repeated: it can carry what the defaults hold. */
-function parseOverhead(section?: unknown, steward?: string) {
-	try {
-		return parseRaw(section, steward);
-	} catch {
-		throw new Error("parseOverhead refused a section that this test expects it to take");
-	}
-}
 // Every check below says true or false. Each one sees the defaults, and a failure is printed in a public CI log.
 const same = (actual: unknown, wanted: unknown) => expect(Bun.deepEquals(actual, wanted)).toBe(true);
-function refusalOf(parse: () => unknown): string {
-	try {
-		parse();
-		return "accepted";
-	} catch (error) {
-		return (error as Error).message;
-	}
-}
 function says(parse: () => unknown, message: string | RegExp): void {
 	const got = refusalOf(parse);
 	expect(typeof message === "string" ? got.includes(message) : message.test(got)).toBe(true);
@@ -39,7 +27,7 @@ function textsIn(value: unknown): string[] {
 
 describe("defaults are neutral", () => {
 	test("no section is the defaults, and nothing in them names a person, a repository, a model or a price", () => {
-		const c = parseRaw(undefined);
+		const c = parseOverhead(undefined);
 		// Booleans only, in every check that sees the defaults: a failure is printed in a public CI log, and a default could hold a private name.
 		expect({
 			asDeclared: Bun.deepEquals(c, OVERHEAD_DEFAULTS),
@@ -64,7 +52,7 @@ describe("defaults are neutral", () => {
 			: `private names in the defaults: ${NO_PRIVATE_NAMES}`,
 		() => {
 			// true or false only: a failure is printed in a public CI log, which must not show the pattern.
-			expect(textsIn(parseRaw(undefined)).some((s) => PRIVATE!.test(s))).toBe(false);
+			expect(textsIn(parseOverhead(undefined)).some((s) => PRIVATE!.test(s))).toBe(false);
 		},
 	);
 

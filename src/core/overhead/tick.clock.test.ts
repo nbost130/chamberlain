@@ -34,7 +34,7 @@ describe("a restart adds nothing to the cooldown", () => {
 			await r.tick();
 		}
 		expect(r.t3.launched).toHaveLength(1);
-		expect(lastLog(r)).toMatchObject({ skipped: "cooldown" });
+		expect(lastLog(r)?.skipped === "cooldown").toBe(true);
 	});
 
 	test("the stored launch time is all a restart has: 23 h later across three restarts it is still running, at 24 h it is over", async () => {
@@ -45,7 +45,7 @@ describe("a restart adds nothing to the cooldown", () => {
 			await r.tick();
 		}
 		expect(stateOf(r).investigations[0]?.openedAt).toBe(r.at() - 23 * HOUR);
-		expect(lastLog(r)).toMatchObject({ skipped: "cooldown" });
+		expect(lastLog(r)?.skipped === "cooldown").toBe(true);
 		r.advance(HOUR + 60_000);
 		r.restart();
 		await r.tick();
@@ -60,7 +60,7 @@ describe("a clock that reads before the stored launch means the cooldown is not 
 		r.jump(-60 * HOUR); // the clock now reads before the launch
 		await r.tick();
 		expect(r.t3.launched).toHaveLength(1);
-		expect(lastLog(r)).toMatchObject({ skipped: "cooldown" });
+		expect(lastLog(r)?.skipped === "cooldown").toBe(true);
 	});
 
 	test("after a restart, and while it stays before the launch time", async () => {
@@ -71,7 +71,7 @@ describe("a clock that reads before the stored launch means the cooldown is not 
 		r.advance(4 * HOUR);
 		await r.tick();
 		expect(r.t3.launched).toHaveLength(1);
-		expect(lastLog(r)).toMatchObject({ skipped: "cooldown" });
+		expect(lastLog(r)?.skipped === "cooldown").toBe(true);
 	});
 });
 
@@ -94,7 +94,7 @@ describe("the launch time is read at the launch call, not at the start of the ti
 		r.advance(23 * HOUR); // 25 h after the tick started, 23 h after the launch
 		await r.tick();
 		expect(r.t3.launched).toHaveLength(1);
-		expect(lastLog(r)).toMatchObject({ skipped: "cooldown" });
+		expect(lastLog(r)?.skipped === "cooldown").toBe(true);
 		r.restart();
 		await r.tick();
 		expect(r.t3.launched).toHaveLength(1);
