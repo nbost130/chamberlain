@@ -1,9 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { NO_PRIVATE_NAMES, privateNamesPattern } from "../../../scripts/private-names.ts";
 import { cfgWith, HOUR, MODEL, NOW, wake } from "../../testing/overhead-fixtures.ts";
-import { crossing, fakeT3, heldOf, inv, noop, rig, rows, stateOf } from "../../testing/overhead-tick-rig.ts";
+import {
+	crossing,
+	fakeT3,
+	heldOf,
+	inv,
+	noop,
+	rig,
+	rows,
+	stateOf,
+	testOverheadTicker,
+} from "../../testing/overhead-tick-rig.ts";
 import { memStore } from "../../testing/store.ts";
-import { overheadTicker } from "./tick.ts";
 import { closeInvestigation, readOverheadState } from "./trigger.ts";
 
 describe("a crossing opens an investigator", () => {
@@ -12,9 +21,11 @@ describe("a crossing opens an investigator", () => {
 		await r.tick();
 		expect(r.t3.launched).toHaveLength(1);
 		const rec = stateOf(r).investigations[0];
-		expect(rec).toMatchObject({ status: "open", threadId: `thread-${rec?.id}`, openedAt: NOW });
+		expect(rec?.status === "open").toBe(true);
+		expect(rec?.threadId === `thread-${rec?.id}`).toBe(true);
+		expect(rec?.openedAt === NOW).toBe(true);
 		expect(rec?.brief === undefined).toBe(true);
-		expect(rec?.crossings[0]).toContain("no-op wake rate 40.0%");
+		expect(rec?.crossings[0]?.includes("no-op wake rate 40.0%") === true).toBe(true);
 		expect(r.t3.launched[0]?.seed === rec?.id).toBe(true);
 		expect(r.t3.launched[0]?.title === `Overhead investigation 2026-11-18 ${rec?.id}`).toBe(true);
 		expect(r.logs.map((l) => l.event)).toEqual(["overhead-checked", "overhead-investigation"]);
@@ -26,8 +37,8 @@ describe("a crossing opens an investigator", () => {
 		expect(r.t3.launched).toEqual([]);
 		const last = stateOf(r).last;
 		expect(last?.noopRate).toBeCloseTo(0.4, 6);
-		expect(last?.crossings).toEqual([]);
-		expect(last?.windowLabel).toBe("24 h");
+		expect(last?.crossings.length === 0).toBe(true);
+		expect(last?.windowLabel === "24 h").toBe(true);
 	});
 
 	test("measures once per interval: a second tick inside it does not measure again", async () => {
@@ -56,7 +67,8 @@ describe("the guards against a feedback loop", () => {
 		await r.tick();
 		expect(r.t3.launched).toHaveLength(1);
 		const checked = r.logs.filter((l) => l.event === "overhead-checked");
-		expect(checked[1]?.fields).toMatchObject({ opened: false, skipped: "open-investigation" });
+		expect(checked[1]?.fields.opened === false).toBe(true);
+		expect(checked[1]?.fields.skipped === "open-investigation").toBe(true);
 	});
 
 	test("once closed, still not inside the cooldown; after it, a new one opens", async () => {
@@ -66,7 +78,7 @@ describe("the guards against a feedback loop", () => {
 		r.advance(2 * HOUR);
 		await r.tick();
 		expect(r.t3.launched).toHaveLength(1);
-		expect(r.logs.at(-1)?.fields).toMatchObject({ skipped: "cooldown" });
+		expect(r.logs.at(-1)?.fields.skipped === "cooldown").toBe(true);
 		r.advance(23 * HOUR);
 		await r.tick();
 		expect(r.t3.launched).toHaveLength(2);
@@ -87,7 +99,9 @@ describe("the guards against a feedback loop", () => {
 		const r = rig({ cfg: cfgWith({ enabled: true, triggers: { noopRate: noop } }) });
 		await r.tick();
 		expect(r.t3.launched).toEqual([]);
-		expect(r.logs[0]?.fields).toMatchObject({ crossings: 1, opened: false, skipped: "disabled" });
+		expect(r.logs[0]?.fields.crossings === 1).toBe(true);
+		expect(r.logs[0]?.fields.opened === false).toBe(true);
+		expect(r.logs[0]?.fields.skipped === "disabled").toBe(true);
 	});
 
 	test("at maxOpen 2 and many failed launches, the live reservations are all still tracked and still block a third", async () => {
@@ -118,7 +132,7 @@ describe("fails closed", () => {
 		const store = memStore();
 		store.usage.upsert(rows());
 		const t3 = fakeT3();
-		await overheadTicker({
+		await testOverheadTicker({
 			store,
 			cfg: cfgWith({ enabled: true, investigator: inv, ...section }),
 			model: MODEL,
@@ -138,8 +152,8 @@ describe("fails closed", () => {
 			{ gh: () => Promise.reject(Error("GitHub read failed")) },
 		);
 		expect(t3.launched).toEqual([]);
-		expect(readOverheadState(store).last?.unavailable.join(" ")).toContain("merged PRs");
-		expect(readOverheadState(store).investigations).toEqual([]);
+		expect(readOverheadState(store).last?.unavailable.join(" ").includes("merged PRs") === true).toBe(true);
+		expect(readOverheadState(store).investigations).toHaveLength(0);
 	});
 
 	test("the share is not judged when the fleet total cannot be read: no investigator from it", async () => {
@@ -148,7 +162,7 @@ describe("fails closed", () => {
 			{ query: () => Promise.reject(Error("LifeOS query failed")) },
 		);
 		expect(t3.launched).toEqual([]);
-		expect(readOverheadState(store).last).toMatchObject({ fleetStatus: "unavailable" });
+		expect(readOverheadState(store).last?.fleetStatus === "unavailable").toBe(true);
 	});
 
 	test("a configured host with no fleet rows makes the share unavailable, so it cannot trigger", async () => {
@@ -160,7 +174,7 @@ describe("fails closed", () => {
 			{ query: async () => "k,name,micros\nfleet,h1,400000000" },
 		);
 		expect(t3.launched).toEqual([]);
-		expect(readOverheadState(store).last).toMatchObject({ fleetStatus: "unavailable" });
+		expect(readOverheadState(store).last?.fleetStatus === "unavailable").toBe(true);
 	});
 });
 
@@ -227,7 +241,7 @@ describe("what the investigator is told and what is kept", () => {
 		const store = memStore();
 		store.usage.upsert(rows().map((r) => ({ ...r, model: "unpriced-model" })));
 		const t3 = fakeT3();
-		await overheadTicker({
+		await testOverheadTicker({
 			store,
 			cfg: crossing(),
 			model: "unpriced-model",
@@ -253,7 +267,7 @@ describe("what the investigator is told and what is kept", () => {
 		});
 		expect(everything.includes(dummy)).toBe(false);
 		expect(everything.includes("Bad credentials")).toBe(false);
-		expect(stateOf(r).last?.unavailable.join(" ")).toContain("merged PRs: unavailable (http-4xx)");
+		expect(stateOf(r).last?.unavailable.join(" ").includes("merged PRs: unavailable (http-4xx)") === true).toBe(true);
 		expect(r.t3.launched[0]?.brief.includes("UNAVAILABLE: merged PRs: unavailable (http-4xx)")).toBe(true);
 	});
 });

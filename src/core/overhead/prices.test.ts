@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PRICE } from "../../testing/overhead-fixtures.ts";
+import { overheadRefusal, PRICE } from "../../testing/overhead-fixtures.ts";
 import { parseOverhead } from "./config.ts";
 import { parsePrices, priceOf, tokensUsd } from "./prices.ts";
 
@@ -41,11 +41,11 @@ describe("a model name is a key of the table, never a property it inherits", () 
 	});
 
 	test("config refuses a non-finite rate, and 'constructor' as the Steward's model with no entry for it", () => {
-		expect(() => parseOverhead({ prices: { m: { ...PRICE, input: Number.POSITIVE_INFINITY } } })).toThrow(
-			/input must be a/,
-		);
-		expect(() =>
+		const rate = overheadRefusal(() => parseOverhead({ prices: { m: { ...PRICE, input: Number.POSITIVE_INFINITY } } }));
+		const model = overheadRefusal(() =>
 			parseOverhead({ enabled: true, github: { owners: ["a"] }, prices: { m: PRICE } }, "constructor"),
-		).toThrow(/no price for the Steward's model "constructor"/);
+		);
+		expect(rate.includes("input must be a")).toBe(true);
+		expect(model.includes('no price for the Steward\'s model "constructor"')).toBe(true);
 	});
 });

@@ -87,6 +87,18 @@ export function fakeT3() {
 
 export type Rig = ReturnType<typeof rig>;
 
+/** An unexpected tick error can carry private data into the public test log. */
+export function testOverheadTicker(deps: Parameters<typeof overheadTicker>[0]) {
+	const tick = overheadTicker(deps);
+	return async () => {
+		try {
+			await tick();
+		} catch {
+			throw new Error("overhead tick failed unexpectedly");
+		}
+	};
+}
+
 export function rig(
 	o: {
 		cfg?: ReturnType<typeof cfgWith>;
@@ -105,7 +117,7 @@ export function rig(
 	let mono = 0;
 	t3.clock = () => mono;
 	const make = () =>
-		overheadTicker({
+		testOverheadTicker({
 			store,
 			cfg: o.cfg ?? crossing(),
 			model: MODEL,

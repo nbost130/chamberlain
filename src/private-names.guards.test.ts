@@ -32,7 +32,7 @@ function insert(file: string, anchor: string, replacement: string): void {
 }
 
 function runPlanted(guard: string, name: string, plant?: Plant): { exitCode: number; output: string } {
-	const dir = mkdtempSync(join(tmpdir(), "planted-"));
+	const dir = mkdtempSync(join(tmpdir(), "planted copy-"));
 	try {
 		for (const part of ["src", "scripts", "bunfig.toml", "package.json", "tsconfig.json"])
 			cpSync(join(repo, part), join(dir, part), { recursive: true });
@@ -86,6 +86,25 @@ const cases: Case[] = [
 		plant: (at) => symlinkSync(at("nothing-here"), at("zedcorp-gone.ts")),
 	},
 	{
+		what: "a name in the checkout path when enumeration fails",
+		guard: "neutral-source.test.ts",
+		fails: "no operator path",
+		shows: "core/overhead/<private>-gone cannot be listed (ENOENT)",
+		plant: (at) => {
+			insert(
+				at("neutral-source.test.ts"),
+				'new URL("../..", import.meta.url)',
+				'new URL("../../zedcorp/", import.meta.url)',
+			);
+			insert(
+				at("neutral-source.test.ts"),
+				'const dir = "core/overhead";',
+				'const dir = ["core/overhead/zed", "corp-gone"].join("");',
+			);
+		},
+	},
+	{ what: "a URL-escaped checkout path", guard: "neutral-source.test.ts" },
+	{
 		what: "a name in a default",
 		guard: "config.test.ts",
 		fails: DEFAULTS,
@@ -106,6 +125,39 @@ const cases: Case[] = [
 	},
 	{ what: "a listed name that is also a value in the fixtures", guard: "config.test.ts", name: "acme" },
 	{
+		what: "a name in the experiment exclusions by default",
+		guard: "experiments.test.ts",
+		fails: "nothing is excluded unless the operator says so",
+		shows: "Received: false",
+		plant: (at) => insert(at("config.ts"), "excludeProjects: [],", 'excludeProjects: ["zedcorp"],'),
+	},
+	{
+		what: "a name in the managed ratio defaults",
+		guard: "config.managed.test.ts",
+		fails: "is report only by default",
+		shows: "Received: false",
+		plant: (at) => insert(at("config.ts"), "minCoverage: 0.9", 'minCoverage: "zedcorp"'),
+	},
+	{
+		what: "a name in an unexpected managed ratio refusal",
+		guard: "config.managed.test.ts",
+		fails: "refuses a coverage",
+		shows: "Received: false",
+		plant: (at) => insert(at("config.ts"), "minCoverage must be a number", "zedcorp"),
+	},
+	{
+		what: "a name in a defaults parse exception",
+		guard: "config.test.ts",
+		fails: DEFAULTS,
+		shows: "parseOverhead refused a section that this test expects it to take",
+		plant: (at) =>
+			insert(
+				at("config.ts"),
+				"if (raw === undefined || raw === null) return structuredClone(OVERHEAD_DEFAULTS);",
+				'if (raw === undefined || raw === null) throw Error("zedcorp");',
+			),
+	},
+	{
 		what: "a name beside a forbidden path in the brief",
 		guard: "tick.test.ts",
 		fails: BRIEF,
@@ -116,6 +168,40 @@ const cases: Case[] = [
 		guard: "tick.test.ts",
 		fails: "ranks and shows tokens",
 		plant: (at) => insert(at("brief.ts"), "}k tokens`", "}k zedcorp`"),
+	},
+	{
+		what: "a name in an unexpectedly pending record's brief",
+		guard: "tick.test.ts",
+		fails: "records it open",
+		shows: "Received: false",
+		plant: (at) => {
+			insert(at("brief.ts"), "Do not deploy,", "zedcorp. Do not deploy,");
+			insert(
+				at("reconcile.ts"),
+				'updateInvestigation(d.store, i.id, { status: "open", threadId, brief: undefined, title: undefined });',
+				"updateInvestigation(d.store, i.id, { threadId });",
+			);
+		},
+	},
+	{
+		what: "a name in an unexpected launch error",
+		guard: "tick.reservation.test.ts",
+		fails: "only a launch that sent nothing releases the reservation",
+		shows: "Received: false",
+		plant: (at) =>
+			insert(at("../../testing/overhead-tick-rig.ts"), "launch selection unavailable; nothing launched", "zedcorp"),
+	},
+	{
+		what: "a name in an unexpected tick exception",
+		guard: "tick.test.ts",
+		fails: "records it open",
+		shows: "overhead tick failed unexpectedly",
+		plant: (at) =>
+			insert(
+				at("tick.ts"),
+				"const at: At = { ...readClocks(d), since, budget: newBudget() };",
+				'throw Error("zedcorp");',
+			),
 	},
 	{
 		what: "a name in a launch that a list check prints",
