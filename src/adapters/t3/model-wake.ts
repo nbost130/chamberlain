@@ -25,23 +25,32 @@ async function prepareOrThrow(
 	{ conf, role, checks }: { conf: string; role: ThreadKey; checks: Checks },
 	threadId: string | undefined,
 	target: string,
-): Promise<PrepareResult> {
+): Promise<PrepareResult & { driver?: string }> {
 	const desk = threadId ?? thread(conf, "desk");
+	let driver: string | undefined;
 	if (role === "desk" && deskHasGatherer(conf)) await verifyDeskDriver(conf, desk, target);
 	else {
 		const selected = await configureThread(conf, role, threadId, target);
 		if (checks.canCompact && !checks.canCompact(selected.threadId)) return preparationFailed("unsupported");
+		driver = selected.driver;
 	}
 	if (role === "desk" && !(checks.hooked?.(desk) ?? false)) return preparationFailed("policy");
-	return { ok: true };
+	return { ok: true, driver };
 }
 
-export function modelWake(wake: WakeTransport, conf: string, role: ThreadKey, checks: Checks = {}): WakeTransport {
+export function modelWake(wake: WakeTransport, conf: string, role: ThreadKey, checks: Checks = {}) {
+	// The relay serializes these sends. A standalone rights wake can prepare the same recipient again
+	// before the original wake goes out, so keep the latest confirmed driver for this transport.
+	let driver: string | undefined;
 	return Object.assign(wake, {
+		preparedDriver: () => driver,
 		prepare: async (threadId?: string, target?: string): Promise<PrepareResult> => {
 			if (!target) return preparationFailed("config");
 			try {
-				return await prepareOrThrow({ conf, role, checks }, threadId, target);
+				const result = await prepareOrThrow({ conf, role, checks }, threadId, target);
+				if (!result.ok) return result;
+				driver = result.driver;
+				return { ok: true };
 			} catch (error) {
 				const failure = preflightFailure(error);
 				// The compact relay treats an unsupported operation as a hand-off. An invalid

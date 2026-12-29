@@ -21,3 +21,11 @@ export type DeskTurns = {
 	/** The environment the installed allowlist runs with, so the replay applies the same rules. */
 	env(): Record<string, string>;
 };
+/** Names and syntax the desk's adapter exposes for its enforced tools. */
+export type DeskPromptNotes = {
+	shellTool: string;
+	readTools: readonly string[];
+	hookKind: string;
+	gathererTool: string;
+	gathererCall: (gatherer: string) => string;
+};

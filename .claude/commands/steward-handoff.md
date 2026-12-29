@@ -7,7 +7,7 @@ description: Hand the Steward role to a fresh thread with a clean context, then 
 
 Hand the Steward role to a fresh thread. The operator runs this, or asks you to. Do it in order and stop at the first step that fails.
 
-1. **Rebuild the brief, then write down the open work.** First rebuild `{{state}}/steward-brief.md` from the builder, so the next Steward gets today's rules and rulings, not an old copy's: `bun {{chamberlain}}/src/brief.ts steward --mode <live|test, as the current brief's "## Mode:" says> > /tmp/brief.new && command mv -f /tmp/brief.new {{state}}/steward-brief.md`. Then add the section `## Open work at hand-over` at the end. For each item, give the thread name, server and full thread id, the PR number and pinned head, what is waiting and on whom, and any answer the operator has given, quoted with its time. Sources:
+1. **Read the current mode and write down the open work.** Read `## Mode:` in the current brief. Draft a separate `## Open work at hand-over` section to append to the new brief in step 3. For each item, give the thread name, server and full thread id, the PR number and pinned head, what is waiting and on whom, and any answer the operator has given, quoted with its time. Sources:
    - `bun {{chamberlain}}/src/core/ops/afk.ts held`
    - `bun {{chamberlain}}/src/core/ops/decided.ts list 20`
    - `list_thread_pull_requests` for this thread
@@ -23,7 +23,7 @@ Hand the Steward role to a fresh thread. The operator runs this, or asks you to.
    - one fresh `clientRequestId`, reused if this same launch needs reconciliation
    - `message` set to the exact output of `bun {{chamberlain}}/src/brief.ts start --mode <live|test>`, using the same mode read from the predecessor's brief in step 1; never omit or change that mode
 
-3. **Wait for it:** `t3_thread_wait` on the new thread, up to 5 minutes.
+3. **Wait for it and save the brief:** `t3_thread_wait` on the new thread, up to 5 minutes. Rebuild the brief with `bun {{chamberlain}}/src/brief.ts steward --mode <live|test> --thread <new thread id>` into a temporary file in `{{state}}`. Append the open-work section from step 1 and move the completed file to `{{state}}/steward-brief.md`.
 
    In TEST mode, stop here: report the test thread's link and retain every existing trigger and watch. Do not run the live switch checks or trigger retirement below. The test startup prompt forbids prepare, switch and live-secret changes.
 

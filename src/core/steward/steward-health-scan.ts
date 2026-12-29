@@ -80,19 +80,19 @@ function promptText(r: Row): string | undefined {
 	return blocks.map((b) => (b.type === "text" && typeof b.text === "string" ? b.text : "")).join("\n");
 }
 
-/** A hand-off turn: the `steward-handoff` skill, its wake, or the instruction that starts it. */
-const HANDOFF_TURN = /steward-handoff|Hand the Steward role to a fresh thread/;
+/** The daemon's hand-off wake, or a prompt asking for the hand-off in plain words. */
+const HANDOFF_TURN = /\[chamberlain\] steward-handoff:|Hand the Steward role to a fresh thread/;
 /** The delivery id a wake ends with (`delivery id: <id> (the same id again is a repeat...)`). */
 const DELIVERY_ID = /delivery id: (\S+)/g;
 
 /** A user prompt starts a turn: what it is for decides which of its own-transcript reads are the Steward's wear and which are its work. */
-function noteUserTurn(scan: Scan, r: Row) {
-	// A meta row (the steward-wake skill's expansion follows the wake itself) is transparent: it changes no classification and uses up no recovery turn.
+function noteUserTurn(scan: Scan, r: Row, isHandoffPrompt: MeasureOptions["isHandoffPrompt"]) {
+	// A meta row that expands a command changes no classification and uses up no recovery turn.
 	if (r.isMeta) return;
 	const text = promptText(r);
 	if (text === undefined) return;
 	scan.turn = {
-		handoff: HANDOFF_TURN.test(text),
+		handoff: HANDOFF_TURN.test(text) || (isHandoffPrompt?.(text) ?? false),
 		recovery: scan.recoveryLeft > 0,
 		deliveryIds: [...text.matchAll(DELIVERY_ID)].map((m) => m[1] as string),
 	};
@@ -189,7 +189,7 @@ function scanLine(scan: Scan, line: string, session: string, opts: MeasureOption
 		return;
 	}
 	noteReplyHook(scan, r, opts.formatPattern);
-	if (r.type === "user" || r.message?.role === "user") noteUserTurn(scan, r);
+	if (r.type === "user" || r.message?.role === "user") noteUserTurn(scan, r, opts.isHandoffPrompt);
 	if (r.type !== "assistant") return;
 	noteUsage(scan, r);
 	noteToolUses(scan, r, session, opts);

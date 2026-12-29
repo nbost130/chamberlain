@@ -30,7 +30,7 @@ import type { Question } from "../items/questions.ts";
 import type { BuilderCandidate, BuilderCandidateStatus, BuilderHostStatus } from "../llm/builder-routing.ts";
 import type { FreshConfig } from "../steward/fresh-context.ts";
 import type { Store } from "../store/store.ts";
-import type { DeskTurns } from "./adapter-desk.ts";
+import type { DeskPromptNotes, DeskTurns } from "./adapter-desk.ts";
 import type { Inspector, StewardProbe, ThreadSnapshot, Transcript } from "./adapter-inspect.ts";
 import type { AnswerOutcome, ListWaitingOptions, ThreadLinks, WaitingCard } from "./adapter-waiting.ts";
 import type { StewardMeterRead } from "./steward-meter.ts";
@@ -244,6 +244,10 @@ export interface Adapter {
 
 	// -- wording --
 
+	/** What the operator should run when a hand-off is recommended but cannot start automatically. */
+	readonly handoffRecommendation?: string;
+	/** How the wake transport labels the full wake when it wraps it. */
+	readonly wakeEnvelope?: string;
 	/** The wake's server line: how the woken thread reaches this server with its own tools. */
 	serverLine?(): string;
 	/** One sentence added to an approval wake, naming what cannot answer it. */
@@ -281,6 +285,9 @@ export type AdapterFactory = (env: AdapterEnv) => Adapter;
  * how it reads a thread or reaches a server with the backend's own tools. Every field has a neutral default.
  */
 export type BriefNotes = {
+	/** The question tool available to the Steward's provider. */
+	questionTool?: string;
+	wakeEnvelope?: Adapter["wakeEnvelope"];
 	/** What the Steward calls the threads it runs: "T3 threads". Default "agent threads". */
 	threads?: string;
 	/** What it calls the servers the daemon watches: "T3 server". Default "server". */
@@ -298,4 +305,8 @@ export type BriefNotes = {
 };
 
 /** A registry entry: how to make the adapter, and the lines of the Steward's hand-off that are about its backend. */
-export type AdapterEntry = { create: AdapterFactory; brief?: (ctx: { repo: string }) => BriefNotes };
+export type AdapterEntry = {
+	create: AdapterFactory;
+	brief?: (ctx: { repo: string; stewardThread?: string }) => BriefNotes;
+	deskPrompt?: DeskPromptNotes;
+};

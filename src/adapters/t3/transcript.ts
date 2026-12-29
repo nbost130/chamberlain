@@ -8,6 +8,7 @@ import { stat } from "node:fs/promises";
 import { NO_TRANSCRIPT, type Transcript } from "../../core/adapter/adapter-inspect.ts";
 import { thread as stewardThread } from "../../core/config/layout.ts";
 import { shellThreadRead } from "../../core/steward/steward-thread-reads.ts";
+import { isT3HandoffPrompt } from "./brief.ts";
 
 const NATIVE_ID = /^[a-f0-9-]{36}$/i;
 /** How many earlier sessions the format signal may look back over. The last N graded replies usually need far fewer. */
@@ -171,6 +172,7 @@ export async function t3Transcript(o: {
 		session: id.session,
 		thread: id.thread,
 		threadReadKey,
+		isHandoffPrompt: isT3HandoffPrompt,
 		recent: () => earlierSessions({ dbPath: o.dbPath, thread: id.thread, current: id.session, claudeDir, statFile }),
 	};
 }

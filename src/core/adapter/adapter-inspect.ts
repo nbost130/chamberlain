@@ -165,6 +165,8 @@ export type Transcript = {
 	thread: string;
 	/** Names a tool call that reads another thread by the thread it reads (see MeasureOptions in steward-health.ts). */
 	threadReadKey?: (tool: string, input: Record<string, unknown>) => string | undefined;
+	/** Recognizes a hand-off prompt specific to this transcript's harness. */
+	isHandoffPrompt?: (text: string) => boolean;
 	/**
 	 * The Steward's earlier sessions on this same thread that have a transcript, newest first (never the current one). The format signal reads
 	 * their graded replies when the current session has too few: a wake that starts a fresh session leaves it with none. Absent: only the

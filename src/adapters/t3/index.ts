@@ -16,13 +16,15 @@ import type { Inspector } from "../../core/adapter/adapter-inspect.ts";
 import { setting } from "../../core/config/layout.ts";
 import type { ServerEntry } from "../../core/config/servers.ts";
 import type { Gate } from "../../core/decide/hold.ts";
+import type { WakeTransport } from "../../core/delivery/deliver.ts";
 import { WAKE_PROMPT_FILE } from "../../embedded.ts";
-import { t3Brief } from "./brief.ts";
+import { T3_WAKE_ENVELOPE, t3Brief, t3DeskPrompt, t3HandoffInstruction } from "./brief.ts";
 import { probeT3Builder } from "./builder-probe.ts";
 import { createRpcCommandSend } from "./command-send.ts";
+import { activeDriver } from "./context.ts";
 import { guardDesk, guardDeskAnswer } from "./desk-policy.ts";
 import { deskProjectHook, deskTurns } from "./desk-record.ts";
-import { commandWake } from "./fresh-send.ts";
+import { commandWake, withHandoffWording } from "./fresh-send.ts";
 import { freshWake, type TransportRecord, type Transports } from "./fresh-wake.ts";
 import { historyGet } from "./history.ts";
 import { t3Linker } from "./links.ts";
@@ -152,12 +154,7 @@ const deskLane = (env: AdapterEnv): NonNullable<Adapter["alertDesk"]> => ({
  *  - off (or absent): main's own transport, byte for byte: the webhook inside the transport-record decorator (fresh-wake.ts), held to a constant
  *    "off", which reads any saved record and settles it exactly as it always did. No fresh table is read by it.
  */
-const stewardWake = (env: AdapterEnv, srv: T3Server) => {
-	const web = modelWake(
-		webhookWake(() => env.readPrivate("wake-url")),
-		env.conf,
-		"steward",
-	);
+const stewardTransport = (env: AdapterEnv, srv: T3Server, web: WakeTransport) => {
 	const template = () => (existsSync(WAKE_PROMPT_FILE) ? readFileSync(WAKE_PROMPT_FILE, "utf8") : "");
 	if (env.freshContext && env.freshContext.policy !== "off")
 		return commandWake(web, {
@@ -176,6 +173,15 @@ const stewardWake = (env: AdapterEnv, srv: T3Server) => {
 		earlier: (id) => env.store?.wakes.find(id)?.lastAttemptAt !== undefined,
 		log: env.log,
 	});
+};
+
+const stewardWake = (env: AdapterEnv, srv: T3Server) => {
+	const web = modelWake(
+		webhookWake(() => env.readPrivate("wake-url")),
+		env.conf,
+		"steward",
+	);
+	return withHandoffWording(stewardTransport(env, srv, web), web.preparedDriver);
 };
 
 export const createT3Adapter: AdapterFactory = (env: AdapterEnv): Adapter => {
@@ -213,8 +219,8 @@ export const createT3Adapter: AdapterFactory = (env: AdapterEnv): Adapter => {
 		send: guardDesk(deskGuard(env), waiting.send),
 		compactThread: (id, deliveryId) => compactThread(id, "/compact", deliveryId, "daemon"),
 		compact: compactWake,
-		handoffInstruction: () =>
-			"Run /steward-handoff now: rebuild the brief, start the fresh Steward thread and retire this one.",
+		handoffInstruction: () => t3HandoffInstruction(undefined),
+		wakeEnvelope: T3_WAKE_ENVELOPE,
 		alertDesk: deskLane(env),
 		threadLinks: (threadId) => linker.links(threadId),
 		serverLine: () => t3ServerLine(srv),
@@ -225,5 +231,6 @@ export const createT3Adapter: AdapterFactory = (env: AdapterEnv): Adapter => {
 /** The registry entry: how to make the adapter, and the lines of the Steward's hand-off that name T3's tools. */
 export const t3Entry: AdapterEntry = {
 	create: createT3Adapter,
-	brief: t3Brief,
+	brief: ({ repo, stewardThread }) => t3Brief({ repo, driver: activeDriver(t3StateDbPath(), stewardThread) }),
+	deskPrompt: t3DeskPrompt,
 };

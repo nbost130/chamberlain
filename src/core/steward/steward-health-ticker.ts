@@ -10,6 +10,7 @@ type HealthTickerDeps = {
 	now?: () => number;
 	/** Queues the hand-off wake for this session, under `handoffDeliveryId(session)`. Absent (the adapter cannot say how a Steward hands off): the operator is asked instead. */
 	handoff?: (h: Health, session: string) => void;
+	handoffRecommendation?: string;
 	ask?: (raw: object) => Promise<void>;
 	/** The server name shown on the hand-off question: the one the Steward runs on. */
 	server?: () => string;
@@ -68,14 +69,15 @@ async function startHandoff(deps: HealthTickerDeps, h: Health, session: string):
 	if (!deps.ask) return;
 	const tag = `steward-health:${session}`;
 	if (deps.store.items.list({ source: "queue" }).some((i) => i.payload.tag === tag)) return;
+	const recommendation = deps.handoffRecommendation ?? "the Steward hand-off procedure";
 	await deps.ask({
 		kind: "only-you",
 		title: "Steward quality has slipped and needs a handoff",
 		context:
 			h.report +
 			(h.handoffReason
-				? "\nRecommend the Steward hand-off procedure."
-				: "\nQuality signals (format slips or repeat reads) are past their limits, which compaction does not fix. Recommend /steward-handoff; nothing starts automatically."),
+				? `\nRecommend ${recommendation}.`
+				: `\nQuality signals (format slips or repeat reads) are past their limits, which compaction does not fix. Recommend ${recommendation}; nothing starts automatically.`),
 		options: [{ label: "Hand off now" }, { label: "Not yet" }],
 		recommended: 0,
 		thread: "Steward",

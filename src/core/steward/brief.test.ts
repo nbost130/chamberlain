@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { base } from "../../testing/core-brief-fixtures.ts";
 import { stewardBrief } from "./brief.ts";
-import { WAKE_RULES_LIST } from "./wake-rules.ts";
+import { wakeRulesList } from "./wake-rules.ts";
 
 describe("stewardBrief", () => {
 	test("carries the standing wake rules once, and no longer names the /steward-wake command (#166)", () => {
 		const b = stewardBrief(base);
-		expect(b.split(WAKE_RULES_LIST).length - 1).toBe(1);
+		expect(b.split(wakeRulesList()).length - 1).toBe(1);
 		expect(b).toContain("must NOT delete the task");
 		expect(b).toContain('say "repeat of <delivery id>"');
 		expect(b).not.toContain("/steward-wake");
@@ -72,7 +72,7 @@ describe("stewardBrief", () => {
 		const b = stewardBrief(base);
 		expect(b).toContain("Mode: TEST");
 		expect(b).toContain("`SANDBOX`");
-		expect(b).toContain("Do not call `AskUserQuestion`");
+		expect(b).toContain("Do not open question cards");
 	});
 	test("live mode carries no test restriction", () => {
 		const b = stewardBrief({ ...base, mode: "live" });
@@ -84,7 +84,7 @@ describe("stewardBrief", () => {
 	test("points at the ledgers instead of copying them, by absolute path", () => {
 		const b = stewardBrief(base);
 		expect(b).toContain("decisions-thread");
-		expect(b).toContain("Never call `AskUserQuestion` in this thread");
+		expect(b).toContain("Never open a question card in this thread");
 		expect(b).toContain("bun /opt/chamberlain/src/core/ops/afk.ts held");
 		expect(b).toContain("CHAMBERLAIN_STATE=");
 		expect(b).toContain("bun /opt/chamberlain/src/core/ops/loops-cli.ts list");

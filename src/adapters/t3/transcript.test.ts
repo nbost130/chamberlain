@@ -56,11 +56,15 @@ test("the transcript is the Claude Code file for that session under the Steward'
 			"provider",
 			JSON.stringify({ cwd: "/home/test/Projects/chamberlain" }),
 		);
-		expect(await t3Transcript({ dbPath: path, conf: dir, claudeDir: "/claude" })).toMatchObject({
+		const transcript = await t3Transcript({ dbPath: path, conf: dir, claudeDir: "/claude" });
+		expect(transcript).toMatchObject({
 			path: `/claude/projects/-home-test-Projects-chamberlain/${session}.jsonl`,
 			session,
 			thread: "steward",
 		});
+		for (const content of ["/steward-handoff", "Run steward-handoff now"]) {
+			expect(transcript.isHandoffPrompt?.(content)).toBe(true);
+		}
 	} finally {
 		db.close();
 		rmSync(dir, { recursive: true, force: true });

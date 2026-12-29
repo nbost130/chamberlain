@@ -1,3 +1,4 @@
+import type { DeskPromptNotes } from "../adapter/adapter-desk.ts";
 import { selfCommand } from "../config/config.ts";
 import { configValue } from "../config/layout.ts";
 import { CONFIG_FILE } from "../config/layout-schema.ts";
@@ -126,6 +127,7 @@ export type DeskPromptVars = {
 	/** The operator's command shapes and gatherer agent (`readOperator`); none when omitted. */
 	shapes?: ShapeSet;
 	gatherer?: string;
+	notes?: DeskPromptNotes;
 };
 
 /**
@@ -156,34 +158,47 @@ function morningSourcesText(m: MorningSources): string {
  * way the sweep prompt is (sweep.ts `renderSweepPrompt`).
  */
 export function renderDeskPrompt(template: string, v: DeskPromptVars): string {
+	const slots: Record<string, string> = {
+		hookKind: v.notes?.hookKind ?? "tool-call hook",
+		readTools: toolNames(v.notes?.readTools ?? ["file-reading", "search"]),
+		principalName: v.principalName,
+		serverName: v.serverName,
+		allowlistHook: v.allowlistHook,
+		askCommand: v.askCommand,
+		morningSources: morningSourcesText(v.morning),
+		gatherStep: gatherStepText(v.gatherer, v.notes),
+		toolList: toolListText(v.gatherer, v.notes),
+	};
 	return (
 		template
 			.replace(/<!--[\s\S]*?-->\s*/g, "")
 			.trim()
-			.replaceAll("{{principalName}}", v.principalName)
-			.replaceAll("{{serverName}}", v.serverName)
-			.replaceAll("{{allowlistHook}}", v.allowlistHook)
-			.replaceAll("{{askCommand}}", v.askCommand)
-			.replaceAll("{{morningSources}}", morningSourcesText(v.morning))
-			.replaceAll("{{gatherStep}}", () => gatherStepText(v.gatherer))
-			.replaceAll("{{toolList}}", () => toolListText(v.gatherer))
-			// The operator's own command shapes are bullets in the list of what may run: with none, the line goes, so no blank line splits the list.
-			.replace(/\n\{\{operatorCommands\}\}(?=\n)/, () => operatorCommandsText(v.shapes ?? {}))
+			// Substitute once so placeholders inside operator commands stay literal. Omit an empty command-shapes line.
+			.replace(/\n\{\{operatorCommands\}\}(?=\n)|\{\{(\w+)\}\}/g, (match, key: string | undefined) => {
+				if (key === undefined) return operatorCommandsText(v.shapes ?? {});
+				return Object.hasOwn(slots, key) ? slots[key] : match;
+			})
 	);
 }
 
 /** Pure: the evidence-gathering step, which names the operator's gatherer agent when there is one. */
-function gatherStepText(gatherer?: string): string {
+function gatherStepText(gatherer?: string, notes?: DeskPromptNotes): string {
 	return gatherer
-		? `Fan out at most 4 \`${gatherer}\` subagents for the family (Agent tool, \`subagent_type: "${gatherer}"\`). Brief each one with one narrow question and one read-only command or file, and nothing else. Do not read the logs yourself; you decide, they read.`
+		? `Fan out at most 4 \`${gatherer}\` subagents for the family${notes?.gathererCall(gatherer) ?? ""}. Brief each one with one narrow question and one read-only command or file, and nothing else. Do not read the logs yourself; you decide, they read.`
 		: "No gatherer agent is configured, so read the evidence yourself: one narrow question at a time, each with one read-only command or file from the list below.";
 }
 
-/** Pure: the tools the desk has, which include the Agent tool only for the operator's gatherer. */
-function toolListText(gatherer?: string): string {
-	return gatherer
-		? `Bash (in these shapes), Read, Grep, Glob and the Agent tool for \`${gatherer}\` gatherers`
-		: "Bash (in these shapes), Read, Grep and Glob";
+const toolNames = (tools: readonly string[]): string =>
+	tools.length > 1 ? `${tools.slice(0, -1).join(", ")} and ${tools.at(-1)}` : tools.join("");
+
+/** Pure: the tools the desk has, including a subagent tool when a gatherer is configured. */
+function toolListText(gatherer?: string, notes?: DeskPromptNotes): string {
+	const tools = [
+		`${notes?.shellTool ?? "the shell"} (in these shapes)`,
+		...(notes?.readTools ?? ["file-reading", "search"]),
+	];
+	if (gatherer) tools.push(`the ${notes?.gathererTool ?? "subagent tool"} for \`${gatherer}\` gatherers`);
+	return toolNames(tools);
 }
 
 /** Pure: the operator's own command shapes as bullets for the list of what may run (empty when there are none). */
@@ -192,5 +207,3 @@ function operatorCommandsText(shapes: ShapeSet): string {
 		.map(([name, shape]) => `\n- ${describeShape(name, shape).join(", ")}.`)
 		.join("");
 }
-
-// ---- events -----------------------------------------------------------------------------------------
