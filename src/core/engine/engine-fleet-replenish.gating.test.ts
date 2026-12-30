@@ -194,4 +194,39 @@ describe("engine fleet replenishment gating and safety", () => {
 		await replenish.tick();
 		expect(store.wakes.held(null).map((h) => h.kind)).toEqual([FLEET_REPLENISH_KIND]);
 	});
+
+	test("an unresolved fresh command is in flight only while its wake is pending", async () => {
+		const store = memStore();
+		store.fresh.claimNews();
+		const clock = { t: UTC_NIGHT };
+		const claimedId = "fleet-low:30m:1";
+		store.wakes.hold({ deliveryId: claimedId, message: "claimed", queuedAt: clock.t, kind: FLEET_REPLENISH_KIND });
+		store.wakes.enqueue({ deliveryId: "imm:1", message: "urgent", queuedAt: clock.t, kind: "needs_input" });
+		store.fresh.mint({
+			commandId: "imm:1#1",
+			deliveryId: "imm:1",
+			seq: 1,
+			threadId: "steward-1",
+			gen: 1,
+			text: "rendered",
+			newsIds: [claimedId],
+			createdAt: clock.t,
+		});
+		const replenish = createFleetReplenish({
+			store,
+			log: () => {},
+			outbox: createOutbox({ store, log: () => {}, now: () => clock.t }),
+			conf: "",
+			readServers: () => [{ server: "main", ok: true, threads: [] }],
+			skip: () => new Set(),
+			config: () => nightCfg({ minActive: 2 }),
+			now: () => clock.t,
+		});
+		await replenish.tick();
+		expect(store.wakes.held(null)).toEqual([]);
+		// The wake ended with the command still unanswered: nothing resumes it, so it must not stop every later wake.
+		store.wakes.cancel("imm:1", clock.t);
+		await replenish.tick();
+		expect(store.wakes.held(null).map((h) => h.kind)).toEqual([FLEET_REPLENISH_KIND]);
+	});
 });

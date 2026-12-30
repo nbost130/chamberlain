@@ -55,7 +55,7 @@ test("an adapter with no wording renders a neutral brief, operator hand-off ques
 		);
 });
 
-// Captured from the rendered prompts after T3 wording moved into the adapter.
+// Captured from the rendered prompts, with their wording supplied by the adapter.
 const bytes = (prompt: string) => new Bun.CryptoHasher("sha256").update(prompt).digest("hex");
 
 test("T3 with its supported provider keeps the Steward and Desk prompt bytes", () => {
