@@ -20,16 +20,21 @@ const rules = (names: string[], next = false) => ({
 		: [],
 });
 
+const comments = (nodes: unknown[]) => ({
+	pageInfo: { hasPreviousPage: false, startCursor: null },
+	nodes,
+});
+
 const node = (n: number, over: Record<string, unknown> = {}) => ({
 	number: n,
 	title: `PR ${n}`,
 	isDraft: false,
 	mergeable: "MERGEABLE",
 	headRefOid: headOf(n),
-	comments: {
-		nodes: [{ body: `:pushpin: Commit ${headOf(n)} has been approved by bot`, author: { __typename: "Bot" } }],
-	},
-	baseRef: { rules: rules(["ci"]) },
+	comments: comments([
+		{ body: `:pushpin: Commit ${headOf(n)} has been approved by bot`, author: { __typename: "Bot" } },
+	]),
+	baseRef: { branchProtectionRule: null, rules: rules(["ci"]) },
 	commits: {
 		nodes: [
 			{
@@ -59,9 +64,9 @@ describe("listOpenPrs", () => {
 	test("follows the cursor until the last page", async () => {
 		const calls: string[] = [];
 		const prs = await listOpenPrs("acme/app", async (_q, vars) => {
-			calls.push(vars.endCursor ?? "");
+			calls.push(String(vars.endCursor ?? ""));
 			if (!vars.endCursor) return page([node(1)], "c2");
-			return page([node(2, { comments: { nodes: [] } })], null);
+			return page([node(2, { comments: comments([]) })], null);
 		});
 		expect(calls).toEqual(["", "c2"]);
 		expect(prs.map((p) => p.number)).toEqual([1, 2]);
@@ -85,19 +90,17 @@ describe("listOpenPrs", () => {
 	});
 	test("human r+ is not queued, a stale bot approval is not queued, and a later bot approval of the new head is", () => {
 		expect(
-			parseBatchPr(node(1, { comments: { nodes: [{ body: "@bors r+", author: { __typename: "User" } }] } })).queued,
+			parseBatchPr(node(1, { comments: comments([{ body: "@bors r+", author: { __typename: "User" } }]) })).queued,
 		).toBe(false);
 		expect(
 			parseBatchPr(
 				node(1, {
-					comments: {
-						nodes: [
-							{
-								body: `:pushpin: Commit ${headOf(9)} has been approved by bot`,
-								author: { __typename: "Bot" },
-							},
-						],
-					},
+					comments: comments([
+						{
+							body: `:pushpin: Commit ${headOf(9)} has been approved by bot`,
+							author: { __typename: "Bot" },
+						},
+					]),
 				}),
 			).queued,
 		).toBe(false);
@@ -156,7 +159,7 @@ describe("listOpenPrs", () => {
 		expect(
 			parseBatchPr(
 				node(1, {
-					baseRef: { rules: rules([]) },
+					baseRef: { branchProtectionRule: null, rules: rules([]) },
 					commits: {
 						nodes: [
 							{
@@ -173,7 +176,9 @@ describe("listOpenPrs", () => {
 				}),
 			).checks,
 		).toBe("failed");
-		expect(() => parseBatchPr(node(1, { baseRef: { rules: rules(["ci"], true) } }))).toThrow("another page");
+		expect(() =>
+			parseBatchPr(node(1, { baseRef: { branchProtectionRule: null, rules: rules(["ci"], true) } })),
+		).toThrow("another page");
 		expect(() =>
 			parseBatchPr(
 				node(1, {

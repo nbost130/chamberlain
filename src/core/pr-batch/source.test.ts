@@ -13,8 +13,11 @@ const node = (mergeable: string) => ({
 	isDraft: false,
 	mergeable,
 	headRefOid: head,
-	comments: { nodes: [] },
-	baseRef: { rules: { pageInfo: { hasNextPage: false }, nodes: [] } },
+	comments: { pageInfo: { hasPreviousPage: false, startCursor: null }, nodes: [] },
+	baseRef: {
+		branchProtectionRule: null,
+		rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+	},
 	commits: {
 		nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false }, nodes: [] } } } }],
 	},
