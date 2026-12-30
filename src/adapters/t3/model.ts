@@ -1,12 +1,12 @@
 /** Apply the operator's pinned-thread selection through T3's own provider-switch contract. */
 import { cfg, readSecret, thread } from "../../core/config/layout.ts";
-import { readConfigFile, readConfigJson } from "../../core/config/layout-read.ts";
-import { isObject, type ThreadKey } from "../../core/config/layout-schema.ts";
-import { parseServers, readServers } from "../../core/config/servers.ts";
+import { legacyValue } from "../../core/config/layout-legacy.ts";
+import type { ThreadKey } from "../../core/config/layout-schema.ts";
+import { parseServers, readServers, type ServerEntry } from "../../core/config/servers.ts";
 import type { PrepareReason } from "../../core/delivery/preflight.ts";
 import type { BuilderCandidate, BuilderCandidateStatus } from "../../core/llm/builder-routing.ts";
 import { type LaunchRole, parseModels, type ThreadModel } from "../../core/llm/selection.ts";
-import { SCHEMA_VERSION, SchemaTooNewError } from "../../core/store/schema.ts";
+import { SCHEMA_VERSION } from "../../core/store/schema.ts";
 import { within } from "../../core/within.ts";
 import { type Catalog, readModelCatalog } from "./model-catalog.ts";
 import { ModelPreparationError, preflightFailure } from "./model-preflight.ts";
@@ -73,7 +73,7 @@ export function threadModelIssue(
 
 export function validateThreadModel(c: ThreadModel, catalog: Catalog, desk = false): void {
 	const issue = threadModelIssue(c, catalog, desk);
-	if (issue) throw new ModelPreparationError(issue.reason, issue.message);
+	if (issue) throw new ModelPreparationError(issue.reason, issue.message, issue.status);
 }
 
 export function resolveThreadModel(
@@ -139,14 +139,34 @@ async function applyThreadModel(rpc: Client, threadId: string, configured: Threa
 	return selected;
 }
 
-function inspectDoc(conf: string): Record<string, unknown> | undefined {
-	try {
-		return readConfigFile(conf);
-	} catch (error) {
-		if (error instanceof SchemaTooNewError) throw error;
-		const raw = readConfigJson(conf);
-		return isObject(raw) ? raw : undefined;
-	}
+type WebGrant = {
+	decisionsServer?: { origin: string; operateTokenFile: string };
+	answerTokens?: Record<string, string>;
+};
+
+function grantConnection(
+	conf: string,
+	name: string,
+	server: ServerEntry | undefined,
+	web: unknown,
+): { origin: string; token: string; operateTokenFile: string } {
+	if (server?.adapter !== "t3" || typeof server.origin !== "string" || !validOrigin(server.origin))
+		throw new ModelPreparationError("config", "model server is not configured");
+	const grant = web as WebGrant | undefined;
+	const file =
+		grant?.decisionsServer?.origin === server.origin
+			? grant.decisionsServer.operateTokenFile
+			: grant?.answerTokens?.[name];
+	if (typeof file !== "string" || !file)
+		throw new ModelPreparationError("auth", "model selection needs an existing web operate-token grant for its server");
+	const token = readOperateToken(conf, file);
+	if (!token) throw new ModelPreparationError("auth", "model selection operate token unavailable");
+	return { origin: server.origin, token, operateTokenFile: file };
+}
+
+function sectionValue(conf: string, doc: Record<string, unknown>, key: "servers" | "web"): unknown {
+	if (Object.hasOwn(doc, key)) return doc[key] === null ? undefined : doc[key];
+	return legacyValue(conf, key)?.value;
 }
 
 /** A configured server uses only its existing operate-token grant; no new credential store. */
@@ -154,24 +174,35 @@ export function modelConnection(
 	conf: string,
 	name: string,
 ): { origin: string; token: string; operateTokenFile: string } {
-	const doc = inspectDoc(conf);
-	const server = readModelConfig(() =>
-		doc?.servers === undefined
-			? readServers(conf)
-			: parseServers({ schemaVersion: SCHEMA_VERSION, servers: doc.servers }),
-	)?.find((s) => s.name === name);
-	if (server?.adapter !== "t3" || typeof server.origin !== "string" || !validOrigin(server.origin))
-		throw new ModelPreparationError("config", "model server is not configured");
-	const web = (doc ? (doc.web === null ? undefined : doc.web) : cfg(conf, "web")) as
-		| { decisionsServer?: { origin: string; operateTokenFile: string }; answerTokens?: Record<string, string> }
-		| undefined;
-	const file =
-		web?.decisionsServer?.origin === server.origin ? web.decisionsServer.operateTokenFile : web?.answerTokens?.[name];
-	if (typeof file !== "string" || !file)
-		throw new ModelPreparationError("auth", "model selection needs an existing web operate-token grant for its server");
-	const token = readOperateToken(conf, file);
-	if (!token) throw new ModelPreparationError("auth", "model selection operate token unavailable");
-	return { origin: server.origin, token, operateTokenFile: file };
+	const server = readModelConfig(() => readServers(conf))?.find((s) => s.name === name);
+	return grantConnection(conf, name, server, cfg(conf, "web"));
+}
+
+/** Diagnostics may recover one malformed models role; the envelope and unrelated sections still have to be valid. */
+export function diagnosticModelConnection(
+	conf: string,
+	name: string,
+	doc: Record<string, unknown> | undefined,
+): { origin: string; token: string; operateTokenFile: string } {
+	if (!doc) return modelConnection(conf, name);
+	const servers = readModelConfig(() => {
+		const list = sectionValue(conf, doc, "servers");
+		return list === undefined ? undefined : parseServers({ schemaVersion: SCHEMA_VERSION, servers: list });
+	});
+	return grantConnection(
+		conf,
+		name,
+		servers?.find((s) => s.name === name),
+		sectionValue(conf, doc, "web"),
+	);
+}
+
+export function diagnosticServers(conf: string, doc: Record<string, unknown> | undefined): ServerEntry[] | undefined {
+	if (!doc) return readModelConfig(() => readServers(conf));
+	return readModelConfig(() => {
+		const list = sectionValue(conf, doc, "servers");
+		return list === undefined ? undefined : parseServers({ schemaVersion: SCHEMA_VERSION, servers: list });
+	});
 }
 
 function validOrigin(value: string): boolean {

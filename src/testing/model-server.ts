@@ -59,6 +59,7 @@ export function modelServer() {
 		malformedCatalog: false,
 		emptyCatalog: false,
 		environmentId: crypto.randomUUID() as string | undefined,
+		projectId: "project" as string | undefined,
 		builderShell: undefined as BuilderShell | undefined,
 		builderOverrides: {} as Record<string, { providerInstances: Record<string, { enabled: boolean }> }>,
 		builderMissingGit: false,
@@ -203,7 +204,7 @@ export function modelServer() {
 						return;
 					}
 					value = {
-						thread: { modelSelection: selection, archivedAt: null },
+						thread: { projectId: state.projectId, modelSelection: selection, archivedAt: null },
 						runs: state.busy ? [{ id: "running", status: "running" }] : [],
 						messages: made.get(r.payload.threadId) ?? [],
 					};

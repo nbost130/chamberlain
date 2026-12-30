@@ -93,7 +93,9 @@ test("status, doctor and catalog print a whitelist and never dispatch or mutate 
 	expect(s.posts).toEqual([]);
 	expect(dispatched(s)).toEqual([]);
 	expect(s.selection()).toEqual(before);
-	expect(s.requests.every((r) => r.tag === "subscribeServerConfig")).toBe(true);
+	expect(
+		s.requests.every((r) => r.tag === "subscribeServerConfig" || r.tag === "orchestration.getThreadProjection"),
+	).toBe(true);
 });
 
 test("status names each configured role, its provider, model, fallbacks and typed unreadiness", async () => {
