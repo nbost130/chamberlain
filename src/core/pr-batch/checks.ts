@@ -6,8 +6,8 @@
  * checks, every reduced stream counts.
  *
  * GraphQL has no app field on StatusContext, so a status's app id is read from its bot creator's avatar path (see
- * `statusAppId`). A status that names no app never satisfies an app-scoped check, and unless it is green it holds that
- * check at pending.
+ * `statusAppId`). A status or check run that names no app never satisfies an app-scoped check, and unless it is green it
+ * holds that check at pending.
  */
 
 export type CheckVerdict = "green" | "failed" | "pending";
@@ -224,11 +224,18 @@ function isStreamRun(entry: CheckRunEntry): entry is StreamRun {
 	return entry.suiteId !== null && entry.runId !== null;
 }
 
-/** The higher run id; on a tie the worse verdict, then the row naming the smaller app id over one naming none. */
+/**
+ * The higher run id. On a tie, the worse verdict, then the smaller named app id; if the winning row names no app it
+ * takes the other row's, so a tie never drops the attribution.
+ */
 function laterRun(entry: StreamRun, prev: StreamRun): StreamRun {
 	if (entry.runId !== prev.runId) return entry.runId > prev.runId ? entry : prev;
-	if (entry.verdict !== prev.verdict) return VERDICT_RANK[entry.verdict] > VERDICT_RANK[prev.verdict] ? entry : prev;
-	return (entry.appId ?? Number.POSITIVE_INFINITY) < (prev.appId ?? Number.POSITIVE_INFINITY) ? entry : prev;
+	const rank = VERDICT_RANK[entry.verdict] - VERDICT_RANK[prev.verdict];
+	const smallerApp = (entry.appId ?? Number.POSITIVE_INFINITY) < (prev.appId ?? Number.POSITIVE_INFINITY);
+	const entryWins = rank > 0 || (rank === 0 && smallerApp);
+	const winner = entryWins ? entry : prev;
+	const other = entryWins ? prev : entry;
+	return { ...winner, appId: winner.appId ?? other.appId };
 }
 
 /** The later status; equal times keep the worse verdict. */
@@ -267,12 +274,10 @@ function reduceVerdict(streams: readonly CheckEntry[]): CheckVerdict {
 	return "green";
 }
 
-/** True when an app-scoped check has a same-named status that names no app and is not green. */
+/** True when an app-scoped check has a same-named status or check run that names no app and is not green. */
 function unattributedHold(req: RequiredCheck, streams: readonly CheckEntry[]): boolean {
 	if (req.appId === null) return false;
-	return streams.some(
-		(e) => e.kind === "status_context" && e.name === req.context && e.appId === null && e.verdict !== "green",
-	);
+	return streams.some((e) => e.name === req.context && e.appId === null && e.verdict !== "green");
 }
 
 /** One required check: every matching reduced stream must pass; no match at all is pending. */

@@ -118,6 +118,21 @@ describe("pr-batch check-suite streams", () => {
 		expect(bothOrders([failed, unnamed], 42)).toEqual(["failed", "failed"]);
 	});
 
+	test("a tied failure that names no app keeps the tied row's app past another passing suite", () => {
+		const unnamed = run({ conclusion: "FAILURE", checkSuite: { id: "s1", app: null } });
+		const other = run({ databaseId: 2, checkSuite: { id: "s2", app: { databaseId: 42 } } });
+		expect(bothOrders([run(), unnamed, other], 42)).toEqual(["failed", "failed"]);
+		expect(bothOrders([unnamed, run(), other], 42)).toEqual(["failed", "failed"]);
+	});
+
+	test("a lone failing or pending run that names no app holds another passing suite", () => {
+		const other = run({ databaseId: 2, checkSuite: { id: "s2", app: { databaseId: 42 } } });
+		for (const over of [{ conclusion: "FAILURE" }, { status: "QUEUED", conclusion: null }]) {
+			const unnamed = run({ ...over, checkSuite: { id: "s1", app: null } });
+			expect(bothOrders([unnamed, other], 42)).toEqual(["pending", "pending"]);
+		}
+	});
+
 	test("equal run ids and verdicts keep the row that names the app", () => {
 		const unnamed = run({ checkSuite: { id: "s1", app: null } });
 		expect(bothOrders([run(), unnamed], 42)).toEqual(["green", "green"]);
