@@ -19,6 +19,7 @@ import { parseUndelivered, UNDELIVERED, type UndeliveredConfig } from "../decide
 import { fenced } from "../fence.ts";
 import type { ItemSource, SourceOutcome } from "../items/source.ts";
 import { fullSweepHead, notAwayNote, routineSweepAsk, routineSweepHead } from "../messages.ts";
+import { PR_BATCH, type PrBatchConfig, parsePrBatch } from "../pr-batch/config.ts";
 import {
 	PREPARE_PR,
 	PREPARE_PR_HOSTS,
@@ -166,9 +167,10 @@ export type SweepConfig = {
 	idleParents: IdleParentsConfig;
 	undelivered: UndeliveredConfig;
 	preparePr: PreparePrConfig;
+	prBatch: PrBatchConfig;
 };
 const MODES: readonly string[] = ["silenced", "shadow", "live"];
-const BUILTIN_CHECKS = new Set([IDLE_PARENTS, UNDELIVERED, PREPARE_PR, PREPARE_PR_OTHER, PREPARE_PR_HOSTS]);
+const BUILTIN_CHECKS = new Set([IDLE_PARENTS, UNDELIVERED, PREPARE_PR, PREPARE_PR_OTHER, PREPARE_PR_HOSTS, PR_BATCH]);
 
 /** Pure: a check's name: well formed, not taken, not a built-in one. `names` gains it. */
 function checkName(c: Partial<SweepCheck>, i: number, names: Set<string>): string {
@@ -177,7 +179,7 @@ function checkName(c: Partial<SweepCheck>, i: number, names: Set<string>): strin
 	if (names.has(c.name)) throw Error(`sweep.json: two checks are named ${c.name}`);
 	if (BUILTIN_CHECKS.has(c.name))
 		throw Error(
-			`sweep.json: "${c.name}" is a built-in check; tune it with "idleParents", "undelivered" or "preparePr", not a check`,
+			`sweep.json: "${c.name}" is a built-in check; tune it with "idleParents", "undelivered", "preparePr" or "prBatch", not a check`,
 		);
 	names.add(c.name);
 	return c.name;
@@ -209,21 +211,23 @@ export function parseSweepConfig(raw: unknown): SweepConfig {
 		idleParents?: unknown;
 		undelivered?: unknown;
 		preparePr?: unknown;
+		prBatch?: unknown;
 	};
 	checkVersion("sweep.json", o.schemaVersion);
 	// A section that only tunes a built-in check needs no checks of its own.
 	if (
 		o.checks === undefined &&
-		(o.idleParents !== undefined || o.undelivered !== undefined || o.preparePr !== undefined)
+		(o.idleParents !== undefined || o.undelivered !== undefined || o.preparePr !== undefined || o.prBatch !== undefined)
 	)
 		o.checks = [];
 	if (!Array.isArray(o.checks)) throw Error('sweep.json: need {"checks": [{"name", "command": [...]}]}');
 	const idleParents = parseIdleParents(o.idleParents);
 	const undelivered = parseUndelivered(o.undelivered);
 	const preparePr = parsePreparePr(o.preparePr);
+	const prBatch = parsePrBatch(o.prBatch);
 	const names = new Set<string>();
 	const checks = o.checks.map((c: Partial<SweepCheck>, i) => parseCheck(c, i, names));
-	return { schemaVersion: SCHEMA_VERSION, checks, idleParents, undelivered, preparePr };
+	return { schemaVersion: SCHEMA_VERSION, checks, idleParents, undelivered, preparePr, prBatch };
 }
 
 /** The `sweep` section of config.json (else the legacy sweep.json), or no checks. It names programs the daemon runs. */
@@ -235,6 +239,7 @@ export function readSweepConfig(conf = CONF): SweepConfig {
 				idleParents: parseIdleParents(undefined),
 				undelivered: parseUndelivered(undefined),
 				preparePr: parsePreparePr(undefined),
+				prBatch: parsePrBatch(undefined),
 			}
 		: parseSweepConfig(raw);
 }

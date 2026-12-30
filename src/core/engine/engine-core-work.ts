@@ -6,12 +6,13 @@ import { deskAuditPass } from "../desk/desk-audit.ts";
 import { reconcileCardHolds, trackUnverified, unverifiedAlarm } from "../items/card-reconcile.ts";
 import { announceReturns } from "../items/snooze.ts";
 import { obsFor } from "../log.ts";
-import { alarms } from "../messages.ts";
 import { activeHoldFor } from "./engine-active-hold.ts";
 import { CoreSteward } from "./engine-core-steward.ts";
 import { FLEET_REPLENISH_KIND, fleetReplenishFor } from "./engine-fleet-replenish.ts";
 import { createHeartbeat } from "./engine-heartbeat.ts";
+import { housekeepingPass } from "./engine-housekeeping.ts";
 import { createIdleParents } from "./engine-idle.ts";
+import { createPrBatch } from "./engine-pr-batch.ts";
 import { createPreparePr } from "./engine-prepare-pr.ts";
 import { createRulingsPasses } from "./engine-rulings.ts";
 import { clip, closeCardCommand } from "./engine-support.ts";
@@ -20,6 +21,7 @@ import { failureFreshness } from "./failure-freshness.ts";
 
 export abstract class CoreWork extends CoreSteward {
 	private rulingsPasses?: ReturnType<typeof createRulingsPasses>;
+	private prBatch?: ReturnType<typeof createPrBatch>;
 
 	/** The rulings passes (engine-rulings.ts): until-closed retirements and the auto-offer. Built on first use. */
 	protected rulingsTick(): Promise<void> {
@@ -112,6 +114,17 @@ export abstract class CoreWork extends CoreSteward {
 
 	protected makeFleetReplenish() {
 		return fleetReplenishFor(this, this.d, () => this.chamberlainSkip());
+	}
+
+	protected prBatchTick(): Promise<void> {
+		this.prBatch ??= createPrBatch({
+			store: this.store,
+			log: this.log,
+			outbox: this.outbox,
+			conf: this.conf,
+			...(this.d.relay?.now ? { now: this.d.relay.now } : {}),
+		});
+		return this.prBatch.tick();
 	}
 
 	protected keepHeldWake = (item: { kind?: string }, now: number): boolean =>
@@ -276,28 +289,6 @@ export abstract class CoreWork extends CoreSteward {
 
 	/** The checks of one housekeeping pass that run only when housekeeping is on, added to the pass's list in order. */
 	protected housekeepingChecks(checks: Promise<unknown>[]) {
-		const { log, healthTick, usageTick } = this;
-		/** A check's failure, logged under its event with the error clipped to 200 characters. */
-		const failed = (event: Parameters<typeof log>[0], extra?: Record<string, unknown>) => (e: unknown) =>
-			log(event, { ...extra, error: String(e).slice(0, 200) });
-		checks.push(this.holdReconcileTick());
-		checks.push(this.rulingsTick());
-		this.drainDesk();
-		this.auditDesk();
-		if (!this.DRY && healthTick)
-			checks.push(healthTick().catch((e) => log("steward-health-error", { error: String(e) })));
-		if (usageTick) checks.push(usageTick().catch(failed("steward-usage-error")));
-		if (!this.DRY && this.d.overheadTick)
-			checks.push(this.d.overheadTick().catch(failed("overhead-error", { stage: "tick" })));
-		checks.push(this.idleParents.tick().catch(failed("idle-parents-error")));
-		checks.push(this.undelivered.tick().catch(failed("undelivered-message-error")));
-		checks.push(this.preparePr.tick().catch(failed("prepare-pr-error")));
-		checks.push(this.fleetReplenish.tick().catch(failed("fleet-replenish-error")));
-		checks.push(
-			this.sweep.tick().catch((e) => {
-				log("sweep-error", { error: String(e) });
-				this.raiseAlarm("sweep", alarms.sweepFailed());
-			}),
-		);
+		housekeepingPass(this as unknown as Parameters<typeof housekeepingPass>[0], checks);
 	}
 }

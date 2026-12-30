@@ -54,6 +54,9 @@ fleet-replenish.active: int
 fleet-replenish.minActive: int
 fleet-replenish.failedServers: int
 fleet-replenish-error.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
+pr-batch.reported: int
+pr-batch.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
+pr-batch-error.err: enum(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EPIPE|timeout|abort|http-4xx|http-5xx|busy|parse|type|other) <- error (err)
 held-reconciled.closed: int
 held-reconciled.loopsClosed: int
 held-reconciled.questionsClosed: int
