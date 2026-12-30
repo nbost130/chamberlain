@@ -49,6 +49,12 @@
       "thresholdMinutes": 5,
       "maxThreads": 10
     },
+    "prBatch": {
+      "enabled": false,
+      "intervalMinutes": 20,
+      "mode": "shadow",
+      "repos": ["owner/name"]
+    },
     "preparePr": {
       "enabled": true,
       "intervalMinutes": 1,

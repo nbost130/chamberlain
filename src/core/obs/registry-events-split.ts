@@ -3,7 +3,7 @@ import { T } from "./fields.ts";
 import { FRESH_EVENTS } from "./registry-events-fresh.ts";
 import { RULINGS_EVENTS } from "./registry-events-rulings.ts";
 
-import { bool, e, f, failure, int, ms, SRV } from "./registry-spec.ts";
+import { bool, ERR, e, f, failure, int, ms, SRV } from "./registry-spec.ts";
 
 export const SPLIT_EVENTS = {
 	...FRESH_EVENTS,
@@ -24,6 +24,8 @@ export const SPLIT_EVENTS = {
 		failedServers: int(),
 	}),
 	"fleet-replenish-error": failure(),
+	"pr-batch": e("info", { reported: int(), err: ERR }),
+	"pr-batch-error": failure(),
 	/** One pass of the held-ledger reconciler that closed or failed something: holds, PR loops, and questions whose pull request is done. */
 	"held-reconciled": e("info", {
 		closed: int(),

@@ -372,6 +372,20 @@ call. It reports the same states at the same ages as the table above, with these
 thread is settled but the run is still open. Linked run ids are always statused even when discovery would miss them.
 `prepare-pr clear` / `prepare-pr links` manage the table.
 
+**`sweep.prBatch`** tunes the built-in `pr-batch` check (item source `check:pr-batch`). Off by default. It runs on **its own timer** (`intervalMinutes`, default 20), not the two-hourly routine sweep. One GraphQL query per page (`first: 100` and a cursor) reads each configured repo's open pull requests. It reports four changes: a PR ready for `r+` (non-draft, mergeable, required checks green, not queued), a rollup-ready batch (`batchSize` queued PRs, default 10, and no open PR titled `Rollup of <N> pull requests`), failing required checks, and merge conflicts. Required checks come from classic branch protection and rulesets, including a required app when one is set; with none, every context counts. Every matching check suite and commit status under a required name must pass (reruns only supersede earlier runs in the same check suite). GitHub's GraphQL `StatusContext` has no app field, so a status's app is read from its bot creator's avatar path (`/in/<app id>`); a status that names no app never satisfies an app-scoped check, and unless it is green it holds that check at pending. A PR is queued only when a bot comment starts with `:pushpin: Commit <head> has been approved`. Drafts skip the per-PR signals. Default `mode` is `shadow`. Do not register `pr-batch` under `sweep.checks`.
+
+```json
+{ "sweep": { "prBatch": { "enabled": true, "intervalMinutes": 20, "mode": "shadow", "batchSize": 10, "repos": ["owner/name"] } } }
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | `true` turns the built-in on. Requires `repos`. |
+| `intervalMinutes` | `20` | Minutes between scans. |
+| `mode` | `shadow` | `silenced`, `shadow` or `live`. |
+| `batchSize` | `10` | Queued PRs that make a rollup-ready batch. |
+| `repos` | none | `owner/name` strings. Required when enabled. |
+
 **`sweep.idleParents`** tunes the built-in `idle-parents` check (item source `check:idle-parents`). It runs on **its own timer**, every
 `intervalMinutes` (default 15), not on the two-hourly routine sweep; the daemon's once-a-minute housekeeping asks whether it is due, and
 the check keeps its own clock in the database, so the schedule survives a restart. Each run lists the top-level threads on every
