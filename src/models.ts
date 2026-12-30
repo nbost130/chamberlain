@@ -16,6 +16,7 @@ import { BuilderReservations } from "./core/llm/builder-reservations.ts";
 import { parseBuilderProfiles } from "./core/llm/builder-routing.ts";
 import { isLaunchRole, LAUNCH_ROLES, type LaunchRole, parseModels, type ThreadModel } from "./core/llm/selection.ts";
 import { within } from "./core/within.ts";
+import { printModelsCatalog, printModelsDoctor, printModelsStatus } from "./models-inspect.ts";
 
 export async function adoptThreadModels(conf: string, server: string, dryRun = false): Promise<string[]> {
 	const current = readConfigFile(conf)?.models;
@@ -128,8 +129,22 @@ function reservationsCommand(args: string[]) {
 	console.log(`Released builder reservation ${requestId} on ${row.plan.server}`);
 }
 
+const USAGE = `usage: models import <configured-server> [--dry-run] | models selection <${LAUNCH_ROLES.join("|")}> [--project <project> --request-id <id>|--explain] | models confirm <request-id> <attempt-id> <thread-id> | models release <request-id> <attempt-id> | models reservations [release <request-id>] | models status | models doctor | models catalog <configured-server>`;
+
+async function inspectCommand(action: string | undefined, server: string | undefined, extra: string[]) {
+	if (action === "status" || action === "doctor") {
+		if (server || extra.length) throw Error(USAGE);
+		return action === "status" ? printModelsStatus(CONF) : printModelsDoctor(CONF);
+	}
+	if (action !== "catalog") return;
+	if (!server || extra.length) throw Error(USAGE);
+	return printModelsCatalog(CONF, server);
+}
+
 export async function main(argv = process.argv.slice(2)) {
 	const [action, server, ...extra] = argv;
+	const inspected = await inspectCommand(action, server, extra);
+	if (inspected !== undefined) return inspected;
 	if (action === "selection" && server && isLaunchRole(server)) {
 		console.log(JSON.stringify(await selection(server, extra)));
 		return;
@@ -147,14 +162,14 @@ export async function main(argv = process.argv.slice(2)) {
 		new BuilderReservations(STATE).release(server, attemptId);
 		return;
 	}
-	if (action !== "import" || !server || extra.some((v) => v !== "--dry-run"))
-		throw Error(
-			`usage: models import <configured-server> [--dry-run] | models selection <${LAUNCH_ROLES.join("|")}> [--project <project> --request-id <id>|--explain] | models confirm <request-id> <attempt-id> <thread-id> | models release <request-id> <attempt-id> | models reservations [release <request-id>]`,
-		);
+	if (action !== "import" || !server || extra.some((v) => v !== "--dry-run")) throw Error(USAGE);
 	const dryRun = extra.includes("--dry-run");
 	console.log(
 		`${dryRun ? "Would import" : "Imported"} existing thread selections into config.json: ${(await adoptThreadModels(CONF, server, dryRun)).join(", ") || "none (explicit choices preserved)"}`,
 	);
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) {
+	const code = await main();
+	if (typeof code === "number") process.exitCode = code;
+}

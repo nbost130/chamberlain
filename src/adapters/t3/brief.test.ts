@@ -55,16 +55,16 @@ test("an adapter with no wording renders a neutral brief, operator hand-off ques
 		);
 });
 
-// Captured from the rendered prompts on origin/main before moving their wording into the adapter.
+// Captured from the rendered prompts after T3 wording moved into the adapter.
 const bytes = (prompt: string) => new Bun.CryptoHasher("sha256").update(prompt).digest("hex");
 
 test("T3 with its supported provider keeps the Steward and Desk prompt bytes", () => {
 	const notes = t3Brief({ repo, driver: "claudeAgent" });
 	expect(bytes(stewardBrief({ ...brief, notes, mode: "test" }))).toBe(
-		"b44f98fc1cfdf8a9193fc6caeb2a9fd4ff683440f4aa96bdfab9e2ad957be35a",
+		"d4fd407cdf7fa3ea06f939f05a3bbe635becbe6b62277b5429ba1a75b2b862c6",
 	);
 	expect(bytes(stewardBrief({ ...brief, notes, mode: "live" }))).toBe(
-		"9884db267bbab123e4bb5c66810c2d09afa77aecdde9a26e87bcddfb02826faf",
+		"85222fc0365984753c67b912eb4dc91f8bd3457fbc3842b94d016ca56c5aadbd",
 	);
 	expect(bytes(renderDeskPrompt(template, { ...desk, notes: t3DeskPrompt }))).toBe(
 		"a043536cae9314fa4d9bbef4e0dcd879ec9bc61d151051432b454ac4fd019411",

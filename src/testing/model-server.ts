@@ -133,6 +133,8 @@ export function modelServer() {
 								driver: state.driver,
 								enabled: !state.unavailable,
 								installed: true,
+								accountName: "fixture-account",
+								email: "operator@example.test",
 								auth: { status: state.unauthenticated ? "unauthenticated" : "authenticated" },
 								usageLimits: {
 									windows: [
