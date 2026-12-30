@@ -65,11 +65,25 @@ function listWakes(store: Store, max: number, out: Out): number {
 	return 0;
 }
 
+/** What reserves a held item for an attempt nobody confirmed, or undefined. */
+function reservedBy(store: Store, id: string): string | undefined {
+	const command = store.fresh.unresolved().find((c) => c.newsIds.includes(id));
+	if (command)
+		return `claimed by the fresh command ${command.deliveryId}#${command.seq}, which T3 has not answered: it is not in another wake while claimed`;
+	const claim = store.fresh.webhookClaims().find((c) => c.item === id);
+	return claim
+		? `reserved for webhook wake ${claim.wake}, whose delivery was not confirmed: it is not in another wake while reserved`
+		: undefined;
+}
+
 /**
  * Why `cancel <id>` must not run, or undefined. A held wake is not sent yet and has no row to cancel. A member of a digest is refused: the
  * digest is one row, so cancelling it gives up every member, and the operator names the digest by its own id to mean that.
  */
 function cancelRefusal(store: Store, id: string): string | undefined {
+	// Before the held read: a connection that filters claimed items would not find a reserved one there.
+	const reserved = reservedBy(store, id);
+	if (reserved) return `cancel: ${id} is ${reserved}, and there is no row to cancel`;
 	if (store.wakes.held().some((h) => h.deliveryId === id))
 		return `cancel: ${id} is held, not sent yet: it goes in the Steward's next wake, and there is no row to cancel until then`;
 	const row = store.wakes.find(id);
