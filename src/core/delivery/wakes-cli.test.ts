@@ -108,6 +108,45 @@ describe("retry and cancel", () => {
 		expect(out).toEqual(["cancel: gone1 is already cancelled"]);
 	});
 
+	test("cancel of a held item reserved by a webhook wake does not promise the next wake", () => {
+		const store = world();
+		store.fresh.claimWebhook("pend1", ["held1"], T0);
+		const { code, out } = run(store, ["cancel", "held1"]);
+		expect(code).toBe(1);
+		expect(out).toEqual([
+			"cancel: held1 is reserved for webhook wake pend1, whose delivery was not confirmed: it is not in another wake while reserved, and there is no row to cancel",
+		]);
+		expect(store.fresh.webhookClaims()).toHaveLength(1);
+	});
+
+	test("cancel of a held item claimed by an unanswered fresh command does not promise the next wake", () => {
+		const store = world();
+		store.fresh.mint({
+			commandId: "pend1#1",
+			deliveryId: "pend1",
+			seq: 1,
+			threadId: "t",
+			gen: 1,
+			text: "x",
+			newsIds: ["held1"],
+			createdAt: T0,
+		});
+		const { code, out } = run(store, ["cancel", "held1"]);
+		expect(code).toBe(1);
+		expect(out).toEqual([
+			"cancel: held1 is claimed by the fresh command pend1#1, which T3 has not answered: it is not in another wake while claimed, and there is no row to cancel",
+		]);
+		expect(store.fresh.unresolved()).toHaveLength(1);
+	});
+
+	test("cancel of an unreserved held item says it goes in the next wake", () => {
+		const { code, out } = run(world(), ["cancel", "held1"]);
+		expect(code).toBe(1);
+		expect(out).toEqual([
+			"cancel: held1 is held, not sent yet: it goes in the Steward's next wake, and there is no row to cancel until then",
+		]);
+	});
+
 	test("an unknown id is reported for both commands with exit 1", () => {
 		for (const cmd of ["retry", "cancel"]) {
 			const { code, out } = run(world(), [cmd, "nope"]);
