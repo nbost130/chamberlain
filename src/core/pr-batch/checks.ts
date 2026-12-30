@@ -174,7 +174,7 @@ function ruleChecks(raw: unknown, i: number): RequiredCheck[] {
 function classicChecks(raw: unknown): RequiredCheck[] {
 	if (raw === null || raw === undefined) return [];
 	const rule = asRecord(raw, "baseRef.branchProtectionRule");
-	if (rule.requiredStatusChecks !== undefined)
+	if (rule.requiredStatusChecks !== undefined && rule.requiredStatusChecks !== null)
 		return requiredFromList(rule.requiredStatusChecks, "branchProtectionRule.requiredStatusChecks", "app");
 	const names = rule.requiredStatusCheckContexts;
 	if (names === null || names === undefined) return [];
@@ -217,44 +217,43 @@ function worse(a: CheckVerdict, b: CheckVerdict): CheckVerdict {
 	return VERDICT_RANK[a] >= VERDICT_RANK[b] ? a : b;
 }
 
-function streamKey(entry: CheckEntry, i: number): string {
-	if (entry.kind === "check_run") {
-		if (entry.suiteId !== null && entry.runId !== null) return `run:${entry.suiteId}\0${entry.name}`;
-		return `uniq:${i}`;
-	}
-	return `status:${entry.name}\0${entry.appId ?? ""}`;
+/** A check run that names its suite and run, so a rerun can supersede it. */
+type StreamRun = CheckRunEntry & { suiteId: string; runId: number };
+
+function isStreamRun(entry: CheckRunEntry): entry is StreamRun {
+	return entry.suiteId !== null && entry.runId !== null;
 }
 
-function laterRun(entry: CheckRunEntry, prev: CheckRunEntry): CheckRunEntry {
-	const runId = entry.runId ?? 0;
-	const prevId = prev.runId ?? 0;
-	if (runId > prevId) return entry;
-	if (runId < prevId) return prev;
-	return { ...entry, verdict: worse(entry.verdict, prev.verdict) };
+/** The higher run id; on a tie the worse verdict, then the row naming the smaller app id over one naming none. */
+function laterRun(entry: StreamRun, prev: StreamRun): StreamRun {
+	if (entry.runId !== prev.runId) return entry.runId > prev.runId ? entry : prev;
+	if (entry.verdict !== prev.verdict) return VERDICT_RANK[entry.verdict] > VERDICT_RANK[prev.verdict] ? entry : prev;
+	return (entry.appId ?? Number.POSITIVE_INFINITY) < (prev.appId ?? Number.POSITIVE_INFINITY) ? entry : prev;
 }
 
+/** The later status; equal times keep the worse verdict. */
 function laterStatus(entry: StatusEntry, prev: StatusEntry): StatusEntry {
 	if (entry.at > prev.at) return entry;
 	if (entry.at < prev.at) return prev;
 	return { ...entry, verdict: worse(entry.verdict, prev.verdict) };
 }
 
-/** Keep the later entry; equal keys tie-break by the worse verdict. */
-function later(entry: CheckEntry, prev: CheckEntry): CheckEntry {
-	if (entry.kind === "check_run" && prev.kind === "check_run") return laterRun(entry, prev);
-	if (entry.kind === "status_context" && prev.kind === "status_context") return laterStatus(entry, prev);
-	return entry;
+function keep<T>(streams: Map<string, T>, key: string, entry: T, later: (entry: T, prev: T) => T): void {
+	const prev = streams.get(key);
+	streams.set(key, prev ? later(entry, prev) : entry);
 }
 
 /** One latest entry per check-suite/name stream and per status name/app stream. */
 function reduceStreams(entries: readonly CheckEntry[]): CheckEntry[] {
-	const streams = new Map<string, CheckEntry>();
-	for (const [i, entry] of entries.entries()) {
-		const key = streamKey(entry, i);
-		const prev = streams.get(key);
-		streams.set(key, prev ? later(entry, prev) : entry);
+	const runs = new Map<string, StreamRun>();
+	const statuses = new Map<string, StatusEntry>();
+	const unkeyed: CheckRunEntry[] = [];
+	for (const entry of entries) {
+		if (entry.kind === "status_context") keep(statuses, `${entry.name}\0${entry.appId ?? ""}`, entry, laterStatus);
+		else if (isStreamRun(entry)) keep(runs, `${entry.suiteId}\0${entry.name}`, entry, laterRun);
+		else unkeyed.push(entry);
 	}
-	return [...streams.values()];
+	return [...runs.values(), ...statuses.values(), ...unkeyed];
 }
 
 function matches(req: RequiredCheck, entry: CheckEntry): boolean {

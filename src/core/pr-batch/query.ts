@@ -175,7 +175,7 @@ export async function listOpenPrs(repo: string, graphql: GraphqlRead): Promise<B
 	throw Error(`pr-batch: ${repo} open PRs run past ${PAGE_CAP * 100}, so the list is incomplete`);
 }
 
-/** Live GraphQL read through `gh` (or the configured wrapper). JSON `--input` so wrappers that reject `-f` still work. */
+/** Live GraphQL read through `gh` (or a configured `gh` wrapper that prints JSON), request body on stdin via `--input -`. */
 export const ghGraphql: GraphqlRead = (query, vars) =>
 	new Promise((resolve, reject) => {
 		const child = execFile(

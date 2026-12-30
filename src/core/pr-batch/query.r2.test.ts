@@ -148,7 +148,7 @@ describe("pr-batch review regressions", () => {
 		expect(prs[0]?.queued).toBe(true);
 		expect(() => parseBatchPr(node({ comments: comments(newer, true, "c0") }))).toThrow("another page");
 	});
-	test("ghGraphql sends the query as JSON on stdin so gh and gh-axi wrappers accept it", async () => {
+	test("ghGraphql sends the query and variables as JSON on stdin", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "pr-batch-gh-"));
 		const stub = join(dir, "gh-stub");
 		writeFileSync(

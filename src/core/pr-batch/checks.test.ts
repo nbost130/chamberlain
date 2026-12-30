@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkEntries, requiredVerdict } from "./checks.ts";
+import { checkEntries, requiredContexts, requiredVerdict } from "./checks.ts";
 
 const entriesOf = (nodes: unknown[]) => checkEntries({ contexts: { pageInfo: { hasNextPage: false }, nodes } });
 
@@ -111,6 +111,18 @@ describe("pr-batch check-suite streams", () => {
 		expect(bothOrders([bare(), bare({ status: "QUEUED", conclusion: null })])).toEqual(["pending", "pending"]);
 	});
 
+	test("equal run ids keep the failure whether or not it names the app", () => {
+		const failed = run({ conclusion: "FAILURE" });
+		const unnamed = run({ checkSuite: { id: "s1", app: null } });
+		expect(bothOrders([failed, unnamed])).toEqual(["failed", "failed"]);
+		expect(bothOrders([failed, unnamed], 42)).toEqual(["failed", "failed"]);
+	});
+
+	test("equal run ids and verdicts keep the row that names the app", () => {
+		const unnamed = run({ checkSuite: { id: "s1", app: null } });
+		expect(bothOrders([run(), unnamed], 42)).toEqual(["green", "green"]);
+	});
+
 	test("equal createdAt commit statuses keep the worse verdict", () => {
 		expect(bothOrders([status("FAILURE"), status("SUCCESS")])).toEqual(["failed", "failed"]);
 	});
@@ -151,5 +163,15 @@ describe("pr-batch app-scoped commit status", () => {
 		expect(verdict([status("FAILURE", byUser), run()], 42)).toBe("pending");
 		expect(verdict([status("PENDING"), run()], 42)).toBe("pending");
 		expect(verdict([status("SUCCESS", byUser), run()], 42)).toBe("green");
+	});
+});
+
+describe("pr-batch classic required checks", () => {
+	test("a null requiredStatusChecks falls back to the required context names", () => {
+		const required = requiredContexts({
+			branchProtectionRule: { requiredStatusChecks: null, requiredStatusCheckContexts: ["ci"] },
+		});
+		expect(required).toEqual([{ context: "ci", appId: null }]);
+		expect(requiredVerdict(required, entriesOf([run({ name: "other" })]))).toBe("pending");
 	});
 });
