@@ -22,7 +22,7 @@ const PR_BATCH_QUERY = `query($owner: String!, $name: String!, $endCursor: Strin
           branchProtectionRule { requiredStatusChecks { context app { databaseId } } requiredStatusCheckContexts }
           rules(first: 50) { pageInfo { hasNextPage } nodes { type parameters { ... on RequiredStatusChecksParameters { requiredStatusChecks { context integrationId } } } } }
         }
-        commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { ... on CheckRun { name databaseId status conclusion startedAt checkSuite { app { databaseId } } } ... on StatusContext { context state createdAt avatarUrl creator { __typename } } } } } } } }
+        commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { ... on CheckRun { name databaseId status conclusion checkSuite { id app { databaseId } } } ... on StatusContext { context state createdAt avatarUrl creator { __typename } } } } } } } }
       }
     }
   }

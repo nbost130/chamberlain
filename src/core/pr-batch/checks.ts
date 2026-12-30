@@ -1,8 +1,9 @@
 /**
- * Required-check verdicts for one pull request. Check runs and commit statuses are judged separately: the latest of each
- * kind counts, and every kind present under a required name must pass. A missing or cancelled required check is neither
- * green nor failed. Classic branch protection and rulesets both contribute required checks; an app/integration id, when
- * set, must match. With no required checks, every context counts.
+ * Required-check verdicts for one pull request. Each check suite and each commit-status stream is reduced to its latest
+ * entry; every matching stream under a required name must pass. Reruns stay in the same check suite, so a later run
+ * supersedes an earlier one only there. A missing or cancelled required check is neither green nor failed. Classic branch
+ * protection and rulesets both contribute required checks; an app/integration id, when set, must match. With no required
+ * checks, every reduced stream counts.
  *
  * GraphQL has no app field on StatusContext, so a status's app id is read from its bot creator's avatar path (see
  * `statusAppId`). A status that names no app never satisfies an app-scoped check, and unless it is green it holds that
@@ -13,21 +14,29 @@ export type CheckVerdict = "green" | "failed" | "pending";
 
 type RequiredCheck = { context: string; appId: number | null };
 
-type CheckKind = "check_run" | "status_context";
-
-type CheckEntry = {
-	kind: CheckKind;
+type CheckRunEntry = {
+	kind: "check_run";
 	name: string;
-	at: string;
+	suiteId: string | null;
 	runId: number | null;
 	verdict: CheckVerdict;
 	appId: number | null;
 };
 
+type StatusEntry = {
+	kind: "status_context";
+	name: string;
+	at: string;
+	verdict: CheckVerdict;
+	appId: number | null;
+};
+
+type CheckEntry = CheckRunEntry | StatusEntry;
+
 const GREEN_CONCLUSIONS = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 const FAIL_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
 const FAIL_STATES = new Set(["FAILURE", "ERROR"]);
-const KINDS: readonly CheckKind[] = ["check_run", "status_context"];
+const VERDICT_RANK: Record<CheckVerdict, number> = { green: 0, pending: 1, failed: 2 };
 /** GitHub serves a GitHub App's avatar at `/in/<app id>`; a user's is at `/u/<id>`. */
 const APP_AVATAR = /^https:\/\/avatars\.githubusercontent\.com\/in\/(\d+)(?:\?|$)/;
 
@@ -62,6 +71,10 @@ function textOf(v: unknown): string {
 	return typeof v === "string" ? v : "";
 }
 
+function safeInt(v: unknown): number | null {
+	return typeof v === "number" && Number.isSafeInteger(v) ? v : null;
+}
+
 function appIdOf(raw: unknown): number | null {
 	if (raw === null || raw === undefined) return null;
 	if (typeof raw === "number" && Number.isSafeInteger(raw)) return raw;
@@ -80,9 +93,24 @@ function statusAppId(creator: unknown, avatarUrl: unknown): number | null {
 	return id ? Number(id) : null;
 }
 
-function suiteAppId(raw: unknown): number | null {
+function suiteOf(raw: unknown): Record<string, unknown> | null {
 	if (raw === null || raw === undefined) return null;
-	return appIdOf(asRecord(raw, "checkSuite").app);
+	return asRecord(raw, "checkSuite");
+}
+
+function suiteIdOf(raw: unknown): string | null {
+	const suite = suiteOf(raw);
+	if (!suite) return null;
+	const id = suite.id;
+	if (id === null || id === undefined || id === "") return null;
+	if (typeof id === "string") return id;
+	throw Error("pr-batch: checkSuite.id is not a string");
+}
+
+function suiteAppId(raw: unknown): number | null {
+	const suite = suiteOf(raw);
+	if (!suite) return null;
+	return appIdOf(suite.app);
 }
 
 function oneContext(raw: unknown, i: number): CheckEntry | null {
@@ -92,8 +120,8 @@ function oneContext(raw: unknown, i: number): CheckEntry | null {
 		return {
 			kind: "check_run",
 			name: n.name,
-			at: textOf(n.startedAt),
-			runId: typeof n.databaseId === "number" ? n.databaseId : null,
+			suiteId: suiteIdOf(n.checkSuite),
+			runId: safeInt(n.databaseId),
 			verdict: runVerdict(n.status, n.conclusion),
 			appId: suiteAppId(n.checkSuite),
 		};
@@ -103,33 +131,11 @@ function oneContext(raw: unknown, i: number): CheckEntry | null {
 			kind: "status_context",
 			name: n.context,
 			at: textOf(n.createdAt),
-			runId: null,
 			verdict: contextVerdict(n.state),
 			appId: statusAppId(n.creator, n.avatarUrl),
 		};
 	}
 	throw Error(`pr-batch: context ${i} has no name`);
-}
-
-/** Not started yet: a pending run with no start time, so no date can rank it. */
-function queued(e: CheckEntry): boolean {
-	return !e.at && e.verdict === "pending";
-}
-
-/** True when `entry` outranks `prev`: a queued run first, then the higher check-run id, then the later date. */
-function newer(entry: CheckEntry, prev: CheckEntry): boolean {
-	if (queued(entry) !== queued(prev)) return queued(entry);
-	if (entry.runId !== null && prev.runId !== null) return entry.runId >= prev.runId;
-	return entry.at >= prev.at;
-}
-
-function pickLatest(entries: readonly CheckEntry[], match: (e: CheckEntry) => boolean): CheckEntry | undefined {
-	let best: CheckEntry | undefined;
-	for (const entry of entries) {
-		if (!match(entry)) continue;
-		if (!best || newer(entry, best)) best = entry;
-	}
-	return best;
 }
 
 /** Every check context on the head. Throws when the contexts page is truncated. */
@@ -207,39 +213,85 @@ export function requiredContexts(baseRef: unknown): RequiredCheck[] {
 	return out;
 }
 
+function worse(a: CheckVerdict, b: CheckVerdict): CheckVerdict {
+	return VERDICT_RANK[a] >= VERDICT_RANK[b] ? a : b;
+}
+
+function streamKey(entry: CheckEntry, i: number): string {
+	if (entry.kind === "check_run") {
+		if (entry.suiteId !== null && entry.runId !== null) return `run:${entry.suiteId}\0${entry.name}`;
+		return `uniq:${i}`;
+	}
+	return `status:${entry.name}\0${entry.appId ?? ""}`;
+}
+
+function laterRun(entry: CheckRunEntry, prev: CheckRunEntry): CheckRunEntry {
+	const runId = entry.runId ?? 0;
+	const prevId = prev.runId ?? 0;
+	if (runId > prevId) return entry;
+	if (runId < prevId) return prev;
+	return { ...entry, verdict: worse(entry.verdict, prev.verdict) };
+}
+
+function laterStatus(entry: StatusEntry, prev: StatusEntry): StatusEntry {
+	if (entry.at > prev.at) return entry;
+	if (entry.at < prev.at) return prev;
+	return { ...entry, verdict: worse(entry.verdict, prev.verdict) };
+}
+
+/** Keep the later entry; equal keys tie-break by the worse verdict. */
+function later(entry: CheckEntry, prev: CheckEntry): CheckEntry {
+	if (entry.kind === "check_run" && prev.kind === "check_run") return laterRun(entry, prev);
+	if (entry.kind === "status_context" && prev.kind === "status_context") return laterStatus(entry, prev);
+	return entry;
+}
+
+/** One latest entry per check-suite/name stream and per status name/app stream. */
+function reduceStreams(entries: readonly CheckEntry[]): CheckEntry[] {
+	const streams = new Map<string, CheckEntry>();
+	for (const [i, entry] of entries.entries()) {
+		const key = streamKey(entry, i);
+		const prev = streams.get(key);
+		streams.set(key, prev ? later(entry, prev) : entry);
+	}
+	return [...streams.values()];
+}
+
 function matches(req: RequiredCheck, entry: CheckEntry): boolean {
 	if (entry.name !== req.context) return false;
 	return req.appId === null || entry.appId === req.appId;
 }
 
-/** True when an app-scoped check has a same-named status that names no app and is not green. */
-function unattributedBlock(req: RequiredCheck, entries: readonly CheckEntry[]): boolean {
-	if (req.appId === null) return false;
-	const status = pickLatest(entries, (e) => e.kind === "status_context" && e.name === req.context && e.appId === null);
-	return status !== undefined && status.verdict !== "green";
-}
-
-/** One required check: the latest of each kind present must pass; no match at all is pending. */
-function checkVerdict(req: RequiredCheck, entries: readonly CheckEntry[]): CheckVerdict {
-	const found = KINDS.flatMap((kind) => pickLatest(entries, (e) => e.kind === kind && matches(req, e))?.verdict ?? []);
-	if (found.includes("failed")) return "failed";
-	if (!found.length || found.includes("pending") || unattributedBlock(req, entries)) return "pending";
+function reduceVerdict(streams: readonly CheckEntry[]): CheckVerdict {
+	if (streams.some((e) => e.verdict === "failed")) return "failed";
+	if (streams.some((e) => e.verdict === "pending")) return "pending";
 	return "green";
 }
 
-function verdictOf(required: readonly RequiredCheck[], entries: readonly CheckEntry[]): CheckVerdict {
-	const verdicts = required.map((req) => checkVerdict(req, entries));
+/** True when an app-scoped check has a same-named status that names no app and is not green. */
+function unattributedHold(req: RequiredCheck, streams: readonly CheckEntry[]): boolean {
+	if (req.appId === null) return false;
+	return streams.some(
+		(e) => e.kind === "status_context" && e.name === req.context && e.appId === null && e.verdict !== "green",
+	);
+}
+
+/** One required check: every matching reduced stream must pass; no match at all is pending. */
+function verdictFor(req: RequiredCheck, streams: readonly CheckEntry[]): CheckVerdict {
+	const found = streams.filter((e) => matches(req, e));
+	if (found.some((e) => e.verdict === "failed")) return "failed";
+	if (!found.length || found.some((e) => e.verdict === "pending") || unattributedHold(req, streams)) return "pending";
+	return "green";
+}
+
+function verdictOf(required: readonly RequiredCheck[], streams: readonly CheckEntry[]): CheckVerdict {
+	const verdicts = required.map((req) => verdictFor(req, streams));
 	if (verdicts.includes("failed")) return "failed";
 	return verdicts.includes("pending") ? "pending" : "green";
 }
 
-function everyContext(entries: readonly CheckEntry[]): RequiredCheck[] {
-	const names = new Set<string>();
-	for (const e of entries) names.add(e.name);
-	return [...names].map((context) => ({ context, appId: null }));
-}
-
-/** Pure: green, failed, or pending for the required set (or every context when none are required). */
+/** Pure: green, failed, or pending for the required set (or every reduced stream when none are required). */
 export function requiredVerdict(required: readonly RequiredCheck[], entries: readonly CheckEntry[]): CheckVerdict {
-	return verdictOf(required.length ? required : everyContext(entries), entries);
+	const streams = reduceStreams(entries);
+	return required.length ? verdictOf(required, streams) : reduceVerdict(streams);
 }

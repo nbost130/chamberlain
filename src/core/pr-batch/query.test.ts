@@ -199,8 +199,20 @@ describe("listOpenPrs", () => {
 								commit: {
 									statusCheckRollup: {
 										contexts: contexts([
-											{ name: "ci", status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-01-01" },
-											{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-01-02" },
+											{
+												name: "ci",
+												databaseId: 1,
+												status: "COMPLETED",
+												conclusion: "FAILURE",
+												checkSuite: { id: "s1", app: { databaseId: 1 } },
+											},
+											{
+												name: "ci",
+												databaseId: 2,
+												status: "COMPLETED",
+												conclusion: "SUCCESS",
+												checkSuite: { id: "s1", app: { databaseId: 1 } },
+											},
 										]),
 									},
 								},

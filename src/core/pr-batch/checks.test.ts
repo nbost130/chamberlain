@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { checkEntries, requiredVerdict } from "./checks.ts";
 
+const entriesOf = (nodes: unknown[]) => checkEntries({ contexts: { pageInfo: { hasNextPage: false }, nodes } });
+
 const verdict = (nodes: unknown[], appId: number | null = null) =>
-	requiredVerdict([{ context: "ci", appId }], checkEntries({ contexts: { pageInfo: { hasNextPage: false }, nodes } }));
+	requiredVerdict([{ context: "ci", appId }], entriesOf(nodes));
+
+const allVerdict = (nodes: unknown[]) => requiredVerdict([], entriesOf(nodes));
 
 /** A verdict must not depend on the order GitHub lists contexts in. */
 const bothOrders = (nodes: unknown[], appId: number | null = null) => [
@@ -10,17 +14,18 @@ const bothOrders = (nodes: unknown[], appId: number | null = null) => [
 	verdict([...nodes].reverse(), appId),
 ];
 
+const bothOrdersAll = (nodes: unknown[]) => [allVerdict(nodes), allVerdict([...nodes].reverse())];
+
 const run = (over: Record<string, unknown> = {}) => ({
 	name: "ci",
 	databaseId: 1,
 	status: "COMPLETED",
 	conclusion: "SUCCESS",
-	startedAt: "2026-01-01T00:05:00Z",
-	checkSuite: { createdAt: "2026-01-01T00:00:00Z", app: { databaseId: 42 } },
+	checkSuite: { id: "s1", app: { databaseId: 42 } },
 	...over,
 });
 
-const queuedRun = run({ databaseId: 2, status: "QUEUED", conclusion: null, startedAt: null });
+const queuedRun = run({ databaseId: 2, status: "QUEUED", conclusion: null });
 
 const status = (state: string, over: Record<string, unknown> = {}) => ({
 	context: "ci",
@@ -47,12 +52,67 @@ describe("pr-batch check-run order", () => {
 	});
 
 	test("a newer failure with no start time beats an older dated success", () => {
-		const failed = run({ databaseId: 2, conclusion: "STARTUP_FAILURE", startedAt: null });
+		const failed = run({ databaseId: 2, conclusion: "STARTUP_FAILURE" });
 		expect(bothOrders([run(), failed])).toEqual(["failed", "failed"]);
 	});
 
 	test("a later run that passed replaces an earlier failure", () => {
 		expect(bothOrders([run({ conclusion: "FAILURE" }), run({ databaseId: 2 })])).toEqual(["green", "green"]);
+	});
+});
+
+describe("pr-batch check-suite streams", () => {
+	test("two suites with the same name both have to pass", () => {
+		const failedThenPassed = [
+			run({ databaseId: 1, conclusion: "FAILURE", checkSuite: { id: "s1", app: { databaseId: 42 } } }),
+			run({ databaseId: 2, checkSuite: { id: "s2", app: { databaseId: 42 } } }),
+		];
+		expect(bothOrders(failedThenPassed)).toEqual(["failed", "failed"]);
+		expect(bothOrdersAll(failedThenPassed)).toEqual(["failed", "failed"]);
+		const greenThenQueued = [
+			run({ databaseId: 1, checkSuite: { id: "s1", app: { databaseId: 42 } } }),
+			run({
+				databaseId: 2,
+				status: "QUEUED",
+				conclusion: null,
+				checkSuite: { id: "s2", app: { databaseId: 42 } },
+			}),
+		];
+		expect(bothOrders(greenThenQueued)).toEqual(["pending", "pending"]);
+	});
+
+	test("a newer failure in the same suite beats an older cancelled or queued run", () => {
+		expect(
+			bothOrders([run({ databaseId: 1, conclusion: "CANCELLED" }), run({ databaseId: 2, conclusion: "FAILURE" })]),
+		).toEqual(["failed", "failed"]);
+		expect(
+			bothOrders([
+				run({ databaseId: 1, status: "QUEUED", conclusion: null }),
+				run({ databaseId: 2, conclusion: "FAILURE" }),
+			]),
+		).toEqual(["failed", "failed"]);
+	});
+
+	test("a run missing databaseId or checkSuite.id never hides another run", () => {
+		const bare = (over: Record<string, unknown> = {}) => ({
+			name: "ci",
+			status: "COMPLETED",
+			conclusion: "SUCCESS",
+			...over,
+		});
+		expect(bothOrders([bare({ conclusion: "CANCELLED" }), bare({ conclusion: "FAILURE" })])).toEqual([
+			"failed",
+			"failed",
+		]);
+		expect(bothOrders([bare({ status: "QUEUED", conclusion: null }), bare({ conclusion: "FAILURE" })])).toEqual([
+			"failed",
+			"failed",
+		]);
+		expect(bothOrders([bare(), bare({ status: "QUEUED", conclusion: null })])).toEqual(["pending", "pending"]);
+	});
+
+	test("equal createdAt commit statuses keep the worse verdict", () => {
+		expect(bothOrders([status("FAILURE"), status("SUCCESS")])).toEqual(["failed", "failed"]);
 	});
 });
 

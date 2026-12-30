@@ -98,13 +98,19 @@ describe("pr-batch review regressions", () => {
 								commit: {
 									statusCheckRollup: {
 										contexts: contexts([
-											{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-01-01" },
 											{
 												name: "ci",
+												databaseId: 1,
+												status: "COMPLETED",
+												conclusion: "SUCCESS",
+												checkSuite: { id: "s1", app: { databaseId: 1 } },
+											},
+											{
+												name: "ci",
+												databaseId: 2,
 												status: "QUEUED",
 												conclusion: null,
-												startedAt: null,
-												checkSuite: { createdAt: "2026-01-02", app: { databaseId: 1 } },
+												checkSuite: { id: "s1", app: { databaseId: 1 } },
 											},
 										]),
 									},
