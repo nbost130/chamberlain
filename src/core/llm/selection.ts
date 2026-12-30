@@ -4,7 +4,7 @@ import { object, required } from "../config/config-fields.ts";
 export const LAUNCH_ROLES = ["steward", "decisions", "desk", "butler", "worker"] as const;
 export type LaunchRole = (typeof LAUNCH_ROLES)[number];
 export const isLaunchRole = (role: string): role is LaunchRole => LAUNCH_ROLES.some((r) => r === role);
-const MODEL_ROLES = [...LAUNCH_ROLES, "classifier", "mailDriver", "mailEscalate", "mailTop"] as const;
+export const MODEL_ROLES = [...LAUNCH_ROLES, "classifier", "mailDriver", "mailEscalate", "mailTop"] as const;
 export type ModelRole = (typeof MODEL_ROLES)[number];
 type Options = Record<string, string | boolean>;
 export type BuilderCandidate = { instanceId: string; model: string; options: Options };

@@ -198,20 +198,36 @@ function checkBuilderProfiles(raw: Record<string, unknown>, models: ModelSelecti
 	}
 }
 
-/** Pure: a parsed config.json checked, or the first thing wrong with it. A key this build does not know is refused, never ignored. */
-export function parseConfigDoc(raw: unknown): Record<string, unknown> {
+/** Schema version, known keys, section shapes and thread ids. Does not inspect individual models roles. */
+export function parseConfigEnvelope(raw: unknown): Record<string, unknown> {
 	if (!isObject(raw)) throw new ConfigFileError("config.json: expected a JSON object");
 	checkSchemaVersion(raw.schemaVersion);
 	for (const k of Object.keys(raw)) checkKey(raw, k);
 	checkThreads(raw.threads);
+	return raw;
+}
+
+/** Checks that sit beside models: builderProfiles shape, overhead and distill. */
+export function parseConfigRemainder(raw: Record<string, unknown>, models: ModelSelections): void {
 	try {
-		const models = parseModels(raw.models);
-		checkBuilderProfiles(raw, models);
+		parseBuilderProfiles(raw.builderProfiles);
 		const steward = models.steward;
 		parseOverhead(raw.overhead, steward?.adapter === "t3" ? steward.model : undefined);
 		distillSettings(raw.distill);
 	} catch (e) {
 		throw new ConfigFileError((e as Error).message);
 	}
-	return raw;
+}
+
+/** Pure: a parsed config.json checked, or the first thing wrong with it. A key this build does not know is refused, never ignored. */
+export function parseConfigDoc(raw: unknown): Record<string, unknown> {
+	const doc = parseConfigEnvelope(raw);
+	try {
+		const models = parseModels(doc.models);
+		checkBuilderProfiles(doc, models);
+		parseConfigRemainder(doc, models);
+	} catch (e) {
+		throw new ConfigFileError((e as Error).message);
+	}
+	return doc;
 }

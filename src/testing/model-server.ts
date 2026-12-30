@@ -46,6 +46,9 @@ export function modelServer() {
 		unavailable: false,
 		ignoreSelection: false,
 		unauthenticated: false,
+		authStatus: undefined as string | undefined,
+		optionValue: undefined as string | undefined,
+		catalogCause: undefined as string | undefined,
 		exhausted: false,
 		quotaWindow: "seven_day",
 		primaryModel: "chosen-model",
@@ -56,6 +59,7 @@ export function modelServer() {
 		malformedCatalog: false,
 		emptyCatalog: false,
 		environmentId: crypto.randomUUID() as string | undefined,
+		projectId: "project" as string | undefined,
 		builderShell: undefined as BuilderShell | undefined,
 		builderOverrides: {} as Record<string, { providerInstances: Record<string, { enabled: boolean }> }>,
 		builderMissingGit: false,
@@ -116,6 +120,16 @@ export function modelServer() {
 					if (i >= 0) tasks.splice(i, 1);
 				}
 				if (r.tag === "server.getConfig" && state.legacyCatalogHangs) return;
+				if ((r.tag === "server.getConfig" || r.tag === "subscribeServerConfig") && state.catalogCause) {
+					ws.send(
+						JSON.stringify({
+							_tag: "Exit",
+							requestId: r.id,
+							exit: { _tag: "Failure", cause: state.catalogCause },
+						}),
+					);
+					return;
+				}
 				if (r.tag === "server.getConfig" || r.tag === "subscribeServerConfig")
 					value = {
 						environment: { environmentId: state.environmentId },
@@ -133,7 +147,11 @@ export function modelServer() {
 								driver: state.driver,
 								enabled: !state.unavailable,
 								installed: true,
-								auth: { status: state.unauthenticated ? "unauthenticated" : "authenticated" },
+								accountName: "fixture-account",
+								email: "operator@example.test",
+								auth: {
+									status: state.authStatus ?? (state.unauthenticated ? "unauthenticated" : "authenticated"),
+								},
 								usageLimits: {
 									windows: [
 										{ id: state.quotaWindow, usedPercent: state.exhausted ? 100 : 0, resetsAt: "2099-01-01T00:00:00Z" },
@@ -143,7 +161,13 @@ export function modelServer() {
 									{
 										slug: state.primaryModel,
 										capabilities: {
-											optionDescriptors: [{ id: "reasoningEffort", type: "select", options: [{ id: "high" }] }],
+											optionDescriptors: [
+												{
+													id: "reasoningEffort",
+													type: "select",
+													options: [{ id: state.optionValue ?? "high" }],
+												},
+											],
 										},
 									},
 								],
@@ -180,7 +204,7 @@ export function modelServer() {
 						return;
 					}
 					value = {
-						thread: { modelSelection: selection, archivedAt: null },
+						thread: { projectId: state.projectId, modelSelection: selection, archivedAt: null },
 						runs: state.busy ? [{ id: "running", status: "running" }] : [],
 						messages: made.get(r.payload.threadId) ?? [],
 					};

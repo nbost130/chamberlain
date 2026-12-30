@@ -8,6 +8,7 @@ export class ModelPreparationError extends Error {
 	constructor(
 		readonly reason: PrepareReason,
 		message: string,
+		readonly status?: string,
 	) {
 		super(message);
 	}
