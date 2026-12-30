@@ -59,7 +59,7 @@ const ABOUT: Record<CommandName, string> = {
 	note: "a thread's report to the Steward, held for its next idle moment: --from <title> [--thread <id>] [--server <name>] '<text>' (or - for stdin)",
 	decisions: "decisions repost: post the pinned Decisions view again in its thread (the view key only; no question)",
 	models:
-		"models import | selection <role> | confirm | release | reservations | status | doctor | catalog <server>: model selection, readiness and catalog",
+		"models import | selection <role> | confirm | release | reservations [release <request-id>] | status | doctor | catalog <server>: model selection, readiness and catalog",
 	afk: "away mode and the held ledger: enter|status|hold|held|note|close|close-card|close-question|brief|exit",
 	loops:
 		"Steward open-loops ledger: list [--json]|set <key> <summary> [--rounds <n>] [--owner <who>]|close <key> [how]|cutover",

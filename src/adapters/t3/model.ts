@@ -1,10 +1,12 @@
 /** Apply the operator's pinned-thread selection through T3's own provider-switch contract. */
 import { cfg, readSecret, thread } from "../../core/config/layout.ts";
-import type { ThreadKey } from "../../core/config/layout-schema.ts";
-import { readServers } from "../../core/config/servers.ts";
+import { readConfigFile, readConfigJson } from "../../core/config/layout-read.ts";
+import { isObject, type ThreadKey } from "../../core/config/layout-schema.ts";
+import { parseServers, readServers } from "../../core/config/servers.ts";
 import type { PrepareReason } from "../../core/delivery/preflight.ts";
 import type { BuilderCandidate, BuilderCandidateStatus } from "../../core/llm/builder-routing.ts";
 import { type LaunchRole, parseModels, type ThreadModel } from "../../core/llm/selection.ts";
+import { SCHEMA_VERSION, SchemaTooNewError } from "../../core/store/schema.ts";
 import { within } from "../../core/within.ts";
 import { type Catalog, readModelCatalog } from "./model-catalog.ts";
 import { ModelPreparationError, preflightFailure } from "./model-preflight.ts";
@@ -137,15 +139,30 @@ async function applyThreadModel(rpc: Client, threadId: string, configured: Threa
 	return selected;
 }
 
+function inspectDoc(conf: string): Record<string, unknown> | undefined {
+	try {
+		return readConfigFile(conf);
+	} catch (error) {
+		if (error instanceof SchemaTooNewError) throw error;
+		const raw = readConfigJson(conf);
+		return isObject(raw) ? raw : undefined;
+	}
+}
+
 /** A configured server uses only its existing operate-token grant; no new credential store. */
 export function modelConnection(
 	conf: string,
 	name: string,
 ): { origin: string; token: string; operateTokenFile: string } {
-	const server = readModelConfig(() => readServers(conf))?.find((s) => s.name === name);
+	const doc = inspectDoc(conf);
+	const server = readModelConfig(() =>
+		doc?.servers === undefined
+			? readServers(conf)
+			: parseServers({ schemaVersion: SCHEMA_VERSION, servers: doc.servers }),
+	)?.find((s) => s.name === name);
 	if (server?.adapter !== "t3" || typeof server.origin !== "string" || !validOrigin(server.origin))
 		throw new ModelPreparationError("config", "model server is not configured");
-	const web = cfg(conf, "web") as
+	const web = (doc ? (doc.web === null ? undefined : doc.web) : cfg(conf, "web")) as
 		| { decisionsServer?: { origin: string; operateTokenFile: string }; answerTokens?: Record<string, string> }
 		| undefined;
 	const file =

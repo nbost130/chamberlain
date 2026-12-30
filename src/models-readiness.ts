@@ -1,12 +1,15 @@
 /** Read-only role readiness for `models status` and `models doctor`. Never dispatches or mutates a thread. */
-import { deskHasGatherer, modelConnection, resolveThreadModel, threadModelIssue } from "./adapters/t3/model.ts";
+import { deskProjectHook } from "./adapters/t3/desk-record.ts";
+import { modelConnection, resolveThreadModel, threadModelIssue } from "./adapters/t3/model.ts";
 import { type Catalog, readModelCatalog } from "./adapters/t3/model-catalog.ts";
 import { preflightFailure } from "./adapters/t3/model-preflight.ts";
-import { modelQuotaExhausted } from "./adapters/t3/model-quota.ts";
 import { openWithin } from "./adapters/t3/ping.ts";
 import { connect } from "./adapters/t3/rpc.ts";
-import { cfg, isPrivateSecret, secretPath } from "./core/config/layout.ts";
-import { PREPARE_REASONS, type PrepareReason } from "./core/delivery/preflight.ts";
+import { t3StateDbPath } from "./adapters/t3/settings.ts";
+import { readSecret } from "./core/config/layout.ts";
+import { readConfigJson } from "./core/config/layout-read.ts";
+import { isObject } from "./core/config/layout-schema.ts";
+import type { PrepareReason } from "./core/delivery/preflight.ts";
 import { parseBuilderProfiles } from "./core/llm/builder-routing.ts";
 import {
 	isLaunchRole,
@@ -45,13 +48,32 @@ export type SafeCatalog = {
 };
 
 type Catalogs = { conf: string; byServer: Map<string, Promise<Catalog>> };
+type Probe = { catalog: Catalog } | { reason: PrepareReason; checks: Partial<Record<CheckName, Check>> };
+type Verdict = { ready: boolean; reason?: PrepareReason; checks: Record<CheckName, Check> };
 const skipChecks = (): Record<CheckName, Check> =>
 	Object.fromEntries(CHECKS.map((name) => [name, "skip"])) as Record<CheckName, Check>;
-const reasonOf = (error: unknown): PrepareReason => {
-	const reason = preflightFailure(error).reason;
-	return PREPARE_REASONS.includes(reason) ? reason : "unknown";
+const SAFE = /^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,79}$/;
+const AUTH = ["authenticated", "unauthenticated", "unknown"] as const;
+const AVAIL = ["available", "unavailable"] as const;
+const OPTION_TYPES = ["select", "boolean"] as const;
+const safe = (v: unknown) => (typeof v === "string" && SAFE.test(v) && !v.includes("://") ? v : "[redacted]");
+const oneOf = (v: unknown, allowed: readonly string[]) =>
+	typeof v === "string" && allowed.includes(v) ? v : "[redacted]";
+const configRow = (role: string): RoleReport => ({
+	role,
+	fallbacks: [],
+	ready: false,
+	reason: "config",
+	checks: { ...skipChecks(), catalog: "fail" },
+});
+const rawDoc = (conf: string): Record<string, unknown> => {
+	const raw = readConfigJson(conf);
+	return isObject(raw) ? raw : {};
 };
-
+const rawCfg = (conf: string, key: string): unknown => {
+	const value = rawDoc(conf)[key];
+	return value === null ? undefined : value;
+};
 async function readServerCatalog(conf: string, server: string): Promise<Catalog> {
 	const { origin, token } = modelConnection(conf, server);
 	const rpc = await openWithin(connect, origin, token, 15_000);
@@ -70,36 +92,27 @@ function catalogOf(catalogs: Catalogs, server: string): Promise<Catalog> {
 	return pending;
 }
 
-function tokenFileCheck(conf: string, server: string): Check {
+async function probe(catalogs: Catalogs, server: string): Promise<Probe> {
 	try {
-		const path = secretPath(conf, modelConnection(conf, server).operateTokenFile);
-		return path && isPrivateSecret(path) ? "ok" : "fail";
-	} catch {
-		return "fail";
+		modelConnection(catalogs.conf, server);
+	} catch (error) {
+		const reason = preflightFailure(error).reason;
+		return { reason, checks: reason === "auth" ? { secretFiles: "fail" } : { catalog: "fail" } };
 	}
-}
-
-function readerSecretCheck(conf: string, keyFile: string | undefined): Check {
-	if (!keyFile) return "skip";
-	const path = secretPath(conf, keyFile);
-	return path && isPrivateSecret(path) ? "ok" : "fail";
-}
-
-function applyIssue(report: RoleReport, issue: ReturnType<typeof threadModelIssue>): void {
-	report.checks.signIn = "ok";
-	report.checks.options = "ok";
-	report.checks.quota = "ok";
-	report.checks.catalog = "ok";
-	if (!issue) return;
-	if (issue.reason === "auth") report.checks.signIn = "fail";
-	else if (issue.status === "unsupported-option") report.checks.options = "fail";
-	else if (issue.status === "quota-exhausted") report.checks.quota = "fail";
-	else if (issue.reason === "unsupported") report.checks.deskPolicy = "fail";
-	else report.checks.catalog = "fail";
+	try {
+		return { catalog: await catalogOf(catalogs, server) };
+	} catch (error) {
+		const reason = preflightFailure(error).reason;
+		return { reason, checks: { secretFiles: "ok", ...(reason === "auth" ? { signIn: "fail" } : { catalog: "fail" }) } };
+	}
 }
 
 function fail(report: RoleReport, reason: PrepareReason, patch: Partial<Record<CheckName, Check>>): RoleReport {
 	return { ...report, ready: false, reason, checks: { ...report.checks, ...patch } };
+}
+
+function done(report: RoleReport, v: Verdict): RoleReport {
+	return { ...report, ready: v.ready, reason: v.reason, checks: { ...report.checks, ...v.checks } };
 }
 
 function threadReport(role: string, model: ThreadModel): RoleReport {
@@ -110,89 +123,103 @@ function threadReport(role: string, model: ThreadModel): RoleReport {
 		model: model.model,
 		fallbacks: (model.fallbacks ?? []).map(({ instanceId, model: slug }) => ({ instanceId, model: slug })),
 		ready: false,
-		checks: { ...skipChecks(), deskPolicy: role === "desk" ? "ok" : "skip" },
+		checks: skipChecks(),
+	};
+}
+
+function verdict(candidate: ThreadModel, catalog: Catalog, desk: boolean): Verdict {
+	const checks = skipChecks();
+	const issue = threadModelIssue(candidate, catalog, desk);
+	const provider = catalog.providers.find((p) => p.instanceId === candidate.instanceId);
+	if (!issue) {
+		checks.catalog = checks.signIn = checks.options = "ok";
+		checks.quota = provider?.usageLimits && !provider.usageLimits.unavailable ? "ok" : "skip";
+		return { ready: true, checks };
+	}
+	if (issue.status === "quota-exhausted") {
+		checks.catalog = checks.signIn = checks.options = "ok";
+		checks.quota = "fail";
+	} else if (issue.status === "unsupported-option") {
+		checks.catalog = checks.signIn = "ok";
+		checks.options = "fail";
+	} else if (issue.reason === "auth") {
+		checks.catalog = "ok";
+		checks.signIn = "fail";
+	} else if (desk && issue.reason === "unsupported") {
+		checks.catalog = checks.signIn = "ok";
+		checks.deskPolicy = "fail";
+	} else checks.catalog = "fail";
+	return { ready: false, reason: issue.reason, checks };
+}
+
+function applyDeskHook(conf: string, desk: boolean, v: Verdict): Verdict {
+	if (!desk || v.checks.deskPolicy === "fail" || v.checks.signIn !== "ok") return v;
+	const threads = rawCfg(conf, "threads");
+	const deskId = isObject(threads) && typeof threads.desk === "string" ? threads.desk : undefined;
+	if (deskProjectHook(t3StateDbPath(), deskId) !== undefined)
+		return { ...v, checks: { ...v.checks, deskPolicy: "ok" } };
+	return {
+		ready: false,
+		reason: "policy",
+		checks: { ...v.checks, deskPolicy: "fail", options: "skip", quota: "skip" },
 	};
 }
 
 async function inspectThread(catalogs: Catalogs, role: string, model: ThreadModel): Promise<RoleReport> {
 	const report = threadReport(role, model);
-	if (role === "desk" && deskHasGatherer(catalogs.conf)) return fail(report, "unsupported", { deskPolicy: "fail" });
-	report.checks.secretFiles = tokenFileCheck(catalogs.conf, model.server);
-	if (report.checks.secretFiles === "fail") return fail(report, "auth", { signIn: "fail", catalog: "skip" });
-	let catalog: Catalog;
+	const desk = role === "desk";
+	const alertDesk = rawCfg(catalogs.conf, "alertDesk");
+	if (desk && isObject(alertDesk) && alertDesk.gatherer) return fail(report, "unsupported", { deskPolicy: "fail" });
+	const probed = await probe(catalogs, model.server);
+	if (!("catalog" in probed)) return fail(report, probed.reason, probed.checks);
+	let selected = model;
 	try {
-		catalog = await catalogOf(catalogs, model.server);
-	} catch (error) {
-		return fail(report, reasonOf(error), { catalog: "fail", signIn: "fail" });
-	}
-	return finishThread(report, model, catalog, role === "desk");
-}
-
-function finishThread(report: RoleReport, model: ThreadModel, catalog: Catalog, desk: boolean): RoleReport {
-	applyIssue(report, threadModelIssue(model, catalog, desk));
-	try {
-		const selected = resolveThreadModel(model, catalog, desk);
-		const provider = catalog.providers.find((p) => p.instanceId === selected.instanceId);
-		report.checks.quota = provider && modelQuotaExhausted(provider, selected.model) ? "fail" : "ok";
-		report.ready = report.checks.deskPolicy !== "fail";
-		if (!report.ready) report.reason = "unsupported";
-		return report;
-	} catch (error) {
-		report.ready = false;
-		report.reason = reasonOf(error);
-		return report;
-	}
+		selected = resolveThreadModel(model, probed.catalog, desk);
+	} catch {}
+	const v = applyDeskHook(catalogs.conf, desk, verdict(selected, probed.catalog, desk));
+	return done(report, { ...v, checks: { ...v.checks, secretFiles: "ok" } });
 }
 
 async function inspectProfile(catalogs: Catalogs, role: string, profileName: string): Promise<RoleReport> {
-	const report: RoleReport = {
-		role,
-		profile: profileName,
-		fallbacks: [],
-		ready: false,
-		checks: skipChecks(),
-	};
-	const profile = parseBuilderProfiles(cfg(catalogs.conf, "builderProfiles")).get(profileName);
+	const report: RoleReport = { role, profile: profileName, fallbacks: [], ready: false, checks: skipChecks() };
+	const profile = parseBuilderProfiles(rawCfg(catalogs.conf, "builderProfiles")).get(profileName);
 	if (!profile) return fail(report, "config", { catalog: "fail" });
-	let last: PrepareReason = "config";
+	let failed: { reason: PrepareReason; checks: Partial<Record<CheckName, Check>> } = {
+		reason: "config",
+		checks: { catalog: "fail" },
+	};
 	for (const host of profile.hosts) {
-		report.checks.secretFiles = tokenFileCheck(catalogs.conf, host.server);
-		if (report.checks.secretFiles === "fail") {
-			last = "auth";
+		const probed = await probe(catalogs, host.server);
+		if (!("catalog" in probed)) {
+			failed = probed;
 			continue;
 		}
-		try {
-			const catalog = await catalogOf(catalogs, host.server);
-			report.checks.catalog = "ok";
-			report.checks.signIn = "ok";
-			report.checks.options = "ok";
-			report.checks.quota = "ok";
-			const blocked = host.candidates.map((candidate) => threadModelIssue(candidate, catalog)).find(Boolean);
-			if (!blocked) {
-				report.ready = true;
-				return report;
-			}
-			last = blocked.reason;
-		} catch (error) {
-			last = reasonOf(error);
-			report.checks.catalog = "fail";
+		for (const candidate of host.candidates) {
+			const selected = { ...candidate, adapter: "t3" as const, server: host.server };
+			const v = verdict(selected, probed.catalog, false);
+			if (v.ready) return done(report, { ...v, checks: { ...v.checks, secretFiles: "ok" } });
+			failed = { reason: v.reason ?? "config", checks: v.checks };
 		}
 	}
-	return fail(report, last, {});
+	return fail(report, failed.reason, failed.checks);
 }
 
 function inspectReader(conf: string, role: string, model: ReaderModel): RoleReport {
-	const secretFiles = readerSecretCheck(conf, model.keyFile);
 	const report: RoleReport = {
 		role,
 		adapter: model.adapter,
 		model: model.model,
 		fallbacks: [],
-		ready: secretFiles !== "fail",
-		checks: { ...skipChecks(), options: "ok", secretFiles, signIn: secretFiles === "skip" ? "skip" : secretFiles },
+		ready: true,
+		checks: skipChecks(),
 	};
-	if (!report.ready) report.reason = "auth";
-	return report;
+	if (model.adapter === "claude-cli" && (!model.command || !Bun.which(model.command)))
+		return fail(report, "config", { catalog: "fail" });
+	if (!model.keyFile) return report;
+	try {
+		if (readSecret(conf, model.keyFile)?.trim()) return { ...report, checks: { ...report.checks, secretFiles: "ok" } };
+	} catch {}
+	return fail(report, "auth", { secretFiles: "fail" });
 }
 
 async function inspectRole(catalogs: Catalogs, role: ModelRole, selected: unknown): Promise<RoleReport> {
@@ -202,47 +229,51 @@ async function inspectRole(catalogs: Catalogs, role: ModelRole, selected: unknow
 	return inspectReader(catalogs.conf, role, selected as ReaderModel);
 }
 
-/** Every configured role, in schema order. Parse failure is one unreadiness, never a thrown diagnostic. */
-export async function inspectConfiguredRoles(conf: string): Promise<RoleReport[]> {
-	let models: ReturnType<typeof parseModels>;
-	try {
-		models = parseModels(cfg(conf, "models"));
-	} catch {
-		return [
-			{
-				role: "models",
-				fallbacks: [],
-				ready: false,
-				reason: "config",
-				checks: { ...skipChecks(), catalog: "fail" },
-			},
-		];
-	}
+async function inspectRoles(conf: string): Promise<RoleReport[]> {
+	const raw = rawCfg(conf, "models");
+	if (raw === undefined || raw === null) return [];
 	const catalogs: Catalogs = { conf, byServer: new Map() };
 	const roles: RoleReport[] = [];
+	if (!isObject(raw) || Object.keys(raw).some((key) => !(MODEL_ROLES as readonly string[]).includes(key)))
+		roles.push(configRow("models"));
+	if (!isObject(raw)) return roles;
 	for (const role of MODEL_ROLES) {
-		const selected = models[role];
-		if (selected) roles.push(await inspectRole(catalogs, role, selected));
+		if (!Object.hasOwn(raw, role) || raw[role] === null) continue;
+		try {
+			const selected = parseModels({ [role]: raw[role] })[role];
+			if (selected) roles.push(await inspectRole(catalogs, role, selected));
+		} catch {
+			roles.push(configRow(role));
+		}
 	}
 	return roles;
+}
+
+/** Every configured role, in schema order. Parse failure is one unreadiness, never a thrown diagnostic. */
+export async function inspectConfiguredRoles(conf: string): Promise<RoleReport[]> {
+	try {
+		return await inspectRoles(conf);
+	} catch {
+		return [configRow("models")];
+	}
 }
 
 function projectCatalog(server: string, catalog: Catalog): SafeCatalog {
 	return {
 		server,
 		providers: catalog.providers.map((provider) => ({
-			instanceId: provider.instanceId,
-			...(provider.driver ? { driver: provider.driver } : {}),
-			enabled: provider.enabled,
-			installed: provider.installed,
-			...(provider.availability ? { availability: provider.availability } : {}),
-			...(provider.auth?.status ? { authStatus: provider.auth.status } : {}),
-			models: provider.models.map((model) => ({
-				slug: model.slug,
+			instanceId: safe(provider.instanceId),
+			...(provider.driver ? { driver: safe(provider.driver) } : {}),
+			enabled: provider.enabled === true,
+			installed: provider.installed === true,
+			...(provider.availability ? { availability: oneOf(provider.availability, AVAIL) } : {}),
+			...(provider.auth?.status ? { authStatus: oneOf(provider.auth.status, AUTH) } : {}),
+			models: (provider.models ?? []).map((model) => ({
+				slug: safe(model.slug),
 				options: (model.capabilities?.optionDescriptors ?? []).map((option) => ({
-					id: option.id,
-					type: option.type,
-					values: (option.options ?? []).map((value) => value.id),
+					id: safe(option.id),
+					type: oneOf(option.type, OPTION_TYPES),
+					values: (option.options ?? []).map((value) => safe(value.id)),
 				})),
 			})),
 		})),

@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { launchSelection } from "./adapters/t3/launch-selection.ts";
 import { modelConnection, validateThreadModel } from "./adapters/t3/model.ts";
 import { readModelCatalog } from "./adapters/t3/model-catalog.ts";
+import { preflightFailure } from "./adapters/t3/model-preflight.ts";
 import { openWithin } from "./adapters/t3/ping.ts";
 import { connect } from "./adapters/t3/rpc.ts";
 import { type BuilderPlan, planBuilder, reservedPlan } from "./builder-selection.ts";
@@ -138,7 +139,12 @@ async function inspectCommand(action: string | undefined, server: string | undef
 	}
 	if (action !== "catalog") return;
 	if (!server || extra.length) throw Error(USAGE);
-	return printModelsCatalog(CONF, server);
+	try {
+		return await printModelsCatalog(CONF, server);
+	} catch (error) {
+		console.error(preflightFailure(error).detail);
+		return 1;
+	}
 }
 
 export async function main(argv = process.argv.slice(2)) {
