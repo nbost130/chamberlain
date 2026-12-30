@@ -1,11 +1,11 @@
 /**
- * Pure: open pull requests → pr-batch findings. Four signals: r+ queued, a rollup-ready batch, check failures, merge conflicts.
- * Drafts are skipped. A finding the next pass stops reporting is resolved by the item system.
+ * Pure: open pull requests → pr-batch findings. Signals: ready for r+, a rollup-ready batch of queued PRs, required-check
+ * failures, merge conflicts. Drafts skip per-PR signals. An open rollup, including a draft, suppresses batch-ready.
  */
 import type { Finding } from "../items/source.ts";
-import type { PrBatchRepo } from "./config.ts";
+import type { CheckVerdict } from "./checks.ts";
+import { ROLLUP_TITLE } from "./config.ts";
 
-export type CheckRollup = "SUCCESS" | "FAILURE" | "ERROR" | "PENDING" | "EXPECTED" | null;
 export type Mergeable = "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
 
 export type BatchPr = {
@@ -14,20 +14,22 @@ export type BatchPr = {
 	head: string;
 	draft: boolean;
 	mergeable: Mergeable;
-	checks: CheckRollup;
-	rplus: boolean;
+	checks: CheckVerdict;
+	queued: boolean;
 };
+
+export type BotComment = { body: string; bot: boolean };
 
 const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n));
 
 const head8 = (head: string) => head.slice(0, 8);
 
-function isRollup(title: string, pattern: RegExp): boolean {
-	return pattern.test(title);
+function green(pr: BatchPr): boolean {
+	return !pr.draft && pr.mergeable === "MERGEABLE" && pr.checks === "green";
 }
 
-function green(pr: BatchPr): boolean {
-	return !pr.draft && pr.mergeable === "MERGEABLE" && pr.checks === "SUCCESS";
+export function conflictKey(repo: string, pr: BatchPr): string {
+	return `conflict:${repo}#${pr.number}:${pr.head}`;
 }
 
 function prFinding(repo: string, pr: BatchPr, kind: string, text: string): Finding {
@@ -38,60 +40,70 @@ function prFinding(repo: string, pr: BatchPr, kind: string, text: string): Findi
 	};
 }
 
-function signalFindings(repo: string, prs: readonly BatchPr[]): Finding[] {
+function holdConflict(pr: BatchPr, open: ((key: string) => boolean) | undefined, repo: string): boolean {
+	if (pr.mergeable === "CONFLICTING") return true;
+	return pr.mergeable === "UNKNOWN" && open?.(conflictKey(repo, pr)) === true;
+}
+
+function signalFindings(
+	repo: string,
+	prs: readonly BatchPr[],
+	conflictOpen: ((key: string) => boolean) | undefined,
+): Finding[] {
 	const out: Finding[] = [];
 	for (const pr of prs) {
 		if (pr.draft) continue;
 		const label = `${repo}#${pr.number} (${clip(pr.title, 80)})`;
-		if (pr.rplus)
-			out.push({
-				dedupKey: `rplus:${repo}#${pr.number}`,
-				text: clip(`${label} is queued with r+ at ${head8(pr.head)}.`, 400),
-				subject: { kind: "pr", id: `${repo}#${pr.number}` },
-			});
-		if (pr.mergeable === "CONFLICTING")
+		if (green(pr) && !pr.queued && !ROLLUP_TITLE.test(pr.title))
+			out.push(prFinding(repo, pr, "ready", `${label} is ready for r+ at ${head8(pr.head)}.`));
+		if (holdConflict(pr, conflictOpen, repo))
 			out.push(prFinding(repo, pr, "conflict", `${label} conflicts with its base at ${head8(pr.head)}.`));
-		if (pr.checks === "FAILURE" || pr.checks === "ERROR")
+		if (pr.checks === "failed")
 			out.push(prFinding(repo, pr, "fail", `${label} has failing checks at ${head8(pr.head)}.`));
 	}
 	return out;
 }
 
-function batchFinding(target: PrBatchRepo, prs: readonly BatchPr[], rollup: RegExp): Finding[] {
-	const openRollup = prs.some((p) => !p.draft && isRollup(p.title, rollup));
-	if (openRollup) return [];
-	const ready = prs.filter((p) => green(p) && !isRollup(p.title, rollup));
-	if (ready.length < target.batchSize) return [];
-	const ids = ready
+function batchFinding(repo: string, prs: readonly BatchPr[], batchSize: number): Finding[] {
+	if (prs.some((p) => ROLLUP_TITLE.test(p.title))) return [];
+	const queued = prs.filter((p) => p.queued && !ROLLUP_TITLE.test(p.title));
+	if (!queued.length || queued.length < batchSize) return [];
+	const ids = queued
 		.map((p) => p.number)
 		.sort((a, b) => a - b)
 		.join(",");
 	return [
 		{
-			dedupKey: `batch:${target.repo}:${ids}`,
+			dedupKey: `batch:${repo}`,
 			text: clip(
-				`${target.repo}: ${ready.length} green PRs are ready for a rollup (threshold ${target.batchSize}) and no rollup PR is open: ${ids}.`,
+				`${repo}: ${queued.length} queued PRs are ready for a rollup (threshold ${batchSize}) and no rollup PR is open: ${ids}.`,
 				400,
 			),
 		},
 	];
 }
 
-/** Pure: findings for one repo's open PRs. */
-export function prBatchFindings(target: PrBatchRepo, prs: readonly BatchPr[], rollupTitle: string): Finding[] {
-	const rollup = new RegExp(rollupTitle, "i");
-	return [...signalFindings(target.repo, prs), ...batchFinding(target, prs, rollup)];
+/** Pure: findings for one repo's open PRs. `conflictOpen` re-emits an unresolved conflict while mergeable is UNKNOWN. */
+export function prBatchFindings(
+	repo: string,
+	prs: readonly BatchPr[],
+	batchSize: number,
+	conflictOpen?: (key: string) => boolean,
+): Finding[] {
+	return [...signalFindings(repo, prs, conflictOpen), ...batchFinding(repo, prs, batchSize)];
 }
 
-const RPLUS = /@bors\s+r\+/i;
+const UNAPPROVED = "This pull request was unapproved";
 const RMINUS = /@bors\s+r-/i;
 
-/** Pure: whether the latest r+ / r- comment leaves the PR queued. */
-export function rplusQueued(comments: readonly string[]): boolean {
+/** Pure: queued only when a bot approved this head, until a later bot unapproval or r-. */
+export function rplusQueued(comments: readonly BotComment[], head: string): boolean {
+	const approved = `:pushpin: Commit ${head} has been approved`;
 	let queued = false;
-	for (const body of comments) {
-		if (RMINUS.test(body)) queued = false;
-		else if (RPLUS.test(body)) queued = true;
+	for (const c of comments) {
+		if (!c.bot) continue;
+		if (c.body.startsWith(approved)) queued = true;
+		else if (c.body.startsWith(UNAPPROVED) || RMINUS.test(c.body)) queued = false;
 	}
 	return queued;
 }

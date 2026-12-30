@@ -1,5 +1,5 @@
 /**
- * Built-in pr-batch monitor: r+ queued, rollup-ready batches, check failures, merge conflicts.
+ * Built-in pr-batch monitor: ready for r+, rollup-ready batches, check failures, merge conflicts.
  * Own timer (`sweep.prBatch.intervalMinutes`, default 20).
  */
 import { CONF } from "../config/config.ts";
@@ -37,22 +37,16 @@ export type PrBatchDeps = {
 
 export function createPrBatch({ store, log, outbox, conf, now = Date.now, graphql = ghGraphql }: PrBatchDeps) {
 	let running = false;
-	let warned = false;
 	async function tick(): Promise<void> {
 		if (running) return;
 		const batch = prBatchConfig(conf);
-		if (!batch.enabled) return;
-		if (!batch.repos.length) {
-			if (!warned) console.error("chamberlain: sweep.prBatch is enabled with no repos. Set sweep.prBatch.repos.");
-			warned = true;
-			return;
-		}
+		if (!batch.enabled || !batch.repos.length) return;
 		const at = now();
 		const prior = store.state.get<Partial<Clock>>(CLOCK);
 		if (typeof prior?.lastAt === "number" && at - prior.lastAt < batch.intervalMinutes * 60_000) return;
 		running = true;
 		try {
-			const evaluation = await evaluateSource(prBatchSource(batch, graphql));
+			const evaluation = await evaluateSource(prBatchSource(batch, graphql, store));
 			outbox.commit(() => {
 				const outcome = recordEvaluation(store, evaluation, { now: at });
 				store.state.set(CLOCK, { lastAt: at } satisfies Clock);

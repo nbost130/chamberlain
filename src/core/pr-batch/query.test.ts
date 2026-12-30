@@ -1,14 +1,46 @@
 import { describe, expect, test } from "bun:test";
 import { listOpenPrs, parseBatchPr } from "./query.ts";
 
+const headOf = (n: number) => `${n}`.padStart(40, "b");
+
+const contexts = (nodes: unknown[], next = false) => ({
+	pageInfo: { hasNextPage: next },
+	nodes,
+});
+
+const rules = (names: string[], next = false) => ({
+	pageInfo: { hasNextPage: next },
+	nodes: names.length
+		? [
+				{
+					type: "REQUIRED_STATUS_CHECKS",
+					parameters: { requiredStatusChecks: names.map((context) => ({ context })) },
+				},
+			]
+		: [],
+});
+
 const node = (n: number, over: Record<string, unknown> = {}) => ({
 	number: n,
 	title: `PR ${n}`,
 	isDraft: false,
 	mergeable: "MERGEABLE",
-	headRefOid: `${n}`.padStart(40, "b"),
-	comments: { nodes: [{ body: "@bors r+" }] },
-	commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+	headRefOid: headOf(n),
+	comments: {
+		nodes: [{ body: `:pushpin: Commit ${headOf(n)} has been approved by bot`, author: { __typename: "Bot" } }],
+	},
+	baseRef: { rules: rules(["ci"]) },
+	commits: {
+		nodes: [
+			{
+				commit: {
+					statusCheckRollup: {
+						contexts: contexts([{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-01-01" }]),
+					},
+				},
+			},
+		],
+	},
 	...over,
 });
 
@@ -33,8 +65,9 @@ describe("listOpenPrs", () => {
 		});
 		expect(calls).toEqual(["", "c2"]);
 		expect(prs.map((p) => p.number)).toEqual([1, 2]);
-		expect(prs[0]?.rplus).toBe(true);
-		expect(prs[1]?.rplus).toBe(false);
+		expect(prs[0]?.queued).toBe(true);
+		expect(prs[1]?.queued).toBe(false);
+		expect(prs[0]?.checks).toBe("green");
 	});
 	test("fails closed on GraphQL errors, a missing cursor, or an unreadable node", async () => {
 		await expect(listOpenPrs("acme/app", async () => ({ errors: [{ message: "nope" }] }))).rejects.toThrow(
@@ -49,5 +82,128 @@ describe("listOpenPrs", () => {
 			})),
 		).rejects.toThrow("without a cursor");
 		expect(() => parseBatchPr({ number: 1 })).toThrow("no title");
+	});
+	test("human r+ is not queued, a stale bot approval is not queued, and a later bot approval of the new head is", () => {
+		expect(
+			parseBatchPr(node(1, { comments: { nodes: [{ body: "@bors r+", author: { __typename: "User" } }] } })).queued,
+		).toBe(false);
+		expect(
+			parseBatchPr(
+				node(1, {
+					comments: {
+						nodes: [
+							{
+								body: `:pushpin: Commit ${headOf(9)} has been approved by bot`,
+								author: { __typename: "Bot" },
+							},
+						],
+					},
+				}),
+			).queued,
+		).toBe(false);
+		expect(parseBatchPr(node(1)).queued).toBe(true);
+	});
+	test("a failing optional check does not fail the PR when required checks are green", () => {
+		const parsed = parseBatchPr(
+			node(1, {
+				commits: {
+					nodes: [
+						{
+							commit: {
+								statusCheckRollup: {
+									contexts: contexts([
+										{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-01-02" },
+										{ name: "lint-optional", status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-01-02" },
+									]),
+								},
+							},
+						},
+					],
+				},
+			}),
+		);
+		expect(parsed.checks).toBe("green");
+	});
+	test("a missing or cancelled required check is neither green nor failed", () => {
+		expect(
+			parseBatchPr(
+				node(1, {
+					commits: { nodes: [{ commit: { statusCheckRollup: { contexts: contexts([]) } } }] },
+				}),
+			).checks,
+		).toBe("pending");
+		expect(
+			parseBatchPr(
+				node(1, {
+					commits: {
+						nodes: [
+							{
+								commit: {
+									statusCheckRollup: {
+										contexts: contexts([
+											{ name: "ci", status: "COMPLETED", conclusion: "CANCELLED", startedAt: "2026-01-02" },
+										]),
+									},
+								},
+							},
+						],
+					},
+				}),
+			).checks,
+		).toBe("pending");
+	});
+	test("with no required-check rules every context counts, and truncated pages throw", () => {
+		expect(
+			parseBatchPr(
+				node(1, {
+					baseRef: { rules: rules([]) },
+					commits: {
+						nodes: [
+							{
+								commit: {
+									statusCheckRollup: {
+										contexts: contexts([
+											{ name: "lint-optional", status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-01-02" },
+										]),
+									},
+								},
+							},
+						],
+					},
+				}),
+			).checks,
+		).toBe("failed");
+		expect(() => parseBatchPr(node(1, { baseRef: { rules: rules(["ci"], true) } }))).toThrow("another page");
+		expect(() =>
+			parseBatchPr(
+				node(1, {
+					commits: {
+						nodes: [{ commit: { statusCheckRollup: { contexts: contexts([], true) } } }],
+					},
+				}),
+			),
+		).toThrow("another page");
+	});
+	test("the latest entry per check name wins", () => {
+		expect(
+			parseBatchPr(
+				node(1, {
+					commits: {
+						nodes: [
+							{
+								commit: {
+									statusCheckRollup: {
+										contexts: contexts([
+											{ name: "ci", status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-01-01" },
+											{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-01-02" },
+										]),
+									},
+								},
+							},
+						],
+					},
+				}),
+			).checks,
+		).toBe("green");
 	});
 });

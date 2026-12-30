@@ -1,8 +1,6 @@
 /** The engine's core, third layer: the tickers it builds and the housekeeping passes they run. */
 
 import { reconcileItemHolds, reconcileRefHolds } from "../decide/hold-reconcile.ts";
-import { drainDeskPass } from "../desk/alert-triage-engine.ts";
-import { deskAuditPass } from "../desk/desk-audit.ts";
 import { reconcileCardHolds, trackUnverified, unverifiedAlarm } from "../items/card-reconcile.ts";
 import { announceReturns } from "../items/snooze.ts";
 import { obsFor } from "../log.ts";
@@ -254,41 +252,34 @@ export abstract class CoreWork extends CoreSteward {
 		return this.reconcilingCards;
 	}
 
-	/** The Alert Desk's inbox, drained into the outbox; a failure is an alarm, and the inbox keeps what it holds. */
-	protected drainDesk() {
-		drainDeskPass({
-			store: this.store,
-			outbox: this.outbox,
-			conf: this.conf,
-			DRY: this.DRY,
-			deskLane: this.deskLane,
-			log: this.log,
-			alarm: this.alarm,
-			clearAlarm: this.clearAlarm,
-			now: () => this.d.relay?.now?.() ?? Date.now(),
-		});
-	}
-
-	/** What the desk's turns ran, replayed through its allowlist (desk-audit.ts). A failure is logged: it never stops a wake. */
-	protected auditDesk() {
-		const { turns } = this.deskLane ?? {};
-		if (!turns || !this.d.deskCheck) return;
-		try {
-			deskAuditPass({
-				store: this.store,
-				turns,
-				check: this.d.deskCheck,
-				alarm: this.alarm,
-				log: this.log,
-				now: () => this.d.relay?.now?.() ?? Date.now(),
-			});
-		} catch (e) {
-			this.log("desk-audit-error", { error: String(e).slice(0, 200) });
-		}
-	}
-
 	/** The checks of one housekeeping pass that run only when housekeeping is on, added to the pass's list in order. */
 	protected housekeepingChecks(checks: Promise<unknown>[]) {
-		housekeepingPass(this as unknown as Parameters<typeof housekeepingPass>[0], checks);
+		housekeepingPass(
+			{
+				store: this.store,
+				outbox: this.outbox,
+				conf: this.conf,
+				log: this.log,
+				healthTick: this.healthTick,
+				usageTick: this.usageTick,
+				dry: this.DRY,
+				overheadTick: this.d.overheadTick,
+				idleParents: this.idleParents,
+				undelivered: this.undelivered,
+				preparePr: this.preparePr,
+				fleetReplenish: this.fleetReplenish,
+				sweep: this.sweep,
+				deskLane: this.deskLane,
+				deskCheck: this.d.deskCheck,
+				alarm: this.alarm,
+				clearAlarm: this.clearAlarm,
+				now: () => this.d.relay?.now?.() ?? Date.now(),
+				holdReconcileTick: () => this.holdReconcileTick(),
+				rulingsTick: () => this.rulingsTick(),
+				prBatchTick: () => this.prBatchTick(),
+				raiseAlarm: (key, a) => this.raiseAlarm(key, a),
+			},
+			checks,
+		);
 	}
 }

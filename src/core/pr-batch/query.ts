@@ -1,10 +1,11 @@
 /**
  * One GraphQL query per page of open pull requests (`first: 100` + cursor). Fail closed: a missing page, a GraphQL error,
- * or a node that cannot be read throws, so the check is in error rather than quietly short.
+ * a truncated rules or contexts list, or a node that cannot be read throws, so the check is in error rather than quietly short.
  */
 import { execFile } from "node:child_process";
 import { setting } from "../config/layout.ts";
-import { type BatchPr, type CheckRollup, type Mergeable, rplusQueued } from "./findings.ts";
+import { asRecord, latestContexts, requiredContexts, requiredVerdict } from "./checks.ts";
+import { type BatchPr, type BotComment, type Mergeable, rplusQueued } from "./findings.ts";
 
 export type GraphqlRead = (query: string, vars: Record<string, string>) => Promise<unknown>;
 
@@ -14,8 +15,9 @@ const PR_BATCH_QUERY = `query($owner: String!, $name: String!, $endCursor: Strin
       pageInfo { hasNextPage endCursor }
       nodes {
         number title isDraft mergeable headRefOid
-        comments(last: 50) { nodes { body } }
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        comments(last: 50) { nodes { body author { __typename } } }
+        baseRef { rules(first: 50) { pageInfo { hasNextPage } nodes { type parameters { ... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } } } }
+        commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt } } } } } } }
       }
     }
   }
@@ -23,14 +25,8 @@ const PR_BATCH_QUERY = `query($owner: String!, $name: String!, $endCursor: Strin
 
 const PAGE_CAP = 20;
 const MERGEABLE = new Set(["MERGEABLE", "CONFLICTING", "UNKNOWN"]);
-const CHECKS = new Set(["SUCCESS", "FAILURE", "ERROR", "PENDING", "EXPECTED"]);
 
 type Page = { nodes: unknown[]; hasNextPage: boolean; endCursor: string | null };
-
-function asRecord(v: unknown, what: string): Record<string, unknown> {
-	if (!v || typeof v !== "object" || Array.isArray(v)) throw Error(`pr-batch: ${what} is not an object`);
-	return v as Record<string, unknown>;
-}
 
 function graphqlPage(raw: unknown): Page {
 	const root = asRecord(raw, "GraphQL reply");
@@ -47,26 +43,29 @@ function graphqlPage(raw: unknown): Page {
 	return { nodes: conn.nodes, hasNextPage: info.hasNextPage, endCursor: typeof cursor === "string" ? cursor : null };
 }
 
-function commentBodies(raw: unknown): string[] {
+function commentRows(raw: unknown): BotComment[] {
 	const comments = asRecord(raw, "comments");
 	if (!Array.isArray(comments.nodes)) throw Error("pr-batch: comments.nodes is not a list");
 	return comments.nodes.map((n, i) => {
-		const body = asRecord(n, `comment ${i}`).body;
-		if (typeof body !== "string") throw Error(`pr-batch: comment ${i} has no body`);
-		return body;
+		const row = asRecord(n, `comment ${i}`);
+		if (typeof row.body !== "string") throw Error(`pr-batch: comment ${i} has no body`);
+		const author = row.author;
+		const bot =
+			author !== null &&
+			author !== undefined &&
+			typeof author === "object" &&
+			!Array.isArray(author) &&
+			(author as { __typename?: unknown }).__typename === "Bot";
+		return { body: row.body, bot };
 	});
 }
 
-function checkState(raw: unknown): CheckRollup {
+function rollupOf(raw: unknown): unknown {
 	if (raw === null || raw === undefined) return null;
 	const commits = asRecord(raw, "commits");
 	if (!Array.isArray(commits.nodes) || !commits.nodes.length) return null;
 	const commit = asRecord(asRecord(commits.nodes[0], "commit node").commit, "commit");
-	const rollup = commit.statusCheckRollup;
-	if (rollup === null || rollup === undefined) return null;
-	const state = asRecord(rollup, "statusCheckRollup").state;
-	if (typeof state !== "string" || !CHECKS.has(state)) throw Error(`pr-batch: unknown check state ${String(state)}`);
-	return state as CheckRollup;
+	return commit.statusCheckRollup ?? null;
 }
 
 /** Pure: one GraphQL pull-request node as a BatchPr. */
@@ -79,14 +78,15 @@ export function parseBatchPr(raw: unknown): BatchPr {
 	if (typeof n.mergeable !== "string" || !MERGEABLE.has(n.mergeable))
 		throw Error(`pr-batch: PR ${n.number} has unknown mergeable`);
 	if (typeof n.headRefOid !== "string" || !n.headRefOid) throw Error(`pr-batch: PR ${n.number} has no head`);
+	const latest = latestContexts(rollupOf(n.commits));
 	return {
 		number: n.number,
 		title: n.title,
 		head: n.headRefOid,
 		draft: n.isDraft,
 		mergeable: n.mergeable as Mergeable,
-		checks: checkState(n.commits),
-		rplus: rplusQueued(commentBodies(n.comments)),
+		checks: requiredVerdict(requiredContexts(n.baseRef), latest),
+		queued: rplusQueued(commentRows(n.comments), n.headRefOid),
 	};
 }
 
@@ -118,7 +118,7 @@ export const ghGraphql: GraphqlRead = (query, vars) =>
 	new Promise((resolve, reject) => {
 		const args = ["api", "graphql", "-f", `query=${query}`];
 		for (const [k, v] of Object.entries(vars)) args.push("-f", `${k}=${v}`);
-		execFile(setting("gh") ?? "gh", args, { timeout: 30_000, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
+		execFile(setting("gh") ?? "gh", args, { timeout: 30_000, maxBuffer: 16 << 20 }, (err, stdout, stderr) => {
 			if (err)
 				return reject(
 					Error(`GitHub GraphQL failed: ${(stderr || err.message).toString().replace(/\s+/g, " ").slice(0, 160)}`),

@@ -39,7 +39,7 @@ describe("createPrBatch timer", () => {
 		await batch.tick();
 		expect(polls).toBe(2);
 	});
-	test("disabled or empty repos never poll", async () => {
+	test("disabled never polls, and enabled with no repos is refused at parse", async () => {
 		let polls = 0;
 		const graphql = async () => {
 			polls++;
@@ -50,13 +50,6 @@ describe("createPrBatch timer", () => {
 			log: () => {},
 			outbox: { commit: (fn: () => unknown) => fn() } as never,
 			conf: confWith({ enabled: false, repos: ["acme/app"] }),
-			graphql,
-		}).tick();
-		await createPrBatch({
-			store: memStore(),
-			log: () => {},
-			outbox: { commit: (fn: () => unknown) => fn() } as never,
-			conf: confWith({ enabled: true }),
 			graphql,
 		}).tick();
 		expect(polls).toBe(0);

@@ -372,20 +372,19 @@ call. It reports the same states at the same ages as the table above, with these
 thread is settled but the run is still open. Linked run ids are always statused even when discovery would miss them.
 `prepare-pr clear` / `prepare-pr links` manage the table.
 
-**`sweep.prBatch`** tunes the built-in `pr-batch` check (item source `check:pr-batch`). Off by default. It runs on **its own timer** (`intervalMinutes`, default 20), not the two-hourly routine sweep. One GraphQL query per page (`first: 100` and a cursor) reads each configured repo's open pull requests. It reports four changes: a PR queued with `@bors r+`, a rollup-ready batch (`batchSize` green PRs, default 10, and no open PR whose title matches `rollupTitle`), failing checks, and merge conflicts. Drafts are skipped. Default `mode` is `shadow`. Do not register `pr-batch` under `sweep.checks`. `bun src/pr-ready.ts --repo owner/name` is the `gh api` replacement for a `ready` sweep check: it prints findings keyed `<n>:<head>`.
+**`sweep.prBatch`** tunes the built-in `pr-batch` check (item source `check:pr-batch`). Off by default. It runs on **its own timer** (`intervalMinutes`, default 20), not the two-hourly routine sweep. One GraphQL query per page (`first: 100` and a cursor) reads each configured repo's open pull requests. It reports four changes: a PR ready for `r+` (non-draft, mergeable, required checks green, not queued), a rollup-ready batch (`batchSize` queued PRs, default 10, and no open PR titled `Rollup of <N> pull requests`), failing required checks, and merge conflicts. A PR is queued only when a bot comment starts with `:pushpin: Commit <head> has been approved`. Drafts skip the per-PR signals. Default `mode` is `shadow`. Do not register `pr-batch` under `sweep.checks`.
 
 ```json
-{ "sweep": { "prBatch": { "enabled": true, "intervalMinutes": 20, "mode": "shadow", "batchSize": 10, "repos": ["owner/name", { "repo": "owner/lib", "batchSize": 4 }] } } }
+{ "sweep": { "prBatch": { "enabled": true, "intervalMinutes": 20, "mode": "shadow", "batchSize": 10, "repos": ["owner/name"] } } }
 ```
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | `false` | `true` turns the built-in on. |
+| `enabled` | `false` | `true` turns the built-in on. Requires `repos`. |
 | `intervalMinutes` | `20` | Minutes between scans. |
 | `mode` | `shadow` | `silenced`, `shadow` or `live`. |
-| `batchSize` | `10` | Green PRs that make a rollup-ready batch, unless a repo sets its own. |
-| `rollupTitle` | `^Rollup of \d+ pull requests?` | Case-insensitive title pattern for an open rollup PR. |
-| `repos` | none | `owner/name`, or `{ "repo", "batchSize"? }`. Required when enabled. |
+| `batchSize` | `10` | Queued PRs that make a rollup-ready batch. |
+| `repos` | none | `owner/name` strings. Required when enabled. |
 
 **`sweep.idleParents`** tunes the built-in `idle-parents` check (item source `check:idle-parents`). It runs on **its own timer**, every
 `intervalMinutes` (default 15), not on the two-hourly routine sweep; the daemon's once-a-minute housekeeping asks whether it is due, and
