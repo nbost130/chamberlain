@@ -13,10 +13,12 @@ import { CONF, STATE } from "../core/config/config.ts";
 import { readNamed, thread } from "../core/config/layout.ts";
 import { homeServer, parseServers, readServers, type ServerEntry } from "../core/config/servers.ts";
 import { SCHEMA_VERSION } from "../core/store/schema.ts";
+import { claudeEntry } from "./claude-code/index.ts";
 import { defaultT3Server, t3Entry } from "./t3/index.ts";
 
 const ADAPTERS: Record<string, AdapterEntry> = {
 	t3: t3Entry,
+	"claude-code": claudeEntry,
 };
 
 /** The registered adapter names, for messages. */

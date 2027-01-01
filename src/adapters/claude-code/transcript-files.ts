@@ -42,6 +42,15 @@ export function listTranscripts(projectsDir: string, since: number): TranscriptF
 	});
 }
 
+/** The transcript of one session, wherever under the projects it lies. */
+export function findTranscript(projectsDir: string, id: string): TranscriptFile | undefined {
+	for (const project of entries(projectsDir)) {
+		const f = fileAt(join(projectsDir, project), `${id}.jsonl`);
+		if (f) return f;
+	}
+	return undefined;
+}
+
 function window(fd: number, from: number, length: number): string {
 	const buf = Buffer.alloc(length);
 	return buf.toString("utf8", 0, readSync(fd, buf, 0, length, from));

@@ -9,11 +9,11 @@
  * command is unanswered the adapter does not use this at all: the Steward's wake is the bare webhook (index.ts).
  */
 import type { WakeResult, WakeSendOptions, WakeTransport } from "../../core/delivery/deliver.ts";
+import { renderWakePrompt } from "../../core/delivery/wake-render.ts";
 import { handoffWake } from "../../core/messages.ts";
 import { handoffDeliveryId } from "../../core/steward/steward-health.ts";
 import { t3HandoffInstruction } from "./brief.ts";
 import type { CommandAnswer } from "./rejection.ts";
-import { renderWakePrompt } from "./wake-render.ts";
 
 // Keep the queued and rendered lines the same length so fitting a wake still accounts for every byte.
 const neutralHandoff = handoffWake(t3HandoffInstruction(undefined), "");

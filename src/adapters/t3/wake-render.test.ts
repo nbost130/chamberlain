@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { frameIdOf, renderWakePrompt } from "../../core/delivery/wake-render.ts";
 import { WAKE_PROMPT_FILE } from "../../embedded.ts";
 import { lastFencedDeliveryId } from "./receipts.ts";
-import { frameIdOf, renderWakePrompt } from "./wake-render.ts";
 
 const template = readFileSync(WAKE_PROMPT_FILE, "utf8");
 const render = (message: string, deliveryId = "d1") => renderWakePrompt(template, { message, deliveryId });
