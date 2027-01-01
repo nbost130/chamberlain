@@ -5,6 +5,7 @@
  *     Adapter contract (src/core/adapter/adapter.ts). Tests in core count: a core test builds its backend with src/testing/.
  *   - An adapter's folder imports only core and itself, never another adapter's folder. Only src/adapters/index.ts
  *     (the registry) names more than one.
+ *   - No production file outside src/adapters/ imports one backend: the command-line tools and the daemon ask the registry.
  *   - The page's modules (src/web/) work through the contract too. Only its entry point, src/web/server.ts, wires the
  *     registry, and the tests may use an adapter to drive the page against a real backend's shapes.
  *
@@ -24,7 +25,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { files, SRC, violations } from "./architecture-boundary-scans.test.ts";
+import { backendViolations, files, SRC, violations } from "./architecture-boundary-scans.test.ts";
 
 describe("the import boundary", () => {
 	test("core Steward metering, health and context policy name no provider driver", () => {
@@ -64,6 +65,16 @@ describe("the import boundary", () => {
 			violations(f, readFileSync(join(SRC, f), "utf8")).filter((v) => !v.includes("core must not")),
 		);
 		expect(bad).toEqual([]);
+	});
+
+	test("nothing outside src/adapters/ imports one backend: entry points go through the registry", () => {
+		const bad = files("").flatMap((f) => backendViolations(f, readFileSync(join(SRC, f), "utf8")));
+		expect(bad).toEqual([]);
+		expect(files("")).toContain("daemon.ts");
+		expect(backendViolations("daemon.ts", 'import { a } from "./adapters/t3/rpc.ts";')).toHaveLength(1);
+		expect(backendViolations("cli.ts", 'const m = await import("./adapters/t3/peek.ts");')).toHaveLength(1);
+		expect(backendViolations("web/server.ts", 'import type { T } from "../adapters/t3/server.ts";')).toHaveLength(1);
+		expect(backendViolations("daemon.ts", 'import { a } from "./adapters/index.ts";')).toEqual([]);
 	});
 
 	test("the scanner catches each kind of violation (so a pass means something)", () => {

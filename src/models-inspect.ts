@@ -1,6 +1,5 @@
 /** CLI printers for the read-only `models status`, `models doctor` and `models catalog` commands. */
-import { preflightFailure } from "./adapters/t3/model-preflight.ts";
-import { inspectConfiguredRoles, readSafeCatalog } from "./models-readiness.ts";
+import { inspectConfiguredRoles, readSafeCatalog, threadModelsFor } from "./models-readiness.ts";
 
 /** Print each configured role's selection and readiness. Exit 0 even when a role is not ready. */
 export async function printModelsStatus(conf: string): Promise<number> {
@@ -18,11 +17,16 @@ export async function printModelsDoctor(conf: string): Promise<number> {
 
 /** Print the named server's providers, models and options. */
 export async function printModelsCatalog(conf: string, server: string): Promise<number> {
+	const tools = threadModelsFor(conf, server);
+	if ("missing" in tools) {
+		console.error(`models catalog: ${tools.missing}`);
+		return 1;
+	}
 	try {
-		console.log(JSON.stringify(await readSafeCatalog(conf, server), null, 2));
+		console.log(JSON.stringify(await readSafeCatalog(tools, conf, server), null, 2));
 		return 0;
 	} catch (error) {
-		console.error(preflightFailure(error).detail);
+		console.error(tools.failure(error).detail);
 		return 1;
 	}
 }

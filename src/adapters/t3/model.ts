@@ -239,7 +239,8 @@ export function configuredThreadModel(conf: string, role: LaunchRole): ThreadMod
 	return c;
 }
 
-export async function configureThread(conf: string, role: ThreadKey, targetThread?: string, targetUrl?: string) {
+/** Selects the role's model on its thread and returns the connection it used, still open: the caller closes it. */
+async function selectOn(conf: string, role: ThreadKey, targetThread?: string, targetUrl?: string) {
 	const configured = configuredThreadModel(conf, role);
 	const id = targetThread ?? thread(conf, role);
 	if (!id) throw new ModelPreparationError("config", `threads.${role}: no thread configured`);
@@ -248,7 +249,7 @@ export async function configureThread(conf: string, role: ThreadKey, targetThrea
 	try {
 		if (targetUrl !== undefined) await verifyWebhook(rpc, origin, id, targetUrl);
 		const { model: c, driver } = await applyThreadModel(rpc, id, configured, role === "desk");
-		return {
+		const selected = {
 			threadId: id,
 			driver,
 			modelSelection: {
@@ -258,15 +259,34 @@ export async function configureThread(conf: string, role: ThreadKey, targetThrea
 			},
 			server: { name: c.server, origin, operateTokenFile, tokenFile: operateTokenFile },
 		};
-	} finally {
+		return { rpc, selected };
+	} catch (error) {
 		rpc.ws.close();
+		throw error;
 	}
 }
 
-/** Selection and sending use the same configured server, not whichever CLI is local. */
+export async function configureThread(conf: string, role: ThreadKey, targetThread?: string, targetUrl?: string) {
+	const { rpc, selected } = await selectOn(conf, role, targetThread, targetUrl);
+	rpc.ws.close();
+	return selected;
+}
+
+/** Selection and sending use the same configured server, not whichever CLI is local, over one connection. */
 export async function configuredPing(conf: string, role: ThreadKey, text: string): Promise<PingResult> {
-	const selected = await configureThread(conf, role).catch(preflightFailure);
-	if ("reason" in selected) return { ...selected, detail: `${NOT_SENT}${selected.reason} — ${selected.detail}` };
-	const { threadId, server, modelSelection } = selected;
-	return createRpcPing({ conf, server, modelSelection, safeDiagnostics: true })(threadId, text, crypto.randomUUID());
+	const opened = await selectOn(conf, role).catch(preflightFailure);
+	if ("reason" in opened) return { ...opened, detail: `${NOT_SENT}${opened.reason} — ${opened.detail}` };
+	const { threadId, server, modelSelection } = opened.selected;
+	const ping = createRpcPing({
+		conf,
+		server,
+		modelSelection,
+		safeDiagnostics: true,
+		connect: async () => opened.rpc,
+	});
+	try {
+		return await ping(threadId, text, crypto.randomUUID());
+	} finally {
+		opened.rpc.ws.close();
+	}
 }

@@ -2,6 +2,7 @@
 
 import type { TurnItem } from "../decide/decide.ts";
 import type { InstructionRead } from "../ops/history.ts";
+import type { FailureKind } from "../ops/recover-classify.ts";
 import type { WaitingRead } from "./adapter-waiting.ts";
 
 /**
@@ -17,6 +18,8 @@ export type RunFailure = {
 	ordinal?: number;
 	class?: string;
 	code?: string;
+	/** The normal kind, when the adapter knows it; src/core/ops/recover-classify.ts reads the texts only when it does not. */
+	kind?: FailureKind;
 	message: string;
 	retryable?: boolean;
 	resetAt?: string;

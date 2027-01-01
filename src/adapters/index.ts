@@ -11,7 +11,8 @@ import type { Adapter, AdapterEntry, AdapterEnv } from "../core/adapter/adapter.
 import type { AdapterCommand } from "../core/adapter/adapter-entry.ts";
 import { CONF, STATE } from "../core/config/config.ts";
 import { readNamed, thread } from "../core/config/layout.ts";
-import { homeServer, readServers, type ServerEntry } from "../core/config/servers.ts";
+import { homeServer, parseServers, readServers, type ServerEntry } from "../core/config/servers.ts";
+import { SCHEMA_VERSION } from "../core/store/schema.ts";
 import { defaultT3Server, t3Entry } from "./t3/index.ts";
 
 const ADAPTERS: Record<string, AdapterEntry> = {
@@ -32,10 +33,15 @@ export function adapterEntry(name: string): AdapterEntry {
 export const findEntry = (name: string): AdapterEntry | undefined =>
 	Object.hasOwn(ADAPTERS, name) ? ADAPTERS[name] : undefined;
 
-/** The adapter that serves `server` (by name), else the home server. A config that cannot be read counts as "t3", whose tools report it. */
-export function adapterNameFor(conf = CONF, server?: string): string {
+/**
+ * The adapter that serves `server` (by name), else the home server. A config that cannot be read counts as "t3", whose tools report it.
+ * `doc` is a config.json that failed to parse as a whole: its server list is still read.
+ */
+export function adapterNameFor(conf = CONF, server?: string, doc?: Record<string, unknown>): string {
 	try {
-		const servers = loadServers(conf);
+		const servers = doc?.servers
+			? parseServers({ schemaVersion: SCHEMA_VERSION, servers: doc.servers })
+			: loadServers(conf);
 		return (servers.find((s) => s.name === server) ?? homeServer(servers)).adapter;
 	} catch {
 		return "t3";

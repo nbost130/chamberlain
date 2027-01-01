@@ -7,6 +7,7 @@ import type { ServerEntry } from "../config/servers.ts";
 import type { ThreadModel } from "../llm/selection.ts";
 import type { Investigator } from "../overhead/investigator.ts";
 import type { EvidenceCandidate, EvidenceFinder } from "../steward/steward-evidence.ts";
+import type { ThreadModelTools } from "./adapter-models.ts";
 
 /** A command-line tool, loaded only when it runs. */
 export type AdapterCommand = () => Promise<{ main: (argv: string[]) => unknown }>;
@@ -34,4 +35,6 @@ export type AdapterTooling = {
 	/** Starts the overhead investigator's thread. */
 	investigator?(conf: string, where: { model: ThreadModel; projectId: string }): Investigator;
 	receipts?: ReceiptTools;
+	/** The models of a thread: catalog, readiness, import and launch selection. */
+	threadModels?: ThreadModelTools;
 };

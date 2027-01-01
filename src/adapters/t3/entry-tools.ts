@@ -4,6 +4,7 @@
  */
 import type { AdapterTooling } from "../../core/adapter/adapter-entry.ts";
 import { investigatorFor } from "./investigator.ts";
+import { t3ThreadModels } from "./model-tools.ts";
 import { postConfigured, viewRepostMessage } from "./post.ts";
 import { prefetchReceipts, RECEIPT_WORKER_ARG, runReceiptWorker } from "./receipts-async.ts";
 import { renewReadToken } from "./renew-token.ts";
@@ -12,6 +13,7 @@ import { t3StateDbPath } from "./settings.ts";
 import { t3SettledThreads } from "./settled-threads.ts";
 
 export const t3Tooling: AdapterTooling = {
+	threadModels: t3ThreadModels,
 	commands: {
 		peek: () => import("./peek.ts"),
 		t3x: () => import("./t3x.ts"),

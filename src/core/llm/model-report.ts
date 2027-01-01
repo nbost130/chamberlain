@@ -1,6 +1,7 @@
-/** Whitelist sanitization for `models status`, `doctor` and `catalog`. */
-import type { Catalog } from "./adapters/t3/model-catalog.ts";
-import type { PrepareReason } from "./core/delivery/preflight.ts";
+/** What `models status`, `doctor` and `catalog` report, and the whitelist everything they print goes through. */
+import { legacyThread } from "../config/layout-legacy.ts";
+import { isObject, THREADS, type ThreadKey } from "../config/layout-schema.ts";
+import type { PrepareReason } from "../delivery/preflight.ts";
 
 const CHECKS = ["catalog", "signIn", "quota", "options", "secretFiles", "deskPolicy"] as const;
 export type CheckName = (typeof CHECKS)[number];
@@ -39,9 +40,9 @@ const ADAPTERS = ["t3", "claude-cli", "openai-chat"] as const;
 export const skipChecks = (): Record<CheckName, Check> =>
 	Object.fromEntries(CHECKS.map((name) => [name, "skip"])) as Record<CheckName, Check>;
 
-export const safe = (v: unknown) =>
+const safe = (v: unknown) =>
 	typeof v === "string" && IDENT.test(v) && !CREDENTIAL.test(v) && !v.includes("@") ? v : "[redacted]";
-export const oneOf = (v: unknown, allowed: readonly string[]) =>
+const oneOf = (v: unknown, allowed: readonly string[]) =>
 	typeof v === "string" && allowed.includes(v) ? v : "[redacted]";
 
 export const configRow = (role: string): RoleReport => ({
@@ -63,7 +64,22 @@ export function safeReport(row: RoleReport): RoleReport {
 	};
 }
 
-export function projectCatalog(server: string, catalog: Catalog): SafeCatalog {
+type CatalogOption = { id: string; type: string; options?: readonly { id: string }[] };
+type CatalogModel = { slug: string; capabilities?: { optionDescriptors?: readonly CatalogOption[] } | null };
+/** A backend's catalog, as far as it is printed. Fields not named here never leave. */
+type RawCatalog = {
+	providers: readonly {
+		instanceId: string;
+		driver?: string;
+		enabled?: boolean;
+		installed?: boolean;
+		availability?: string;
+		auth?: { status?: string };
+		models?: readonly CatalogModel[];
+	}[];
+};
+
+export function projectCatalog(server: string, catalog: RawCatalog): SafeCatalog {
 	return {
 		server: safe(server),
 		providers: catalog.providers.map((provider) => ({
@@ -83,4 +99,42 @@ export function projectCatalog(server: string, catalog: Catalog): SafeCatalog {
 			})),
 		})),
 	};
+}
+
+/** What one diagnostic run reads from, and what the backend keeps for its length (a catalog fetched once). */
+export type Inspection = {
+	conf: string;
+	doc: Record<string, unknown> | undefined;
+	cache: Map<string, Promise<unknown>>;
+};
+export type Verdict = { ready: boolean; reason?: PrepareReason; checks: RoleReport["checks"] };
+/** A builder host's verdict: ready with its checks, or why not with the checks that ran. */
+export type HostVerdict =
+	| { ready: true; checks: RoleReport["checks"] }
+	| { ready: false; reason: PrepareReason; checks: Partial<RoleReport["checks"]> };
+
+export const section = (doc: Inspection["doc"], key: string): unknown => {
+	const value = doc?.[key];
+	return value === null ? undefined : value;
+};
+export const isThreadKey = (role: string): role is ThreadKey => (THREADS as readonly string[]).includes(role);
+
+export function pinnedThread(conf: string, doc: Inspection["doc"], role: ThreadKey): string | undefined {
+	const threads = section(doc, "threads");
+	if (doc && Object.hasOwn(doc, "threads") && doc.threads === null) return undefined;
+	if (isObject(threads) && Object.hasOwn(threads, role))
+		return typeof threads[role] === "string" ? (threads[role] as string) : undefined;
+	return legacyThread(conf, role);
+}
+
+export function failReport(
+	report: RoleReport,
+	reason: PrepareReason,
+	patch: Partial<RoleReport["checks"]>,
+): RoleReport {
+	return { ...report, ready: false, reason, checks: { ...report.checks, ...patch } };
+}
+
+export function doneReport(report: RoleReport, v: Verdict): RoleReport {
+	return { ...report, ready: v.ready, reason: v.reason, checks: { ...report.checks, ...v.checks } };
 }

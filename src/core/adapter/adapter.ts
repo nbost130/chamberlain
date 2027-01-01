@@ -29,6 +29,8 @@
  *   - no `settledThreads`  `prepare-pr status` cannot tell which threads are settled; `--settled` still says so by hand
  *   - no `investigator`    the overhead monitor measures and alerts, and starts no investigator thread
  *   - no `receipts`        Steward recovery sees no receipts: a wake it cannot prove delivered stays unproven
+ *   - no `threadModels`    `models catalog`, `selection` and `import` refuse and name the adapter; `status` and `doctor` report a thread role
+ *                          on that server as unsupported
  */
 
 import type { ServerEntry } from "../config/servers.ts";

@@ -250,3 +250,11 @@ describe("never retried", () => {
 		expect(x.r.tripped()).toBe(false);
 	});
 });
+
+test("a kind the adapter names beats the table's reading of the texts; an interrupted run stays interrupted", () => {
+	const f = { message: "failed to authenticate" };
+	expect(classifyFailure({ ...f, kind: "stream_closed" })).toMatchObject({ kind: "stream_closed", retry: true });
+	expect(classifyFailure({ ...f, kind: "quota" })).toMatchObject({ kind: "quota", retry: false, waitMs: 0 });
+	expect(classifyFailure({ ...f, kind: "rate_limit" })).toMatchObject({ kind: "rate_limit", retry: true });
+	expect(classifyFailure({ ...f, kind: "capacity", interrupted: true })).toMatchObject({ kind: "interrupted" });
+});
