@@ -11,11 +11,8 @@
  * Malformed axi output exits non-zero so evaluation fails closed.
  */
 import { homedir } from "node:os";
-import { connect } from "./adapters/t3/rpc.ts";
-import { t3Server } from "./adapters/t3/server.ts";
-import { isThreadSettled } from "./adapters/t3/state.ts";
+import { findEntry } from "./adapters/index.ts";
 import { CONF, selfCommand } from "./core/config/config.ts";
-import { readSecret } from "./core/config/layout.ts";
 import { startup } from "./core/config/migrate.ts";
 import { readServers } from "./core/config/servers.ts";
 import { preparePrConfig } from "./core/engine/engine-prepare-pr.ts";
@@ -70,61 +67,21 @@ function parseRepos(argv: string[]): RepoTarget[] {
 	});
 }
 
-function collectSettledFromSnapshot(
-	threads: readonly { id?: unknown; settledAt?: unknown; unsettledAt?: unknown }[],
-	want: ReadonlySet<string>,
-	into: Set<string>,
-): void {
-	for (const x of threads) {
-		const id = typeof x.id === "string" ? x.id : "";
-		if (!want.has(id)) continue;
-		if (isThreadSettled(x.settledAt, x.unsettledAt)) into.add(id);
-	}
-}
-
-/** One server's shell snapshot → settled ids among `want` (best-effort). */
-async function probeServerSettled(
-	origin: string,
-	token: string,
-	want: ReadonlySet<string>,
-	into: Set<string>,
-): Promise<void> {
-	const rpc = await connect(origin, token);
-	try {
-		await new Promise<void>((resolve) => {
-			const t = setTimeout(() => resolve(), 8_000);
-			const done = () => {
-				clearTimeout(t);
-				resolve();
-			};
-			rpc
-				.call("orchestration.subscribeShell", {}, (v) => {
-					if (v.kind !== "snapshot") return;
-					collectSettledFromSnapshot(v.snapshot.threads ?? [], want, into);
-					done();
-				})
-				.catch(done);
-		});
-	} finally {
-		rpc.ws.close();
-	}
-}
-
-/** Optional: which linked threads are settled on any configured T3 server (best-effort; skips on failure). */
+/** Optional: which linked threads are settled on any configured server (best-effort). */
 async function probeSettled(threadIds: readonly string[]): Promise<Set<string>> {
 	const settled = new Set<string>();
 	if (!threadIds.length) return settled;
 	const want = new Set(threadIds);
-	for (const entry of readServers(CONF) ?? []) {
-		const srv = t3Server(entry);
-		const token = srv ? readSecret(CONF, srv.tokenFile) : undefined;
-		if (!srv || !token) continue;
-		try {
-			await probeServerSettled(srv.origin, token, want, settled);
-		} catch {
-			/* offline: skip */
-		}
+	const servers = readServers(CONF) ?? [];
+	let able = 0;
+	for (const entry of servers) {
+		const ask = findEntry(entry.adapter)?.settledThreads;
+		if (!ask) continue;
+		able++;
+		for (const id of await ask(CONF, entry, want)) settled.add(id);
 	}
+	if (servers.length && !able)
+		console.error("prepare-pr: no configured server can say which threads are settled; pass --settled <threadId>");
 	return settled;
 }
 
@@ -151,7 +108,7 @@ async function cmdStatus(argv: string[]): Promise<void> {
 		}));
 		const injected = allArgs(argv, "--settled");
 		const linkedIds = [...new Set(links.map((l) => l.threadId))];
-		// `--settled` is hermetic / operator override; otherwise best-effort T3 probe (skips if offline).
+		// `--settled` is hermetic / operator override; otherwise a best-effort probe of the servers (skips if offline).
 		const settled = injected.length ? new Set(injected) : await probeSettled(linkedIds);
 
 		const findings = await pollPreparePr({

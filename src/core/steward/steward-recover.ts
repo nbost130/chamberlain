@@ -32,7 +32,7 @@ export type RecoverCounts = {
 };
 
 /** Startup searches every T3 thread, including for newly adopted rows that the evidence pass may revisit. */
-export function* recoveryReceiptCandidates(store: Store): Iterable<EvidenceCandidate> {
+function* recoveryReceiptCandidates(store: Store): Iterable<EvidenceCandidate> {
 	for (const c of evidenceCandidates(store)) yield { ...c, threads: undefined };
 	for (const c of adoptionCandidates(store)) {
 		yield c;
@@ -68,4 +68,20 @@ export function recoverSteward(d: RecoverDeps): RecoverCounts {
 			adopted: adopt.adopted,
 		});
 	return counts;
+}
+
+/** One recovery pass with its receipts looked up in one batch. A failed lookup leaves them unseen and lets startup finish. */
+export async function recoverStewardWithFinder(
+	deps: Omit<RecoverDeps, "findReceipt">,
+	prefetch: (candidates: EvidenceCandidate[]) => Promise<EvidenceFinder>,
+): Promise<void> {
+	const candidates = [...recoveryReceiptCandidates(deps.store)];
+	let find: EvidenceFinder = () => undefined;
+	try {
+		find = await prefetch(candidates);
+	} catch {
+		// The failure may include a database path or child output. Record the event without that detail.
+		deps.log("steward-pass-error", { error: "startup receipt lookup failed" });
+	}
+	recoverSteward({ ...deps, findReceipt: (candidate) => find({ ...candidate, threads: undefined }) });
 }

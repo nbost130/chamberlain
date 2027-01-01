@@ -231,6 +231,7 @@ export const EVENTS = {
 	"steward-usage-error": failure(),
 	"overhead-checked": e("info"),
 	"overhead-investigation": e("info"),
+	"overhead-investigator-unsupported": e("warn"),
 	"overhead-error": failure(),
 	"watch-error": serverFailure("error"),
 	"relay-lock-unavailable": e("error", { err: ERR }),

@@ -6,16 +6,9 @@ import { execFileSync } from "node:child_process";
  * It is the one relay that sends wakes (core/delivery/relay.ts), so one daemon runs per state directory: a second exits 5 (core/delivery/singleton.ts).
  */
 
-import { adapterNames, loadServers, makeAdapter } from "./adapters/index.ts";
-import { investigatorFor } from "./adapters/t3/investigator.ts";
-import {
-	prefetchReceipts,
-	RECEIPT_WORKER_ARG,
-	recoverStewardWithReceipts,
-	runReceiptWorker,
-} from "./adapters/t3/receipts-async.ts";
-import { t3StateDbPath } from "./adapters/t3/settings.ts";
+import { adapterNameFor, adapterNames, findEntry, loadServers, makeAdapter, receiptWorker } from "./adapters/index.ts";
 import { postQuestion } from "./ask.ts";
+import type { AdapterTooling } from "./core/adapter/adapter-entry.ts";
 import { parseActiveHold } from "./core/config/active-hold-config.ts";
 import { alertCommand, CONF, STATE, selfArgv, selfCommand } from "./core/config/config.ts";
 import { cfg, setting } from "./core/config/layout.ts";
@@ -46,6 +39,7 @@ import {
 } from "./core/steward/fresh-context.ts";
 import { evidenceCandidates, evidencePass } from "./core/steward/steward-evidence.ts";
 import { checkSwitchNotice } from "./core/steward/steward-notice.ts";
+import { recoverStewardWithFinder } from "./core/steward/steward-recover.ts";
 import { transferPass } from "./core/steward/steward-transfer.ts";
 import { defaultStore } from "./core/store/default-store.ts";
 import { checkTool } from "./desk-allowlist.ts";
@@ -55,7 +49,8 @@ import { listRunningRunIdsFromStateDb, parkedSinceFromStateDb } from "./prepare-
 
 /** Runs the daemon until it is stopped, or serves one internal receipt request over stdin. */
 export async function main(argv: string[] = process.argv.slice(2)) {
-	if (argv[0] === RECEIPT_WORKER_ARG) return runReceiptWorker();
+	const worker = receiptWorker(argv[0]);
+	if (worker) return worker.runWorker();
 	const store = defaultStore();
 	const lock = takeRelayLock(store);
 	startup();
@@ -111,15 +106,16 @@ async function startStewardRecovery(
 	raise: (key: string, title: string, summary: string) => void,
 ): Promise<void> {
 	// Steward switch recovery (§2.7): seed, clear attempt_gen, adopt, mirror, evidence, transfer — before modules/engine.
-	const t3db = t3StateDbPath();
+	// The home server's backend keeps the record of what was delivered; without one nothing is ever found in it.
+	const prefetch = findEntry(adapterNameFor(CONF))?.receipts?.prefetch ?? (async () => () => undefined);
 	const transferMaxAgeMs = setting("stewardTransferMaxAgeMs", CONF);
-	await recoverStewardWithReceipts({ store, conf: CONF, log, alarm: raise, transferMaxAgeMs }, t3db);
+	await recoverStewardWithFinder({ store, conf: CONF, log, alarm: raise, transferMaxAgeMs }, prefetch);
 	let evidenceRunning = false;
 	setInterval(async () => {
 		if (evidenceRunning) return;
 		evidenceRunning = true;
 		try {
-			const find = await prefetchReceipts(t3db, [...evidenceCandidates(store)]);
+			const find = await prefetch([...evidenceCandidates(store)]);
 			evidencePass(store, find);
 			const { expired } = transferPass(store, Date.now(), transferMaxAgeMs);
 			if (expired) log("steward-transfer-expired", { expired });
@@ -168,7 +164,7 @@ function takeRelayLock(store: ReturnType<typeof defaultStore>): RelayLock {
 	}
 }
 
-/** The overhead monitor's tick, or none when `overhead.enabled` is not true: the section's limits, the Steward's model from `models.steward`, GitHub and the LifeOS database as read-only inputs, and the T3 launch for the investigator when it is configured (model and project). */
+/** The overhead monitor's tick, or none when `overhead.enabled` is not true: the section's limits, the Steward's model from `models.steward`, GitHub and the LifeOS database as read-only inputs, and the launch of the investigator when it is configured (model and project). */
 function overheadTick(store: ReturnType<typeof defaultStore>, log: Logger) {
 	const { cfg, model } = overheadSettings(CONF);
 	if (!cfg.enabled) return undefined;
@@ -179,7 +175,7 @@ function overheadTick(store: ReturnType<typeof defaultStore>, log: Logger) {
 		...(model ? { model } : {}),
 		gh: ghRead,
 		own: () => ownThreads(CONF, store),
-		...(selection && projectId ? { investigator: investigatorFor(CONF, { model: selection, projectId }) } : {}),
+		...(selection && projectId ? investigatorFrom(log, { model: selection, projectId }) : {}),
 		commands: {
 			note: selfCommand("note"),
 			close: `${selfCommand("overhead")} close`,
@@ -187,6 +183,14 @@ function overheadTick(store: ReturnType<typeof defaultStore>, log: Logger) {
 		},
 		log: (event, fields) => log(event, fields),
 	});
+}
+
+/** The investigator of the server its model names, or none when that server's adapter cannot start one. */
+function investigatorFrom(log: Logger, where: Parameters<NonNullable<AdapterTooling["investigator"]>>[1]) {
+	const make = findEntry(adapterNameFor(CONF, where.model.server))?.investigator;
+	if (make) return { investigator: make(CONF, where) };
+	log("overhead-investigator-unsupported", {});
+	return {};
 }
 
 /** A refused fresh-mode start reports on stderr and to the operator without opening the telemetry database. */
