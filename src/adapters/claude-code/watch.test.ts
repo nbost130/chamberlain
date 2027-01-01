@@ -15,6 +15,7 @@ import {
 } from "../../testing/claude-code-fixtures.ts";
 import { appendHook, hookRecord, readHooks } from "./hooks.ts";
 import { claudeServer } from "./server.ts";
+import { readSession } from "./transcript.ts";
 import { Scanner, watchClaude } from "./watch.ts";
 
 const T = Date.now() - 60_000;
@@ -233,4 +234,11 @@ test("the watch loop reports changes until it is stopped, then reports the serve
 	await running;
 	expect(r.statuses()).toEqual(["running"]);
 	expect(r.links.at(-1)).toEqual({ up: false });
+});
+
+test("a title is what the session was named, never the words of a prompt", () => {
+	const ask = JSON.stringify(prompt(T, "the password is hunter2"));
+	expect(readSession(SESSION, ask, ask, T)?.title).toBe("Claude Code session 11111111");
+	const named = `${ask}\n${JSON.stringify({ type: "ai-title", aiTitle: "Fix the\ncart" })}`;
+	expect(readSession(SESSION, named, named, T)?.title).toBe("Fix the cart");
 });

@@ -85,11 +85,10 @@ function statusOf(last: Line, asking: boolean): SessionStatus {
 
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX);
 
-function titleOf(id: string, head: Line[], tail: Line[]): string {
-	const named = [...head, ...tail];
-	const given = named.findLast((l) => l.customTitle)?.customTitle ?? named.findLast((l) => l.aiTitle)?.aiTitle;
-	const first = head.find((l) => l.type === "user" && isTurn(l) && textOf(l) && !textOf(l).startsWith("<"));
-	return oneLine(given || (first ? textOf(first) : "")) || `Claude Code session ${id.slice(0, 8)}`;
+/** The title Claude Code or the person gave the session, else its id. Never the prompt's words: a title goes into wakes and records. */
+function titleOf(id: string, lines: Line[]): string {
+	const given = lines.findLast((l) => l.customTitle)?.customTitle ?? lines.findLast((l) => l.aiTitle)?.aiTitle;
+	return oneLine(given ?? "") || `Claude Code session ${id.slice(0, 8)}`;
 }
 
 function runOf(turns: Line[]): string | null {
@@ -110,7 +109,7 @@ export function readSession(id: string, headText: string, tailText: string, fall
 	const cwd = tail.findLast((l) => l.cwd)?.cwd;
 	return {
 		id,
-		title: titleOf(id, parse(headText), tail),
+		title: titleOf(id, [...parse(headText), ...tail]),
 		...(cwd ? { cwd } : {}),
 		status,
 		runId: runOf(turns),
