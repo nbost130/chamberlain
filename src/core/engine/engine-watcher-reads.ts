@@ -24,6 +24,7 @@ export class WatcherReads {
 	/** Counts every change of `connected`: a read whose epoch moved while it was out spanned a disconnect, so it is not believed. */
 	epoch = 0;
 	version: string | undefined;
+	mode: string | undefined;
 	lastOk = Date.now();
 	lastEventAt = 0;
 	quietUntil = new Map<string, number>();
@@ -121,6 +122,7 @@ export class WatcherReads {
 		return {
 			name: this.srv.name,
 			version: this.version ?? null,
+			...(this.mode ? { mode: this.mode } : {}),
 			connected: this.connected,
 			downMs: this.connected ? 0 : Date.now() - this.lastOk,
 			lastEventAt: this.lastEventAt ? new Date(this.lastEventAt).toISOString() : null,

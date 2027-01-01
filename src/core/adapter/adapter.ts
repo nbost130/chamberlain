@@ -121,8 +121,11 @@ export type ThreadEvent = { kind: "state"; thread: ThreadInput } | { kind: WakeK
 /** What `watch` reports back to the core. */
 export type WatchSink = {
 	event(e: ThreadEvent): void;
-	/** The connection to the backend came up or went down. `version` is whatever the backend calls its version. */
-	connected(up: boolean, info?: { version?: string }): void;
+	/**
+	 * The connection to the backend came up or went down. `version` is whatever the backend calls its version; `mode` says how much an
+	 * adapter that can watch in more than one way sees now. Both are reported in the heartbeat.
+	 */
+	connected(up: boolean, info?: { version?: string; mode?: string }): void;
 	/** Whether the watcher's thread table reflects a complete, non-partial server state. Cleared on disconnect. */
 	synced?(ready: boolean): void;
 	log(event: string, data?: Record<string, unknown>): void;
