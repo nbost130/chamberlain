@@ -111,6 +111,10 @@ A blank variable (`CHAMBERLAIN_GH=`) is unset, whatever its kind. A number that 
 | `fleetReplenish` | Opt-in overnight / AFK-gated low-watermark fleet replenishment wake. Off by default. See [Fleet replenishment](#fleet-replenishment-optional) below. |
 | `judge` | Which backend judges each trigger, with backend names of your own: `{"triggers": {"stalled-recovery": {"backend": "small-model"}}, "backends": {"small-model": {"command": [...]}}}`. A backend's command takes the system prompt and the user prompt as its last two arguments and prints `{"verdict", "reason"}`. There is **no default**: without it nothing is judged, the daemon logs `judge-off` with why at start, and a second failure goes to the Steward unjudged. Only error text, scrubbed, is ever sent. |
 
+A server with `"adapter": "claude-code"` (Claude Code with no server between; see the
+[README](../README.md#using-chamberlain-with-claude-code-or-the-claude-desktop-app)) takes two optional keys of its own: `claudeBin`
+(default `claude`) and `projectsDir` (default `~/.claude/projects`). It has no `origin` or `tokenFile`.
+
 Errors from a section still name the old file the section came from (`web.json: no bind address`, `sweep.json: check disk needs ...`): read that as the `web` or `sweep` section of `config.json`.
 
 **`operatingRules`** lifts the lines a Steward acts on out of your own markdown files when the hand-off
