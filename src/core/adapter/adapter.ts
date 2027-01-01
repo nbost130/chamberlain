@@ -24,6 +24,9 @@
  * A registry entry (`AdapterEntry`) has optional parts of its own (adapter-entry.ts), for the entry points:
  *
  *   - no `commands`        the backend has no commands of its own; another backend's command says which server it needs
+ *   - no `setupCommands`   the backend needs nothing set up by a command
+ *   - no `start`           `brief start` says the adapter has no first message for a Steward
+ *   - no `deskPrompt`      `brief desk` says the adapter has no Alert Desk
  *   - no `repostView`      `decisions repost` says the Decisions view can't be posted on that server
  *   - no `renewReadToken`  `tokens renew` says the server needs no read token it can renew
  *   - no `settledThreads`  `prepare-pr status` cannot tell which threads are settled; `--settled` still says so by hand
@@ -318,11 +321,15 @@ export type BriefNotes = {
 	reachIntro?: string;
 	/** A paragraph below the list: a fallback command line, for example. */
 	reachOutro?: string;
+	/** Where else than the queue page the operator sees a question, as whole sentences. Default: the pinned Decisions thread. */
+	questionShown?: string;
 };
 
 /** A registry entry: how to make the adapter, and the lines of the Steward's hand-off that are about its backend. */
 export type AdapterEntry = AdapterTooling & {
 	create: AdapterFactory;
 	brief?: (ctx: { repo: string; stewardThread?: string }) => BriefNotes;
+	/** The first message of a new Steward thread (`brief start`). */
+	start?: (ctx: { conf: string; mode: "test" | "live" }) => string;
 	deskPrompt?: DeskPromptNotes;
 };

@@ -59,6 +59,8 @@ export const receiptWorker = (arg: string | undefined) =>
  * cannot be read runs the command, which reports the problem itself.
  */
 export async function adapterCommand(command: string, conf = CONF): ReturnType<AdapterCommand> {
+	const setup = Object.values(ADAPTERS).find((e) => e.setupCommands?.[command])?.setupCommands?.[command];
+	if (setup) return setup();
 	const [name, load] =
 		Object.entries(ADAPTERS)
 			.map(([n, e]) => [n, e.commands?.[command]] as const)

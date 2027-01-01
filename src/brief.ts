@@ -12,7 +12,7 @@
  * the morning sources in alert-desk.json (src/core/desk/alert-desk.ts `renderDeskPrompt`).
  */
 import { existsSync, readFileSync } from "node:fs";
-import { adapterEntry, loadServers } from "./adapters/index.ts";
+import { adapterEntry, adapterNameFor, loadServers } from "./adapters/index.ts";
 import { CONF, principal, REPO, selfCommand } from "./core/config/config.ts";
 import { thread } from "./core/config/layout.ts";
 import { startup } from "./core/config/migrate.ts";
@@ -23,12 +23,28 @@ import { loadOperatingRules } from "./core/ops/rules.ts";
 import { rulingsBriefText } from "./core/ops/rulings-read.ts";
 import { loadBriefFragments, stewardBrief } from "./core/steward/brief.ts";
 import { defaultStore } from "./core/store/default-store.ts";
-import { renderStartPrompt } from "./core/sweep/sweep.ts";
-import { DESK_PROMPT_FILE, START_PROMPT_FILE, WAKE_PROMPT_FILE } from "./embedded.ts";
+import { DESK_PROMPT_FILE, WAKE_PROMPT_FILE } from "./embedded.ts";
 
 const text = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : "");
 
+/** The first message of a new Steward thread, as the home server's adapter words it. */
+function printStart(argv: string[]) {
+	const name = adapterNameFor(CONF);
+	const start = adapterEntry(name).start;
+	if (!start) {
+		console.error(`${selfCommand("brief")} start: the ${name} adapter has no first message for a Steward`);
+		process.exit(1);
+	}
+	const modeIdx = argv.indexOf("--mode");
+	console.log(start({ conf: CONF, mode: modeIdx >= 0 && argv[modeIdx + 1] === "test" ? "test" : "live" }));
+}
+
 function printDesk(home: ServerEntry) {
+	const notes = adapterEntry(home.adapter).deskPrompt;
+	if (!notes) {
+		console.error(`${selfCommand("brief")} desk: the ${home.adapter} adapter has no Alert Desk`);
+		process.exit(1);
+	}
 	const own = `${CONF}/alert-desk-prompt.md`;
 	const template = existsSync(own) ? text(own) : text(DESK_PROMPT_FILE);
 	const operator = readOperator(CONF, (m) => console.error(m));
@@ -41,7 +57,7 @@ function printDesk(home: ServerEntry) {
 			morning: operator.morning,
 			shapes: operator.shapes,
 			gatherer: operator.gatherer,
-			notes: adapterEntry(home.adapter).deskPrompt,
+			notes,
 		}),
 	);
 }
@@ -54,13 +70,8 @@ export function main(argv: string[] = process.argv.slice(2)) {
 		);
 		process.exit(2);
 	}
-	// The two that need no database: the first message of a new Steward thread, and the prompt of its wake task, both from the files embedded in the build.
-	if (argv[0] === "start") {
-		const modeIdx = argv.indexOf("--mode");
-		const mode = modeIdx >= 0 && argv[modeIdx + 1] === "test" ? "test" : "live";
-		console.log(renderStartPrompt(text(START_PROMPT_FILE), { conf: CONF, mode }));
-		return;
-	}
+	// The two that need no database: the first message of a new Steward thread, and the prompt of its wake task.
+	if (argv[0] === "start") return printStart(argv);
 	if (argv[0] === "wake-prompt") {
 		process.stdout.write(text(WAKE_PROMPT_FILE));
 		return;
