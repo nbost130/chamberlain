@@ -115,8 +115,9 @@ claude --session-id "$id" "$(chamberlain brief start)"
 ```
 
 A wake runs with nobody there to approve anything: whatever the Steward has not been allowed is refused. It needs its Chamberlain commands,
-so allow those for this directory when Claude Code asks. Think before allowing more: a wake carries text from your other sessions, and
-whatever you allow runs with no one watching. Then exit the session.
+so allow those for this directory when Claude Code asks, then exit the session. A wake carries text from your other sessions, and whatever
+the Steward is allowed runs with no one watching, so keep that list short. That includes rules and a permissive default permission mode in
+your own `~/.claude/settings.json`, which apply to wakes too.
 
 **4. Run the daemon, and send one test wake.**
 
@@ -134,8 +135,9 @@ restart the daemon in the middle of a wake. To tell the Steward something, use `
 **What differs from T3.**
 
 - Chamberlain cannot send into your other sessions or answer their prompts, and the page does not mirror them.
-- Every top-level session that finishes a turn is reported, including `claude -p` runs of your own scripts. List the session ids to
-  ignore under `exclude` in `config.json`.
+- Every top-level session that finishes a turn is reported, including `claude -p` runs of your own scripts and hooks. One that runs during
+  every Steward turn (a `Stop` hook that calls `claude -p`, say) wakes the Steward again each time, without end: give such a command
+  `--no-session-persistence`. To ignore a session you keep, list its id under `exclude` in `config.json`.
 - A new question is not posted into a chat: it waits on the queue page, and `alertCmd`, if set, is told.
 - There is no model selection (`chamberlain models`), Alert Desk, automatic hand-off or context-size check for the Steward.
 
