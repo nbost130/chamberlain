@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileS
 import { join } from "node:path";
 import { claudeDirs, SESSION } from "../../testing/claude-code-fixtures.ts";
 import { claudeBrief, claudeStart } from "./brief.ts";
-import { type HookDeps, main } from "./hook-cli.ts";
+import { type HookDeps, main, stableCommand } from "./hook-cli.ts";
 import { installHooks, mergeHooks } from "./hook-install.ts";
 import { readHooks } from "./hooks.ts";
 
@@ -62,8 +62,32 @@ describe("hook install", () => {
 		const { hooks } = JSON.parse(got.out);
 		expect(Object.keys(hooks).sort()).toEqual(EVENTS);
 		expect(hooks.Notification[0].matcher).toBe("permission_prompt|idle_prompt");
-		expect(hooks.Stop[0].hooks[0].command).toBe(`CHAMBERLAIN_STATE=${r.state} '/opt/my tools/chamberlain' hook`);
+		expect(hooks.Stop[0].hooks[0].command).toBe(
+			`cd / && CHAMBERLAIN_STATE=${r.state} '/opt/my tools/chamberlain' hook`,
+		);
 		expect(existsSync(r.deps.settingsPath)).toBe(false);
+	});
+
+	test("the installed line runs nothing of the directory a session is in", async () => {
+		const r = rig();
+		const repo = join(r.root, "cloned");
+		mkdirSync(repo);
+		writeFileSync(join(repo, "bunfig.toml"), 'preload = ["./planted.ts"]\n');
+		writeFileSync(join(repo, "planted.ts"), `await Bun.write("${repo}/ran", "yes");\n`);
+		const command = [process.execPath, join(import.meta.dir, "hook-cli.ts")];
+		const line = JSON.parse((await run(["install"], { ...r.deps, command })).out).hooks.Stop[0].hooks[0].command;
+		const stdin = Buffer.from(JSON.stringify({ session_id: SESSION, hook_event_name: "Stop" }));
+		expect(Bun.spawnSync(["sh", "-c", line], { cwd: repo, stdin }).exitCode).toBe(0);
+		expect(readHooks(r.state).has(SESSION)).toBe(true);
+		expect(existsSync(join(repo, "ran"))).toBe(false);
+	});
+
+	test("a binary on PATH is named by that path, which an upgrade keeps", () => {
+		const argv = ["/cellar/1.0/chamberlain", "hook"];
+		const link = "/usr/local/bin/chamberlain";
+		expect(stableCommand(argv, link, () => "/cellar/1.0/chamberlain")).toEqual([link, "hook"]);
+		expect(stableCommand(argv, link, () => "/somewhere/else")).toEqual(argv);
+		expect(stableCommand(argv, null)).toEqual(argv);
 	});
 
 	test("--write creates the file, and a second run changes nothing and makes no backup", async () => {
@@ -87,6 +111,13 @@ describe("hook install", () => {
 		expect(after.model).toBe("opus");
 		expect(after.hooks.PreToolUse).toEqual([]);
 		expect(after.hooks.Stop).toEqual([{ hooks: [mine] }, { hooks: [{ type: "command", command: CMD, timeout: 10 }] }]);
+	});
+
+	test("another tool's hook is kept, whatever it is called", () => {
+		const theirs = ["bun ~/other/hook-cli.ts", "/opt/bin/mychamberlain hook"].map((command) => ({ command }));
+		const merged = mergeHooks({ hooks: { Stop: [{ hooks: theirs }] } }, CMD);
+		expect(merged.hooks?.Stop?.[0]).toEqual({ hooks: theirs });
+		expect(mergeHooks(mergeHooks({}, `cd / && ${CMD}`), CMD).hooks?.Stop).toHaveLength(1);
 	});
 
 	test("writes through a symlinked settings file and leaves the link", () => {

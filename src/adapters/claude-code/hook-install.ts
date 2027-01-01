@@ -23,7 +23,7 @@ const EVENTS: Record<string, string | undefined> = {
 	SessionEnd: undefined,
 };
 /** A hook line of ours from an earlier install, whose path may differ: the binary, or a checkout's file. */
-const OURS = /(?:chamberlain'? hook|hook-cli\.ts'?)$/;
+const OURS = /(?:(?:^|[/ '])chamberlain'? hook|\/adapters\/claude-code\/hook-cli\.ts'?)$/;
 
 const group = (command: string, matcher: string | undefined): Group => ({
 	...(matcher ? { matcher } : {}),

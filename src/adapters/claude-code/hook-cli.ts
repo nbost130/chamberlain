@@ -2,6 +2,7 @@
  * `chamberlain hook`: Claude Code runs it on a hook event and it appends that event to the spool. `chamberlain hook install` prints the
  * `~/.claude/settings.json` block that runs it, and with `--write` merges it in.
  */
+import { realpathSync } from "node:fs";
 import { STATE, selfArgv, selfCommand, tilde } from "../../core/config/config.ts";
 import { installHooks, settingsBlock } from "./hook-install.ts";
 import { appendHook, hookRecord } from "./hooks.ts";
@@ -18,7 +19,7 @@ export type HookDeps = {
 const defaults = (): HookDeps => ({
 	state: STATE,
 	settingsPath: tilde("~/.claude/settings.json"),
-	command: selfArgv("hook"),
+	command: stableCommand(selfArgv("hook"), Bun.which("chamberlain")),
 	stdin: () => Bun.stdin.text(),
 	now: Date.now,
 });
@@ -36,10 +37,24 @@ async function record(d: HookDeps): Promise<number> {
 
 const quoted = (word: string): string => (/^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`);
 
-/** The shell line of the hook. A state directory that is not the default rides in it: a session's hooks do not get the daemon's environment. */
+/**
+ * The shell line of the hook. Claude Code runs a hook in the session's directory, and Bun (compiled or not) reads `bunfig.toml`, its
+ * `preload` included, and `.env` from where it starts: in a cloned repository that would run the repository's code. So the line leaves for
+ * `/` first. A state directory that is not the default rides in it: a session's hooks do not get the daemon's environment.
+ */
 function hookCommand(d: HookDeps): string {
 	const state = d.state === tilde("~/.local/state/chamberlain") ? "" : `CHAMBERLAIN_STATE=${quoted(d.state)} `;
-	return `${state}${d.command.map(quoted).join(" ")}`;
+	return `cd / && ${state}${d.command.map(quoted).join(" ")}`;
+}
+
+/** The `chamberlain` on PATH when it is this binary: a package manager's link outlives an upgrade, the versioned path under it does not. */
+export function stableCommand(
+	argv: readonly string[],
+	onPath: string | null,
+	resolve: (path: string) => string = realpathSync,
+): string[] {
+	const [program, ...rest] = argv;
+	return onPath && resolve(onPath) === program ? [onPath, ...rest] : [...argv];
 }
 
 function install(argv: string[], d: HookDeps): number {
