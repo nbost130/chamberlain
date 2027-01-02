@@ -24,6 +24,7 @@ import { createRpcCommandSend } from "./command-send.ts";
 import { activeDriver } from "./context.ts";
 import { guardDesk, guardDeskAnswer } from "./desk-policy.ts";
 import { deskProjectHook, deskTurns } from "./desk-record.ts";
+import { t3Tooling } from "./entry-tools.ts";
 import { commandWake, withHandoffWording } from "./fresh-send.ts";
 import { freshWake, type TransportRecord, type Transports } from "./fresh-wake.ts";
 import { historyGet } from "./history.ts";
@@ -230,6 +231,7 @@ export const createT3Adapter: AdapterFactory = (env: AdapterEnv): Adapter => {
 
 /** The registry entry: how to make the adapter, and the lines of the Steward's hand-off that name T3's tools. */
 export const t3Entry: AdapterEntry = {
+	...t3Tooling,
 	create: createT3Adapter,
 	brief: ({ repo, stewardThread }) => t3Brief({ repo, driver: activeDriver(t3StateDbPath(), stewardThread) }),
 	deskPrompt: t3DeskPrompt,

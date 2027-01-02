@@ -1,7 +1,7 @@
 import { selfArgv } from "../../core/config/config.ts";
 import { runPiped } from "../../core/llm/spawn.ts";
 import type { EvidenceCandidate, EvidenceFinder } from "../../core/steward/steward-evidence.ts";
-import { type RecoverDeps, recoverSteward, recoveryReceiptCandidates } from "../../core/steward/steward-recover.ts";
+import { type RecoverDeps, recoverStewardWithFinder } from "../../core/steward/steward-recover.ts";
 import type { ReceiptHit } from "../../core/steward/steward-types.ts";
 import { findReceipts } from "./receipts.ts";
 
@@ -45,13 +45,5 @@ export async function recoverStewardWithReceipts(
 	dbPath: string,
 	prefetch = prefetchReceipts,
 ): Promise<void> {
-	const candidates = [...recoveryReceiptCandidates(deps.store)];
-	let find: EvidenceFinder = () => undefined;
-	try {
-		find = await prefetch(dbPath, candidates);
-	} catch {
-		// The failure may include a database path or child output. Record the event without that detail.
-		deps.log("steward-pass-error", { error: "startup receipt lookup failed" });
-	}
-	recoverSteward({ ...deps, findReceipt: (candidate) => find({ ...candidate, threads: undefined }) });
+	await recoverStewardWithFinder(deps, (candidates) => prefetch(dbPath, candidates));
 }

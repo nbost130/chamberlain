@@ -7,6 +7,7 @@
  * The diagnostic commands (DEBUG_COMMANDS) are run as `chamberlain debug <name>`; `chamberlain <name>` still works for them, unlisted.
  */
 import pkg from "../package.json" with { type: "json" };
+import { adapterCommand } from "./adapters/index.ts";
 import { COMMANDS, type CommandName, DEBUG_COMMANDS, isDebugCommand } from "./core/config/config.ts";
 
 type Tool = { main: (argv: string[]) => unknown };
@@ -35,14 +36,14 @@ const LOAD: Record<CommandName, () => Promise<Tool>> = {
 	overhead: () => import("./overhead.ts"),
 	distill: () => import("./distill.ts"),
 	"desk-allowlist": () => import("./desk-allowlist.ts"),
-	peek: () => import("./adapters/t3/peek.ts"),
-	t3x: () => import("./adapters/t3/t3x.ts"),
+	peek: () => adapterCommand("peek"),
+	t3x: () => adapterCommand("t3x"),
 	tokens: () => import("./tokens.ts"),
-	compat: () => import("./adapters/t3/compat.ts"),
-	"queue-waits": () => import("./adapters/t3/queue-waits.ts"),
-	"switch-steward": () => import("./adapters/t3/switch-steward.ts"),
-	steward: () => import("./adapters/t3/steward-cli.ts"),
-	"synthetic-wake": () => import("./adapters/t3/synthetic-wake.ts"),
+	compat: () => adapterCommand("compat"),
+	"queue-waits": () => adapterCommand("queue-waits"),
+	"switch-steward": () => adapterCommand("switch-steward"),
+	steward: () => adapterCommand("steward"),
+	"synthetic-wake": () => adapterCommand("synthetic-wake"),
 	"prepare-pr": () => import("./prepare-pr.ts"),
 	// An optional module, reached through the registry, which names it and no other file does (src/architecture.test.ts).
 	mail: async () => {

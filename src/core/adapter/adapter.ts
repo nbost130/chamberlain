@@ -20,6 +20,15 @@
  *   - no `handoffInstruction`  a HAND OFF verdict is put to the operator as a question; the daemon does not start the hand-off itself
  *   - no `transcriptPath`  Steward health reports "unavailable"
  *   - no `threadLinks`     a card links to its thread only where the page's config names a link prefix for its server
+ *
+ * A registry entry (`AdapterEntry`) has optional parts of its own (adapter-entry.ts), for the entry points:
+ *
+ *   - no `commands`        the backend has no commands of its own; another backend's command says which server it needs
+ *   - no `repostView`      `decisions repost` says the Decisions view can't be posted on that server
+ *   - no `renewReadToken`  `tokens renew` says the server needs no read token it can renew
+ *   - no `settledThreads`  `prepare-pr status` cannot tell which threads are settled; `--settled` still says so by hand
+ *   - no `investigator`    the overhead monitor measures and alerts, and starts no investigator thread
+ *   - no `receipts`        Steward recovery sees no receipts: a wake it cannot prove delivered stays unproven
  */
 
 import type { ServerEntry } from "../config/servers.ts";
@@ -31,6 +40,7 @@ import type { BuilderCandidate, BuilderCandidateStatus, BuilderHostStatus } from
 import type { FreshConfig } from "../steward/fresh-context.ts";
 import type { Store } from "../store/store.ts";
 import type { DeskPromptNotes, DeskTurns } from "./adapter-desk.ts";
+import type { AdapterTooling } from "./adapter-entry.ts";
 import type { Inspector, StewardProbe, ThreadSnapshot, Transcript } from "./adapter-inspect.ts";
 import type { AnswerOutcome, ListWaitingOptions, ThreadLinks, WaitingCard } from "./adapter-waiting.ts";
 import type { StewardMeterRead } from "./steward-meter.ts";
@@ -305,7 +315,7 @@ export type BriefNotes = {
 };
 
 /** A registry entry: how to make the adapter, and the lines of the Steward's hand-off that are about its backend. */
-export type AdapterEntry = {
+export type AdapterEntry = AdapterTooling & {
 	create: AdapterFactory;
 	brief?: (ctx: { repo: string; stewardThread?: string }) => BriefNotes;
 	deskPrompt?: DeskPromptNotes;

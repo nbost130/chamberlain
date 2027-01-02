@@ -1,5 +1,7 @@
 /** `chamberlain decisions repost`: it posts the view only when the page answers and has a view key, and says plainly when it does not. */
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { repost } from "./decisions.ts";
 import { modelServer } from "./testing/model-server.ts";
 
@@ -41,5 +43,13 @@ describe("decisions repost", () => {
 		expect(r.ok).toBe(false);
 		expect(r.line).toContain("Decisions post: not sent: unknown");
 		expect(r.line).not.toContain("send failed");
+	});
+	test("a server whose adapter has no pinned view says so", async () => {
+		const dir = mkdtempSync(`${tmpdir()}/chamberlain-repost-`);
+		writeFileSync(`${dir}/config.json`, '{"schemaVersion":1,"servers":[{"name":"main","adapter":"other"}]}', {
+			mode: 0o600,
+		});
+		const r = await repost(dir, async () => ({ queueUrl: "http://q.test", capability: "VIEWKEY123" }));
+		expect(r).toEqual({ ok: false, line: "nothing posted: the other adapter has no pinned Decisions view" });
 	});
 });

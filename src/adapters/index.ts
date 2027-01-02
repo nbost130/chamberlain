@@ -8,6 +8,7 @@
  */
 
 import type { Adapter, AdapterEntry, AdapterEnv } from "../core/adapter/adapter.ts";
+import type { AdapterCommand } from "../core/adapter/adapter-entry.ts";
 import { CONF, STATE } from "../core/config/config.ts";
 import { readNamed, thread } from "../core/config/layout.ts";
 import { homeServer, readServers, type ServerEntry } from "../core/config/servers.ts";
@@ -25,6 +26,49 @@ export function adapterEntry(name: string): AdapterEntry {
 	const e = Object.hasOwn(ADAPTERS, name) ? ADAPTERS[name] : undefined;
 	if (!e) throw Error(`unknown adapter "${name}" (registered: ${adapterNames().join(", ")})`);
 	return e;
+}
+
+/** The entry for a name, or undefined: for a tool that skips a server it knows nothing about. */
+export const findEntry = (name: string): AdapterEntry | undefined =>
+	Object.hasOwn(ADAPTERS, name) ? ADAPTERS[name] : undefined;
+
+/** The adapter that serves `server` (by name), else the home server. A config that cannot be read counts as "t3", whose tools report it. */
+export function adapterNameFor(conf = CONF, server?: string): string {
+	try {
+		const servers = loadServers(conf);
+		return (servers.find((s) => s.name === server) ?? homeServer(servers)).adapter;
+	} catch {
+		return "t3";
+	}
+}
+
+/** The daemon's worker for `arg`, when an adapter has one. */
+export const receiptWorker = (arg: string | undefined) =>
+	Object.values(ADAPTERS).find((e) => e.receipts?.workerArg === arg)?.receipts;
+
+/**
+ * A backend's own command (`chamberlain peek` ...). With no configured server of that backend it says so and exits 1; a config that
+ * cannot be read runs the command, which reports the problem itself.
+ */
+export async function adapterCommand(command: string, conf = CONF): ReturnType<AdapterCommand> {
+	const [name, load] =
+		Object.entries(ADAPTERS)
+			.map(([n, e]) => [n, e.commands?.[command]] as const)
+			.find(([, c]) => c) ?? [];
+	if (!load) throw Error(`no adapter has a command "${command}"`);
+	let configured = true;
+	try {
+		configured = loadServers(conf).some((s) => s.adapter === name);
+	} catch {
+		// EMPTY_CATCH_OK: the command reads the same config and says what is wrong with it.
+	}
+	if (configured) return load();
+	return {
+		main: () => {
+			console.error(`chamberlain ${command}: needs a ${name} server, and config.json lists none`);
+			return 1;
+		},
+	};
 }
 
 /** The `servers` list of config.json, or one T3 server named "local" at `t3Origin` (CHAMBERLAIN_T3_ORIGIN) with its token in the `read-token` secret. */
