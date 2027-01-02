@@ -5,7 +5,7 @@ import { getQuestion, isBlockingKind } from "../items/questions.ts";
 import { findSettled, refusalLines } from "../items/settled.ts";
 import type { Store } from "../store/store.ts";
 import { usageExit } from "./afk-exit.ts";
-import { cleanRef, type Held, type HoldRef, ITEM_ID } from "./afk-held.ts";
+import { cleanRef, type Held, type HoldRef, ITEM_ID, REF_SHAPES } from "./afk-held.ts";
 
 export const HOLD_USAGE =
 	'usage: afk.ts hold "<thread>" "<what waits>" ["<default taken>"] ["<threadId of an open card>"] --item <Q-id> [--not-settled "<why>"] [--pr <owner/repo#n>] [--issue <owner/repo#n>] [--branch <owner/repo:branch>] [--run <run id>] [--thread <threadId> --server <name>]';
@@ -108,9 +108,13 @@ export function readHoldArgs(rest: string[]): HoldArgs {
 	};
 }
 
-/** Whether the item, the refs and the server of a hold are well formed. A server needs a thread beside it. */
+/**
+ * Whether the item, the refs and the server of a hold are well formed. A server needs a thread beside it. A positional
+ * card thread is a thread id in the same shape as `--thread`: one that is not is refused, the same as a bad ref.
+ */
 export function holdFieldsOk(h: HoldArgs): boolean {
 	if (h.item !== undefined && !ITEM_ID.test(h.item)) return false;
+	if (h.cardThread && !REF_SHAPES.threadId.test(h.cardThread)) return false;
 	if (Object.keys(h.ref ?? {}).length !== h.given) return false;
 	return h.server === undefined || (/^[A-Za-z0-9_.-]{1,40}$/.test(h.server) && Boolean(h.raw.threadId || h.cardThread));
 }

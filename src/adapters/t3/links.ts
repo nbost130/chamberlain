@@ -9,7 +9,10 @@
  * blank is what marks it home), so its id is read from the server. Until it is known there is no link, never a guessed one.
  */
 import type { ThreadLinks } from "../../core/adapter/adapter-waiting.ts";
+import { isT3ThreadId } from "../../core/thread-id.ts";
 import { readEnvironment } from "./compat.ts";
+
+export { isT3ThreadId };
 
 /** The app's URL scheme when the entry names none: the App Store build of T3 Code. Its dev and preview builds use t3code-dev and t3code-preview. */
 export const DEFAULT_APP_SCHEME = "t3code";
@@ -17,26 +20,6 @@ export const DEFAULT_APP_SCHEME = "t3code";
 /** An environment id as a link carries it: T3 issues a UUID; letters, digits and `. _ ~ : -` are accepted, anything else is no link. */
 const SAFE_ID = /^[A-Za-z0-9._~:-]{1,256}$/;
 const SCHEME = /^[a-z][a-z0-9+.-]{0,31}$/;
-
-const UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-/** One part of an id T3 joins with `:` after `encodeURIComponent` (IdAllocator.ts `joinId`); `! * ' ( )` are left out, so no id needs encoding again. */
-const PART = "(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})+";
-/**
- * The thread id shapes T3 Code issues (t3code `apps/server` and `packages/provider-core`), and only those:
- *   - a UUID: a thread a client creates;
- *   - `mcp:<uuid>`: a thread an agent starts over MCP (`mcp/threadAccess.ts`: a command id `mcp:<uuid>` becomes the thread id);
- *   - `mcp:launch:<64 hex>`: a launched thread, the SHA-256 of its key (`mcp/toolkits/project/handlers.ts` `launchCommandId`);
- *   - `thread:<kind>:<part>:...`: an id `joinId("thread", ...)` derives, each part URL-encoded (`provider-core/src/server/IdAllocator.ts`:
- *     `delegated-task`, `provider:<driver>:native-thread:<id>`, and the `project:<uuid>:<uuid>` threads in a 0.1.9 database);
- *   - `import:<providerInstanceId>:<providerSessionId>`: an imported agent session (`project/AgentSessionImporter.ts`).
- * Every id in this machine's T3 database (1557 threads, 2026-11-14) is one of these. Anything else gets no link.
- */
-const THREAD_ID = new RegExp(
-	`^(?:${UUID}|mcp:${UUID}|mcp:launch:[0-9a-f]{64}|thread:[a-z][a-z-]*(?::${PART})+|import:[A-Za-z0-9._-]+:[A-Za-z0-9._-]+)$`,
-);
-
-/** Pure: is this a thread id T3 issues? Its characters are all ones a link carries as they are, so a valid id is never re-encoded. */
-export const isT3ThreadId = (id: string): boolean => id.length <= 512 && THREAD_ID.test(id);
 
 /**
  * Pure: both links for one thread. `undefined` when the id is not a T3 thread id (nothing links to it, whatever the config says);
