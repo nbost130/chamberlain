@@ -90,7 +90,8 @@ export function readHooks(state: string): Map<string, SessionHooks> {
 function afterTurnHook(s: Session, hook: HookRecord): Session {
 	if (hook.hook_event_name === "StopFailure") return { ...s, status: "failed", requestId: null };
 	if (hook.notification_type === "permission_prompt")
-		return { ...s, status: "waiting", requestId: s.requestId ?? s.pendingToolId ?? `permission-${hook.at}` };
+		// The fallback id is the run's, not the hook's time: a repeated notice is the same question.
+		return { ...s, status: "waiting", requestId: s.requestId ?? s.pendingToolId ?? `permission-${s.runId ?? s.at}` };
 	// Stop or idle_prompt. A question that waits and a failure stay what the transcript says they are.
 	return s.status === "waiting" || s.status === "failed" ? s : { ...s, status: "completed" };
 }
