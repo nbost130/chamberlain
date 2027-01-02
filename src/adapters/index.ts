@@ -36,15 +36,18 @@ export const findEntry = (name: string): AdapterEntry | undefined =>
 	Object.hasOwn(ADAPTERS, name) ? ADAPTERS[name] : undefined;
 
 /**
- * The adapter that serves `server` (by name), else the home server. A config that cannot be read counts as "t3", whose tools report it.
- * `doc` is a config.json that failed to parse as a whole: its server list is still read.
+ * The adapter that serves `server` (by name), or with no name the home server. Undefined for a name the server list does not hold.
+ * A config that cannot be read counts as "t3", whose tools report it. `doc` is a config.json that failed to parse as a whole:
+ * its server list is still read.
  */
-export function adapterNameFor(conf = CONF, server?: string, doc?: Record<string, unknown>): string {
+export function adapterNameFor(conf?: string): string;
+export function adapterNameFor(conf: string, server: string, doc?: Record<string, unknown>): string | undefined;
+export function adapterNameFor(conf = CONF, server?: string, doc?: Record<string, unknown>): string | undefined {
 	try {
 		const servers = doc?.servers
 			? parseServers({ schemaVersion: SCHEMA_VERSION, servers: doc.servers })
 			: loadServers(conf);
-		return (servers.find((s) => s.name === server) ?? homeServer(servers)).adapter;
+		return (server === undefined ? homeServer(servers) : servers.find((s) => s.name === server))?.adapter;
 	} catch {
 		return "t3";
 	}
