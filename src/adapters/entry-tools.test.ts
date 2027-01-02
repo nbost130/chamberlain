@@ -33,7 +33,7 @@ describe("adapter commands and entry parts", () => {
 		expect((await adapterCommand("peek", broken)).main).toBe(real.main);
 	});
 	test("a command no adapter has is an error", async () => {
-		expect(adapterCommand("nope", conf([other]))).rejects.toThrow('no adapter has a command "nope"');
+		await expect(adapterCommand("nope", conf([other]))).rejects.toThrow('no adapter has a command "nope"');
 	});
 	test("a server is looked up by name, else the home server; an unreadable config counts as t3", () => {
 		const c = conf([{ name: "away", adapter: "t3", environmentId: "e" }, other]);
