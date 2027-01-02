@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { threadModelsFor } from "../models-readiness.ts";
 import { adapterCommand, adapterNameFor, findEntry, receiptWorker } from "./index.ts";
 
 const conf = (servers: object[]) => {
@@ -35,12 +36,20 @@ describe("adapter commands and entry parts", () => {
 	test("a command no adapter has is an error", async () => {
 		await expect(adapterCommand("nope", conf([other]))).rejects.toThrow('no adapter has a command "nope"');
 	});
-	test("a server is looked up by name, else the home server; an unreadable config counts as t3", () => {
+	test("a server is looked up by name, with no name the home server; an unreadable config counts as t3", () => {
 		const c = conf([{ name: "away", adapter: "t3", environmentId: "e" }, other]);
 		expect(adapterNameFor(c)).toBe("other");
 		expect(adapterNameFor(c, "away")).toBe("t3");
-		expect(adapterNameFor(c, "gone")).toBe("other");
+		expect(adapterNameFor(c, "gone")).toBeUndefined();
 		expect(adapterNameFor(conf([]))).toBe("t3");
+	});
+	test("an unknown server is reported as unlisted, not as the home server's adapter", () => {
+		const c = conf([other]);
+		expect(threadModelsFor(c, "gone")).toEqual({ missing: 'config.json lists no server "gone"', reason: "config" });
+		expect(threadModelsFor(c, "main")).toEqual({
+			missing: 'server "main" uses the other adapter, which has no thread models',
+			reason: "unsupported",
+		});
 	});
 	test("the receipt worker is found by its argument alone", () => {
 		expect(receiptWorker("--receipt-worker")).toBe(findEntry("t3")?.receipts);

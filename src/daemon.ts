@@ -187,7 +187,7 @@ function overheadTick(store: ReturnType<typeof defaultStore>, log: Logger) {
 
 /** The investigator of the server its model names, or none when that server's adapter cannot start one. */
 function investigatorFrom(log: Logger, where: Parameters<NonNullable<AdapterTooling["investigator"]>>[1]) {
-	const make = findEntry(adapterNameFor(CONF, where.model.server))?.investigator;
+	const make = findEntry(adapterNameFor(CONF, where.model.server) ?? "")?.investigator;
 	if (make) return { investigator: make(CONF, where) };
 	log("overhead-investigator-unsupported", {});
 	return {};
