@@ -113,6 +113,34 @@ describe("transcripts only", () => {
 		expect(wakes(r.seen.filter((s) => s.id === OTHER))).toEqual(["turn_ended"]);
 	});
 
+	test("a local slash command leaves a finished session idle", () => {
+		const r = rig();
+		r.write(SESSION, [prompt(T, "go"), said(T + 1)]);
+		r.scan();
+		r.append(SESSION, [
+			prompt(T + 2, "<command-name>/status</command-name>", "p2"),
+			prompt(T + 3, "<local-command-stdout></local-command-stdout>", "p2"),
+		]);
+		r.scan();
+		expect(r.seen).toEqual([{ id: SESSION, status: "completed", request: null, run: "p1" }]);
+		expect(wakes(r.seen)).toEqual([]);
+	});
+
+	test("/compact, with the summary it writes, leaves a finished session idle", () => {
+		const r = rig();
+		r.write(SESSION, [prompt(T, "go"), said(T + 1)]);
+		r.scan();
+		r.append(SESSION, [
+			{ ...prompt(T + 2, "This session is being continued", "p2"), isCompactSummary: true },
+			{ ...prompt(T + 3, "<local-command-caveat></local-command-caveat>", "p2"), isMeta: true },
+			prompt(T + 4, "<command-name>/compact</command-name>", "p2"),
+			prompt(T + 5, "<local-command-stdout>Compacted</local-command-stdout>", "p2"),
+		]);
+		r.scan();
+		expect(r.seen).toEqual([{ id: SESSION, status: "completed", request: null, run: "p1" }]);
+		expect(wakes(r.seen)).toEqual([]);
+	});
+
 	test("the Steward's own session, subagent files and sidechain lines are left out", () => {
 		const r = rig(OTHER);
 		r.write(OTHER, [prompt(T, "wake"), said(T + 1)]);
@@ -157,6 +185,19 @@ describe("with hooks", () => {
 		expect(r.statuses()).toEqual(["running", "waiting", "running"]);
 		expect(wakes(r.seen)).toEqual(["needs_input"]);
 		expect(r.links.at(-1)).toEqual({ up: true, mode: "transcripts and hooks" });
+	});
+
+	test("a repeated permission_prompt with no tool call yet keeps one request id, and wakes once", () => {
+		const r = rig();
+		r.write(SESSION, [prompt(T, "go")]);
+		r.scan();
+		r.spool([notice(T + 2, "permission_prompt")]);
+		r.scan();
+		r.spool([notice(T + 3, "permission_prompt")]);
+		r.scan();
+		expect(r.statuses()).toEqual(["running", "waiting"]);
+		expect(r.seen.at(-1)).toMatchObject({ request: "permission-p1" });
+		expect(wakes(r.seen)).toEqual(["needs_input"]);
 	});
 
 	test.each([

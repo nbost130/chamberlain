@@ -28,6 +28,7 @@ type Line = {
 	type?: string;
 	isSidechain?: boolean;
 	isMeta?: boolean;
+	isCompactSummary?: boolean;
 	isApiErrorMessage?: boolean;
 	timestamp?: string;
 	cwd?: string;
@@ -64,12 +65,16 @@ function textOf(l: Line): string {
 		.join(" ");
 }
 
-/** A line of the conversation itself: not a subagent's, not injected context, not the output of a local slash command. */
+/** A local slash command (`/status`) and its output. A command that prompts the model starts with `<command-message>`. */
+const LOCAL_COMMAND = /^<(command-name>|local-command-)/;
+
+/** A line of the conversation itself: not a subagent's, not injected context or a compaction summary, not a local command. */
 const isTurn = (l: Line): boolean =>
 	(l.type === "user" || l.type === "assistant") &&
 	!l.isSidechain &&
 	!l.isMeta &&
-	!textOf(l).startsWith("<local-command-");
+	!l.isCompactSummary &&
+	!LOCAL_COMMAND.test(textOf(l));
 
 /** The tool calls of the assistant lines that no later line has answered. */
 function pendingCalls(turns: Line[]): Block[] {
@@ -97,6 +102,9 @@ function runOf(turns: Line[]): string | null {
 	const typed = turns.findLast((l) => l.type === "user" && !blocks(l).some((b) => b.type === "tool_result"));
 	return prompted?.promptId ?? typed?.uuid ?? null;
 }
+
+/** The first directory the records name: read from a transcript's start, the one the session was started in. */
+export const firstCwd = (text: string): string | undefined => parse(text).find((l) => l.cwd)?.cwd;
 
 /** The session, or undefined when `tail` holds no turn of it (the caller may read further back). `fallbackAt` is the file's time. */
 export function readSession(id: string, headText: string, tailText: string, fallbackAt: number): Session | undefined {

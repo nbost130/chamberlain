@@ -32,8 +32,14 @@ export type { Check, CheckName, RoleReport, SafeCatalog } from "./core/llm/model
 /** The thread-model tools of the adapter serving `server`, or why there are none. */
 export function threadModelsFor(conf: string, server: string, doc?: Inspection["doc"]) {
 	const adapter = adapterNameFor(conf, server, doc);
+	if (adapter === undefined) return { missing: `config.json lists no server "${server}"`, reason: "config" as const };
 	const tools: ThreadModelTools | undefined = findEntry(adapter)?.threadModels;
-	return tools ?? { missing: `server "${server}" uses the ${adapter} adapter, which has no thread models` };
+	return (
+		tools ?? {
+			missing: `server "${server}" uses the ${adapter} adapter, which has no thread models`,
+			reason: "unsupported" as const,
+		}
+	);
 }
 
 async function inspectProfile(inspection: Inspection, role: string, profileName: string): Promise<RoleReport> {
@@ -44,7 +50,7 @@ async function inspectProfile(inspection: Inspection, role: string, profileName:
 	for (const host of profile.hosts) {
 		const tools = threadModelsFor(inspection.conf, host.server, inspection.doc);
 		if ("missing" in tools) {
-			failed = { ready: false, reason: "unsupported", checks: { catalog: "fail" } };
+			failed = { ready: false, reason: tools.reason, checks: { catalog: "fail" } };
 			continue;
 		}
 		const v = await tools.inspectHost(inspection, host.server, host.candidates);
@@ -66,7 +72,7 @@ async function inspectThread(inspection: Inspection, role: string, model: Thread
 		ready: false,
 		checks: skipChecks(),
 	};
-	return failReport(report, "unsupported", { catalog: "fail" });
+	return failReport(report, tools.reason, { catalog: "fail" });
 }
 
 function inspectReader(conf: string, role: string, model: ReaderModel): RoleReport {

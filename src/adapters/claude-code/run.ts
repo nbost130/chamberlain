@@ -1,5 +1,7 @@
 /** Runs one command for the adapter: input on stdin, nothing read back but the exit code. Tests give the adapter their own. */
 
+import { envWithout } from "../../core/config/config.ts";
+
 export type RunOptions = { stdin: string; cwd?: string; timeoutMs: number };
 /** `code` is null when a signal or the deadline ended the command. Rejects when it cannot be started. */
 export type Run = (argv: string[], opts: RunOptions) => Promise<{ code: number | null }>;
@@ -10,6 +12,8 @@ export const runProcess: Run = async (argv, { stdin, cwd, timeoutMs }) => {
 		stdout: "ignore",
 		stderr: "ignore",
 		timeout: timeoutMs,
+		// A daemon started from inside Claude Code must not make the `claude` it runs look nested.
+		env: envWithout("CLAUDECODE"),
 		...(cwd ? { cwd } : {}),
 	});
 	try {
