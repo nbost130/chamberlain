@@ -235,6 +235,7 @@ export class Watcher extends WatcherHandoffs {
 						this.connected = up;
 						if (!up) this.lastOk = Date.now();
 						if (info?.version) this.version = info.version;
+						if (info?.mode) this.mode = info.mode;
 						if (up) void this.core.cardReconcileTick();
 					},
 					synced: (ready) => {
