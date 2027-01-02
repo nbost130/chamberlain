@@ -1,11 +1,15 @@
 /** The hook lines in Claude Code's settings.json: what they are, and how they are merged into a file that has other things in it. */
+import { randomUUID } from "node:crypto";
 import {
+	chmodSync,
+	constants,
 	copyFileSync,
 	existsSync,
 	mkdirSync,
 	readFileSync,
 	realpathSync,
 	renameSync,
+	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
@@ -66,6 +70,27 @@ function parsed(path: string): unknown {
 	}
 }
 
+/**
+ * Puts `text` at `file` with exactly `mode`, whole or not at all. The file is written beside it first, under a name no one can have
+ * planted: settings.json can hold secrets, and an existing file or link there would keep its own mode or take the text elsewhere.
+ */
+function replaceFile(file: string, text: string, mode: number): void {
+	const temp = `${file}.chamberlain-new-${process.pid}-${randomUUID()}`;
+	try {
+		writeFileSync(temp, text, { mode, flag: "wx" });
+		chmodSync(temp, mode); // the umask may have taken bits off
+		renameSync(temp, file);
+	} finally {
+		rmSync(temp, { force: true });
+	}
+}
+
+/** A copy that never writes over, or through, something already at `to`, with the mode of the original. */
+function copyNew(from: string, to: string, mode: number): void {
+	copyFileSync(from, to, constants.COPYFILE_EXCL);
+	chmodSync(to, mode);
+}
+
 /** Merges the lines into the file, writing through a symlink, after copying the file that was there. */
 export function installHooks(path: string, command: string, now: number): { changed: boolean; backup?: string } {
 	const exists = existsSync(path);
@@ -75,10 +100,8 @@ export function installHooks(path: string, command: string, now: number): { chan
 	if (JSON.stringify(before) === JSON.stringify(after)) return { changed: false };
 	const mode = exists ? statSync(file).mode & 0o777 : 0o600;
 	const backup = exists ? `${file}.chamberlain-backup-${now}` : undefined;
-	if (backup) copyFileSync(file, backup);
+	if (backup) copyNew(file, backup, mode);
 	else mkdirSync(dirname(file), { recursive: true });
-	const temp = `${file}.chamberlain-new`;
-	writeFileSync(temp, `${JSON.stringify(after, null, 2)}\n`, { mode });
-	renameSync(temp, file);
+	replaceFile(file, `${JSON.stringify(after, null, 2)}\n`, mode);
 	return { changed: true, ...(backup ? { backup } : {}) };
 }

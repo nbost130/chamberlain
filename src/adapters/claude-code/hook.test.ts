@@ -1,9 +1,19 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { claudeDirs, SESSION } from "../../testing/claude-code-fixtures.ts";
 import { claudeBrief, claudeStart } from "./brief.ts";
-import { type HookDeps, main, stableCommand } from "./hook-cli.ts";
+import { type HookDeps, hookDefaults, main, stableCommand } from "./hook-cli.ts";
 import { installHooks, mergeHooks } from "./hook-install.ts";
 import { readHooks } from "./hooks.ts";
 
@@ -86,8 +96,28 @@ describe("hook install", () => {
 		const argv = ["/cellar/1.0/chamberlain", "hook"];
 		const link = "/usr/local/bin/chamberlain";
 		expect(stableCommand(argv, link, () => "/cellar/1.0/chamberlain")).toEqual([link, "hook"]);
-		expect(stableCommand(argv, link, () => "/somewhere/else")).toEqual(argv);
+		expect(stableCommand(argv, link, (p) => (p === link ? "/somewhere/else" : p))).toEqual(argv);
 		expect(stableCommand(argv, null)).toEqual(argv);
+	});
+
+	test("a link on PATH that cannot be resolved leaves the command as it was run", () => {
+		const argv = ["/cellar/1.0/chamberlain", "hook"];
+		const broken = () => {
+			throw Error("ENOENT");
+		};
+		expect(stableCommand(argv, "/usr/local/bin/chamberlain", broken)).toEqual(argv);
+	});
+
+	test("the command is only looked up for an install, never for a hook event", () => {
+		const which = spyOn(Bun, "which");
+		try {
+			const deps = hookDefaults();
+			expect(which).not.toHaveBeenCalled();
+			expect(deps.command.join(" ")).toContain("hook");
+			expect(which).toHaveBeenCalledWith("chamberlain");
+		} finally {
+			which.mockRestore();
+		}
 	});
 
 	test("--write creates the file, and a second run changes nothing and makes no backup", async () => {
@@ -118,6 +148,44 @@ describe("hook install", () => {
 		const merged = mergeHooks({ hooks: { Stop: [{ hooks: theirs }] } }, CMD);
 		expect(merged.hooks?.Stop?.[0]).toEqual({ hooks: theirs });
 		expect(mergeHooks(mergeHooks({}, `cd / && ${CMD}`), CMD).hooks?.Stop).toHaveLength(1);
+	});
+
+	test.each([0o600, 0o644])(
+		"keeps mode %p on the file and its copy, whatever the umask or a file left beside it",
+		(mode) => {
+			const r = rig();
+			const path = r.deps.settingsPath;
+			writeFileSync(path, "{}");
+			chmodSync(path, mode);
+			writeFileSync(`${path}.chamberlain-new`, "left behind");
+			chmodSync(`${path}.chamberlain-new`, 0o666);
+			const umask = process.umask(0o077);
+			try {
+				const { backup } = installHooks(path, CMD, 1);
+				expect(statSync(path).mode & 0o777).toBe(mode);
+				expect(statSync(backup!).mode & 0o777).toBe(mode);
+			} finally {
+				process.umask(umask);
+			}
+			expect(readdirSync(r.root).filter((n) => n.startsWith("settings.json.chamberlain-new-"))).toEqual([]);
+		},
+	);
+
+	test("never writes through a link planted at a name it is about to use", () => {
+		const r = rig();
+		const path = r.deps.settingsPath;
+		const victim = join(r.root, "victim");
+		writeFileSync(victim, "theirs");
+		writeFileSync(path, "{}");
+		symlinkSync(victim, `${path}.chamberlain-new`);
+		installHooks(path, CMD, 1);
+		expect(lstatSync(path).isSymbolicLink()).toBe(false);
+		expect(readFileSync(victim, "utf8")).toBe("theirs");
+		writeFileSync(path, "{}");
+		symlinkSync(victim, `${path}.chamberlain-backup-2`);
+		expect(() => installHooks(path, CMD, 2)).toThrow("EEXIST");
+		expect(readFileSync(victim, "utf8")).toBe("theirs");
+		expect(readFileSync(path, "utf8")).toBe("{}");
 	});
 
 	test("writes through a symlinked settings file and leaves the link", () => {
