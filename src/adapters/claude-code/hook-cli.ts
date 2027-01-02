@@ -16,10 +16,13 @@ export type HookDeps = {
 	now(): number;
 };
 
-const defaults = (): HookDeps => ({
+export const hookDefaults = (): HookDeps => ({
 	state: STATE,
 	settingsPath: tilde("~/.claude/settings.json"),
-	command: stableCommand(selfArgv("hook"), Bun.which("chamberlain")),
+	// Read only by `install`: a hook event must not depend on what is on PATH.
+	get command() {
+		return stableCommand(selfArgv("hook"), Bun.which("chamberlain"));
+	},
 	stdin: () => Bun.stdin.text(),
 	now: Date.now,
 });
@@ -53,8 +56,16 @@ export function stableCommand(
 	onPath: string | null,
 	resolve: (path: string) => string = realpathSync,
 ): string[] {
-	const [program, ...rest] = argv;
-	return onPath && resolve(onPath) === program ? [onPath, ...rest] : [...argv];
+	const [program = "", ...rest] = argv;
+	// A link that cannot be followed (broken, or replaced mid-upgrade) compares as written.
+	const real = (path: string): string => {
+		try {
+			return resolve(path);
+		} catch {
+			return path;
+		}
+	};
+	return onPath && real(onPath) === real(program) ? [onPath, ...rest] : [...argv];
 }
 
 function install(argv: string[], d: HookDeps): number {
@@ -84,7 +95,7 @@ function usage(): number {
 	return 2;
 }
 
-export async function main(argv: string[] = process.argv.slice(2), d: HookDeps = defaults()): Promise<number> {
+export async function main(argv: string[] = process.argv.slice(2), d: HookDeps = hookDefaults()): Promise<number> {
 	if (!argv.length) return record(d);
 	return argv[0] === "install" ? install(argv.slice(1), d) : usage();
 }

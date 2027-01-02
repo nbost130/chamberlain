@@ -115,6 +115,35 @@ describe("wake", () => {
 		expect(r.adapter.isBusy()).toBe("idle");
 	});
 
+	test("resumes from the directory the session started in, however deep the transcript names it", async () => {
+		const r = rig();
+		r.write(STEWARD, [
+			{ type: "summary", padding: "x".repeat(100_000) },
+			{ ...prompt(1, "you are the Steward"), cwd: r.root },
+			{ ...said(2), cwd: r.state },
+		]);
+		expect(await r.adapter.wake.send("d-1", "m")).toEqual({ ok: true });
+		expect(r.calls[0]!.opts.cwd).toBe(r.root);
+	});
+
+	test.each([
+		["names no working directory", undefined],
+		["working directory does not exist", "/nonexistent/steward"],
+	])("a Steward whose transcript %s is not resumed anywhere else", async (why, cwd) => {
+		const r = rig();
+		r.write(STEWARD, [
+			{ ...prompt(1, "you are the Steward"), cwd },
+			{ ...said(2), cwd },
+		]);
+		expect(await r.adapter.wake.send("d-1", "m")).toMatchObject({
+			ok: false,
+			unsent: true,
+			error: expect.stringContaining(why),
+		});
+		expect(r.calls).toHaveLength(0);
+		expect(r.adapter.isBusy()).toBe("idle");
+	});
+
 	test("one wake at a time: busy exactly while the command runs, and a second send starts nothing", async () => {
 		const r = rig();
 		r.stewardExists();
@@ -135,7 +164,18 @@ describe("wake", () => {
 		const got = await runProcess(["sh", "-c", `cat > ${out}; exit 3`], { stdin: "hello", timeoutMs: 5000 });
 		expect(got).toEqual({ code: 3 });
 		expect(await Bun.file(out).text()).toBe("hello");
-		expect(runProcess(["/nonexistent/claude"], { stdin: "", timeoutMs: 5000 })).rejects.toThrow();
+		process.env.CLAUDECODE = "1";
+		try {
+			const env = `${claudeDirs().root}/env`;
+			await runProcess(["sh", "-c", `echo "\${CLAUDECODE-unset} \${HOME:+home}" > ${env}`], {
+				stdin: "",
+				timeoutMs: 5000,
+			});
+			expect(await Bun.file(env).text()).toBe("unset home\n");
+		} finally {
+			delete process.env.CLAUDECODE;
+		}
+		await expect(runProcess(["/nonexistent/claude"], { stdin: "", timeoutMs: 5000 })).rejects.toThrow();
 	});
 });
 
