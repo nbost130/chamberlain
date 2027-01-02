@@ -164,7 +164,7 @@ function takeRelayLock(store: ReturnType<typeof defaultStore>): RelayLock {
 	}
 }
 
-/** The overhead monitor's tick, or none when `overhead.enabled` is not true: the section's limits, the Steward's model from `models.steward`, GitHub and the LifeOS database as read-only inputs, and the launch of the investigator when it is configured (model and project). */
+/** The overhead monitor's tick, or none when `overhead.enabled` is not true: the section's limits, the Steward's model from `models.steward`, GitHub and the fleet database as read-only inputs, and the launch of the investigator when it is configured (model and project). */
 function overheadTick(store: ReturnType<typeof defaultStore>, log: Logger) {
 	const { cfg, model } = overheadSettings(CONF);
 	if (!cfg.enabled) return undefined;
