@@ -1,7 +1,10 @@
 /** The sentences of the Steward's hand-off that are about T3 (BriefNotes, src/core/adapter/adapter.ts): its tools, and the helpers that read it. */
+import { readFileSync } from "node:fs";
 import type { BriefNotes } from "../../core/adapter/adapter.ts";
 import type { DeskPromptNotes } from "../../core/adapter/adapter-desk.ts";
 import { selfCommand } from "../../core/config/config.ts";
+import { renderStartPrompt } from "../../core/sweep/sweep.ts";
+import { START_PROMPT_FILE } from "../../embedded.ts";
 
 const HANDOFF_COMMAND = "/steward-handoff";
 export const T3_WAKE_ENVELOPE = "T3 frames a whole webhook wake as untrusted request data";
@@ -19,6 +22,9 @@ export const t3DeskPrompt: DeskPromptNotes = {
 	gathererTool: "Agent tool",
 	gathererCall: (gatherer) => ` (Agent tool, \`subagent_type: "${gatherer}"\`)`,
 };
+
+export const t3Start = (ctx: { conf: string; mode: "test" | "live" }): string =>
+	renderStartPrompt(readFileSync(START_PROMPT_FILE, "utf8"), ctx);
 
 export const t3Brief = ({ repo, driver }: { repo: string; driver?: string }): BriefNotes => ({
 	questionTool: driver === "claudeAgent" ? "AskUserQuestion" : undefined,

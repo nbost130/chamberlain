@@ -44,6 +44,7 @@ const LOAD: Record<CommandName, () => Promise<Tool>> = {
 	"switch-steward": () => adapterCommand("switch-steward"),
 	steward: () => adapterCommand("steward"),
 	"synthetic-wake": () => adapterCommand("synthetic-wake"),
+	hook: () => adapterCommand("hook"),
 	"prepare-pr": () => import("./prepare-pr.ts"),
 	// An optional module, reached through the registry, which names it and no other file does (src/architecture.test.ts).
 	mail: async () => {
@@ -54,7 +55,7 @@ const LOAD: Record<CommandName, () => Promise<Tool>> = {
 
 /** One line for each subcommand, as `chamberlain help` lists them. */
 const ABOUT: Record<CommandName, string> = {
-	daemon: "run the daemon: watch T3 and wake the Steward",
+	daemon: "run the daemon: watch agent sessions and wake the Steward",
 	web: "serve the decision-queue page (--test: fixture data, loopback only); web link: print its links with the key; web rotate-token: new key, old links stop",
 	ask: "put one question on the decision queue ('<json>' or - for stdin)",
 	note: "a thread's report to the Steward, held for its next idle moment: --from <title> [--thread <id>] [--server <name>] '<text>' (or - for stdin)",
@@ -90,6 +91,7 @@ const ABOUT: Record<CommandName, string> = {
 	"switch-steward": "alias: prepare a Steward switch (requires --live)",
 	steward: "steward prepare|switch|status|expire: generation switch protocol",
 	"synthetic-wake": "queue one test wake for the Steward",
+	hook: "Claude Code: record a hook event from stdin; hook install [--write] prints or merges the settings.json lines",
 	"prepare-pr": "poll no-mistakes prepare-pr runs: status|link|clear|links (daemon uses sweep.preparePr)",
 	mail: "optional email triage (off unless config.json has a mail section): status",
 };
@@ -100,7 +102,7 @@ const line = (c: CommandName) => `  ${c.padEnd(15)}${ABOUT[c]}`;
 
 export const usage = (): string =>
 	[
-		`chamberlain ${VERSION}: watches your T3 Code threads and wakes the Steward only when something needs it.`,
+		`chamberlain ${VERSION}: watches your coding-agent threads and wakes the Steward only when something needs it.`,
 		"",
 		"usage: chamberlain <command> [args]    chamberlain --version",
 		"",

@@ -18,7 +18,7 @@ import type { ServerEntry } from "../../core/config/servers.ts";
 import type { Gate } from "../../core/decide/hold.ts";
 import type { WakeTransport } from "../../core/delivery/deliver.ts";
 import { WAKE_PROMPT_FILE } from "../../embedded.ts";
-import { T3_WAKE_ENVELOPE, t3Brief, t3DeskPrompt, t3HandoffInstruction } from "./brief.ts";
+import { T3_WAKE_ENVELOPE, t3Brief, t3DeskPrompt, t3HandoffInstruction, t3Start } from "./brief.ts";
 import { probeT3Builder } from "./builder-probe.ts";
 import { createRpcCommandSend } from "./command-send.ts";
 import { activeDriver } from "./context.ts";
@@ -235,4 +235,5 @@ export const t3Entry: AdapterEntry = {
 	create: createT3Adapter,
 	brief: ({ repo, stewardThread }) => t3Brief({ repo, driver: activeDriver(t3StateDbPath(), stewardThread) }),
 	deskPrompt: t3DeskPrompt,
+	start: t3Start,
 };

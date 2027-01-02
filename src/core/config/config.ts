@@ -68,6 +68,7 @@ export const COMMANDS = {
 	"switch-steward": "src/adapters/t3/switch-steward.ts",
 	steward: "src/adapters/t3/steward-cli.ts",
 	"synthetic-wake": "src/adapters/t3/synthetic-wake.ts",
+	hook: "src/adapters/claude-code/hook-cli.ts",
 	"prepare-pr": "src/prepare-pr.ts",
 	mail: "src/modules/mail/cli.ts",
 } as const;

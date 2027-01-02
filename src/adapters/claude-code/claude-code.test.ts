@@ -198,15 +198,14 @@ describe("post", () => {
 	});
 });
 
-test("the engine: a session that already waits wakes the Steward once, and the heartbeat says transcripts only", async () => {
-	const r = rig();
-	r.stewardExists();
-	r.write(SESSION, [prompt(Date.now(), "ship it"), toolCall(Date.now(), "AskUserQuestion", "toolu_q")]);
+/** The real engine on the adapter, with the runner faked. Resolves to the events it logged. */
+async function startEngine(r: ReturnType<typeof rig>) {
 	const conf = `${r.root}/conf`;
 	mkdirSync(conf, { mode: 0o700 });
 	writeFileSync(`${conf}/decision-rights.md`, "Ask.", { mode: 0o600 });
 	writeFileSync(`${conf}/steward-thread`, STEWARD, { mode: 0o600 });
 	const store = memStore();
+	const events: string[] = [];
 	const engine = createEngine({
 		conf,
 		store,
@@ -214,19 +213,44 @@ test("the engine: a session that already waits wakes the Steward once, and the h
 		alert: noAlert,
 		housekeeping: false,
 		servers: [{ server: r.env.server, adapter: r.adapter }],
-		log: () => {},
+		log: (event, data) => events.push(`${event} ${JSON.stringify(data)}`),
 		timing: { debounceMs: 5, lagMs: 5, quietMs: 5, tickMs: 20 },
 		relay: { retryAfterMs: () => 0 },
 	});
 	engines.push(engine);
 	void engine.start();
-	const end = Date.now() + 5000;
+	return { store, events };
+}
+
+/** Waits for the first command, then long enough for a second one to show. */
+async function settled(r: ReturnType<typeof rig>) {
+	const end = Date.now() + 4000;
 	while (!r.calls.length && Date.now() < end) await Bun.sleep(10);
 	await Bun.sleep(100);
+}
+
+test("the engine: a session that already waits wakes the Steward once, and the heartbeat says transcripts only", async () => {
+	const r = rig();
+	r.stewardExists();
+	r.write(SESSION, [prompt(Date.now(), "ship it"), toolCall(Date.now(), "AskUserQuestion", "toolu_q")]);
+	const { store } = await startEngine(r);
+	await settled(r);
 	expect(r.calls).toHaveLength(1);
 	expect(r.calls[0]!.opts.stdin).toContain("needs_input");
 	expect(r.calls[0]!.opts.stdin).toContain(SESSION);
 	expect(store.state.get("heartbeat")).toMatchObject({
 		servers: [{ name: "mac", connected: true, mode: "transcripts only" }],
 	});
+});
+
+test("the engine: a turn that ends wakes the Steward once", async () => {
+	const r = rig();
+	r.stewardExists();
+	const { events } = await startEngine(r);
+	await Bun.sleep(50);
+	r.write(SESSION, [prompt(Date.now(), "fix the cart"), said(Date.now())]);
+	await settled(r);
+	expect(events.filter((e) => e.startsWith("fire-error"))).toEqual([]);
+	// The core sends the rights on their own first, then the event: one wake for the turn.
+	expect(r.calls.filter((c) => c.opts.stdin.includes("turn_ended: thread"))).toHaveLength(1);
 });

@@ -5,6 +5,7 @@
  */
 import type { Adapter, AdapterEntry, AdapterEnv } from "../../core/adapter/adapter.ts";
 import { alertCommand } from "../../core/config/config.ts";
+import { claudeBrief, claudeStart } from "./brief.ts";
 import { type PostDeps, postNotice } from "./post.ts";
 import { runProcess } from "./run.ts";
 import { claudeServer } from "./server.ts";
@@ -30,4 +31,9 @@ export function createClaudeAdapter(env: AdapterEnv, deps: ClaudeDeps = defaults
 	};
 }
 
-export const claudeEntry: AdapterEntry = { create: (env) => createClaudeAdapter(env) };
+export const claudeEntry: AdapterEntry = {
+	create: (env) => createClaudeAdapter(env),
+	brief: claudeBrief,
+	start: claudeStart,
+	setupCommands: { hook: () => import("./hook-cli.ts") },
+};

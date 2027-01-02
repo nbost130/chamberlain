@@ -26,6 +26,8 @@ type ReceiptTools = {
 export type AdapterTooling = {
 	/** The commands that are about this backend alone, by the name `chamberlain <name>` runs them as. */
 	commands?: Readonly<Record<string, AdapterCommand>>;
+	/** The commands that set this backend up: they run before config.json lists a server of it. */
+	setupCommands?: Readonly<Record<string, AdapterCommand>>;
 	/** Posts the pinned Decisions view again, with no new question. */
 	repostView?(conf: string, view: ViewAddress): Promise<{ ok: boolean; detail: string }>;
 	/** Replaces the read token a server entry names. */
