@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { renderWakePrompt } from "../../core/delivery/wake-render.ts";
 import { commitSwitch } from "../../core/steward/steward-commit.ts";
 import { evidencePass } from "../../core/steward/steward-evidence.ts";
 import { prepareSwitch } from "../../core/steward/steward-prepare.ts";
@@ -12,7 +13,6 @@ import { WAKE_PROMPT_FILE } from "../../embedded.ts";
 import { useStewardSwitchFixtures } from "../../testing/steward-switch-fixtures.ts";
 import { fakeT3 } from "../../testing/steward-switch-t3-fixtures.ts";
 import { findReceipt, rpcWakeMessageIds } from "./receipts.ts";
-import { renderWakePrompt } from "./wake-render.ts";
 
 const { scratch, confWorld, memStoreSeeded, writeSwitchRefs, deliverAndLedger, fakeClock } = useStewardSwitchFixtures();
 const template = readFileSync(WAKE_PROMPT_FILE, "utf8");

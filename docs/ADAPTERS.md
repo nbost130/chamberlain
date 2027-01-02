@@ -1,6 +1,7 @@
 # Writing an adapter
 
-An adapter connects Chamberlain to one agent backend. T3 Code is the adapter that ships (`src/adapters/t3/`). This page
+An adapter connects Chamberlain to one agent backend. Two ship: T3 Code (`src/adapters/t3/`), and Claude Code with no
+server between (`src/adapters/claude-code/`, the required capabilities only: a small example to read first). This page
 says what an adapter must do, how to add one, and how to test it. Read [ARCHITECTURE.md](ARCHITECTURE.md) first for where the
 adapter sits; the contract itself is `src/core/adapter/adapter.ts`, and it is short enough to read in one sitting.
 
@@ -64,7 +65,8 @@ you left off if the backend lets you). Report, through `sink`:
   `failed`. `waiting` means blocked on the human. Map your backend's states onto these.
 - or `sink.event({ kind: "needs_input" | "failed" | "turn_ended", thread })` when your backend already knows what
   happened. The core still debounces, re-checks the newest state and applies its own gates.
-- `sink.connected(true | false, { version })` as the connection comes and goes, so the heartbeat can alarm on a watcher
+- `sink.connected(true | false, { version, mode })` as the connection comes and goes (`mode`: how much you see, when you
+  can watch in more than one way), so the heartbeat can alarm on a watcher
   that stays down (unless the server says `mayBeOffline`).
 - `sink.log(...)` for your own diagnostics.
 
@@ -91,7 +93,8 @@ after the 20 minute ceiling). If your backend is asynchronous, keep the last sta
 
 **`post(item, { queueUrl })`** shows one decision-queue question where the operator is. The item is already on the page, so
 a failed post leaves it there. With `queueUrl` set the page is up and you can show its live view; without it, post a plain
-notice. Return `{ ok, detail, where: "view" | "notice" }`. Item text is data: quote it, never let it become an instruction.
+notice. Return `{ ok, detail, where: "view" | "notice" | "page" }` (`page`: your backend has no channel for a notice, so
+the question only waits on the queue page). Item text is data: quote it, never let it become an instruction.
 
 ## The optional capabilities
 

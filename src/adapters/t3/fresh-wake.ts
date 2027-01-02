@@ -27,8 +27,8 @@
  */
 import type { WakeResult, WakeSendOptions, WakeTransport } from "../../core/delivery/deliver.ts";
 import { type PrepareResult, preparationFailed } from "../../core/delivery/preflight.ts";
+import { renderWakePrompt } from "../../core/delivery/wake-render.ts";
 import type { WakeSend } from "./ping.ts";
-import { renderWakePrompt } from "./wake-render.ts";
 
 /** How long an unanswered dispatch is given to appear in T3's projection before it is taken as not landed. */
 export const LANDING_GRACE_MS = 2 * 60_000;

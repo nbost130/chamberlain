@@ -10,6 +10,7 @@ type SessionStatus = "running" | "waiting" | "completed" | "interrupted" | "fail
 export type Session = {
 	id: string;
 	title: string;
+	/** The directory the session started in. */
 	cwd?: string;
 	status: SessionStatus;
 	/** The prompt the newest turn answers: a new one is a new run. */
@@ -102,6 +103,9 @@ function runOf(turns: Line[]): string | null {
 	return prompted?.promptId ?? typed?.uuid ?? null;
 }
 
+/** The first directory the records name: read from a transcript's start, the one the session was started in. */
+export const firstCwd = (text: string): string | undefined => parse(text).find((l) => l.cwd)?.cwd;
+
 /** The session, or undefined when `tail` holds no turn of it (the caller may read further back). `fallbackAt` is the file's time. */
 export function readSession(id: string, headText: string, tailText: string, fallbackAt: number): Session | undefined {
 	const tail = parse(tailText);
@@ -111,10 +115,11 @@ export function readSession(id: string, headText: string, tailText: string, fall
 	const calls = pendingCalls(turns);
 	const question = calls.findLast((b) => ASKS.has(b.name ?? ""))?.id ?? null;
 	const status = statusOf(last, question !== null);
-	const cwd = tail.findLast((l) => l.cwd)?.cwd;
+	const head = parse(headText);
+	const cwd = head.find((l) => l.cwd)?.cwd ?? tail.findLast((l) => l.cwd)?.cwd;
 	return {
 		id,
-		title: titleOf(id, [...parse(headText), ...tail]),
+		title: titleOf(id, [...head, ...tail]),
 		...(cwd ? { cwd } : {}),
 		status,
 		runId: runOf(turns),

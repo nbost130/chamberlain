@@ -5,6 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { renderWakePrompt } from "../../core/delivery/wake-render.ts";
 import { WAKE_PROMPT_FILE } from "../../embedded.ts";
 import { LEGACY_WAKE_TEMPLATE } from "../../testing/legacy-wake-template.ts";
 import { useStewardSwitchFixtures } from "../../testing/steward-switch-fixtures.ts";
@@ -13,7 +14,6 @@ import { commandWake } from "./fresh-send.ts";
 import { t3Meter } from "./meter.ts";
 import { before, deliver, fixture, turn } from "./meter-fixture.test.ts";
 import { findReceipt, lastFencedDeliveryId, renderFencedWake, rpcWakeMessageIds } from "./receipts.ts";
-import { renderWakePrompt } from "./wake-render.ts";
 
 const { scratch } = useStewardSwitchFixtures();
 const CURRENT_TEMPLATE = readFileSync(WAKE_PROMPT_FILE, "utf8");

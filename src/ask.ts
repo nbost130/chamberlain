@@ -250,6 +250,12 @@ export async function postQuestion(item: Question, adapter: Adapter): Promise<Po
 	return adapter.post(item, await inlineView());
 }
 
+const POSTED: Record<PostResult["where"], string> = {
+	view: "shown where the operator reads",
+	notice: "the operator got a one-line notice, not the live view",
+	page: "this server has no channel for a notice, so it waits on the page",
+};
+
 /** Posts the question where the operator reads and says where it went. */
 async function postAndReport(item: Question): Promise<void> {
 	const { adapter } = homeAdapter({ conf: CONF, state: STATE });
@@ -258,9 +264,7 @@ async function postAndReport(item: Question): Promise<void> {
 		console.error(`${item.id} is on the queue page. Decisions post: ${card.detail}`);
 		process.exit(1);
 	}
-	console.log(
-		`${item.id} (on the queue page; ${card.where === "view" ? "shown where the operator reads" : "the page did not answer, so the operator got a one-line notice"})`,
-	);
+	console.log(`${item.id} (on the queue page; ${POSTED[card.where]})`);
 	// The index counts from 0; echo the label so a 1-based slip is seen at once (2026-11-11: five questions preselected the wrong option).
 	if (item.recommended !== undefined)
 		console.log(`recommended (preselected): ${item.options[item.recommended]?.label}`);

@@ -130,6 +130,10 @@ export const resetSettings = () => {
 	cached = undefined;
 };
 
+/** This process's environment without `names`: for a child that must not inherit what marks its parent. */
+export const envWithout = (...names: string[]) =>
+	Object.fromEntries(Object.entries(process.env).filter(([name]) => !names.includes(name)));
+
 /** A leading ~ is the home directory. */
 export const tilde = (p: string) => p.replace(/^~(?=\/|$)/, HOME);
 

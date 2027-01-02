@@ -139,7 +139,8 @@ export type PostOptions = {
 	/** The page's VIEW key (src/core/ops/capability.ts, `secrets/view-key`), put in the script address the post carries. Never the page's own key: a post is copied into the thread. A view needs it with `queueUrl`; without it the post is a notice. */
 	capability?: string;
 };
-export type PostResult = { ok: boolean; detail: string; where: "view" | "notice"; reason?: PrepareReason };
+/** `where`: the live view, a one-line notice, or nowhere but the queue page (a backend with no channel for a notice). */
+export type PostResult = { ok: boolean; detail: string; where: "view" | "notice" | "page"; reason?: PrepareReason };
 
 // ---- the page's waiting cards --------------------------------------------------------------------
 

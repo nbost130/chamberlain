@@ -81,3 +81,10 @@ describe("the T3 adapter", () => {
 		}
 	});
 });
+
+test("the claude-code adapter is registered and needs no key beyond its name", () => {
+	expect(adapterNames()).toContain("claude-code");
+	const a = makeAdapter({ name: "mac", adapter: "claude-code" });
+	expect(a.id).toBe("claude-code");
+	expect(conformance(a)).toEqual([]);
+});
