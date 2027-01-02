@@ -103,6 +103,9 @@ function runOf(turns: Line[]): string | null {
 	return prompted?.promptId ?? typed?.uuid ?? null;
 }
 
+/** The first directory the records name: read from a transcript's start, the one the session was started in. */
+export const firstCwd = (text: string): string | undefined => parse(text).find((l) => l.cwd)?.cwd;
+
 /** The session, or undefined when `tail` holds no turn of it (the caller may read further back). `fallbackAt` is the file's time. */
 export function readSession(id: string, headText: string, tailText: string, fallbackAt: number): Session | undefined {
 	const tail = parse(tailText);
