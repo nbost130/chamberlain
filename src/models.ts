@@ -1,62 +1,60 @@
 /** One-time adoption of the pinned threads' existing selections; config.json owns them thereafter. */
 
 import { parseArgs } from "node:util";
-import { launchSelection } from "./adapters/t3/launch-selection.ts";
-import { modelConnection, validateThreadModel } from "./adapters/t3/model.ts";
-import { readModelCatalog } from "./adapters/t3/model-catalog.ts";
-import { preflightFailure } from "./adapters/t3/model-preflight.ts";
-import { openWithin } from "./adapters/t3/ping.ts";
-import { connect } from "./adapters/t3/rpc.ts";
+import { loadServers } from "./adapters/index.ts";
 import { type BuilderPlan, planBuilder, reservedPlan } from "./builder-selection.ts";
 import { CONF, STATE } from "./core/config/config.ts";
 import { importThreadModels, migrateLayout } from "./core/config/config-migrate.ts";
 import { thread } from "./core/config/layout.ts";
 import { readConfigFile } from "./core/config/layout-read.ts";
-import { THREADS, type ThreadKey } from "./core/config/layout-schema.ts";
+import { THREADS } from "./core/config/layout-schema.ts";
+import { homeServer } from "./core/config/servers.ts";
 import { BuilderReservations } from "./core/llm/builder-reservations.ts";
 import { parseBuilderProfiles } from "./core/llm/builder-routing.ts";
-import { isLaunchRole, LAUNCH_ROLES, type LaunchRole, parseModels, type ThreadModel } from "./core/llm/selection.ts";
-import { within } from "./core/within.ts";
+import {
+	isLaunchRole,
+	LAUNCH_ROLES,
+	type LaunchRole,
+	type ModelSelections,
+	parseModels,
+} from "./core/llm/selection.ts";
 import { printModelsCatalog, printModelsDoctor, printModelsStatus } from "./models-inspect.ts";
+import { threadModelsFor } from "./models-readiness.ts";
+
+/** The server's thread-model tools, or a refusal that says which adapter it uses. */
+function requireThreadModels(conf: string, server: string, command: string) {
+	const tools = threadModelsFor(conf, server);
+	if ("missing" in tools) throw Error(`${command}: ${tools.missing}`);
+	return tools;
+}
+
+/** The server a role's selection names; undefined when none does, so the home server is asked. */
+function roleServer(conf: string, role: LaunchRole): string | undefined {
+	let models: ModelSelections = {};
+	try {
+		models = parseModels(readConfigFile(conf)?.models);
+	} catch {
+		// EMPTY_CATCH_OK: the backend reads the same section and reports what is wrong with it.
+	}
+	const selected = models[role];
+	return selected && "server" in selected ? selected.server : undefined;
+}
+
+function launchFor(conf: string, role: LaunchRole) {
+	const server = roleServer(conf, role) ?? homeServer(loadServers(conf)).name;
+	return requireThreadModels(conf, server, "models selection").launchSelection(conf, role);
+}
 
 export async function adoptThreadModels(conf: string, server: string, dryRun = false): Promise<string[]> {
 	const current = readConfigFile(conf)?.models;
 	if (current === null) return [];
-	const { origin, token } = modelConnection(conf, server);
-	const rpc = await openWithin(connect, origin, token, 15_000);
-	const found: Partial<Record<ThreadKey, { threadId: string; model: ThreadModel }>> = {};
-	try {
-		const catalog = await readModelCatalog(rpc);
-		for (const role of THREADS) {
-			if (current && Object.hasOwn(current, role)) continue;
-			const id = thread(conf, role);
-			if (!id) continue;
-			const p = (await within(
-				rpc.request("orchestration.getThreadProjection", { threadId: id }),
-				15_000,
-				"projection",
-			)) as {
-				thread?: {
-					modelSelection?: { instanceId: string; model: string; options?: { id: string; value: string | boolean }[] };
-				};
-			};
-			const s = p.thread?.modelSelection;
-			if (!s) throw Error(`threads.${role}: existing model selection unavailable`);
-			const model = parseModels({
-				[role]: {
-					adapter: "t3",
-					server,
-					instanceId: s.instanceId,
-					model: s.model,
-					options: Object.fromEntries((s.options ?? []).map((o) => [o.id, o.value])),
-				},
-			})[role] as ThreadModel;
-			validateThreadModel(model, catalog as Parameters<typeof validateThreadModel>[1]);
-			found[role] = { threadId: id, model };
-		}
-	} finally {
-		rpc.ws.close();
-	}
+	const tools = requireThreadModels(conf, server, "models import");
+	const wanted = THREADS.flatMap((role) => {
+		if (current && Object.hasOwn(current, role)) return [];
+		const threadId = thread(conf, role);
+		return threadId ? [{ role, threadId }] : [];
+	});
+	const found = await tools.readSelections(conf, server, wanted);
 	const migration = migrateLayout(conf, { dryRun });
 	if (migration.skipped || migration.plan.problems.length)
 		throw Error("configuration migration needs attention; no thread models imported");
@@ -85,7 +83,7 @@ function builderFlags(args: string[]) {
 async function selection(role: LaunchRole, args: string[]) {
 	if (role !== "worker" && role !== "butler") {
 		if (args.length) throw Error("builder placement flags require worker or butler");
-		return launchSelection(CONF, role);
+		return launchFor(CONF, role);
 	}
 	const { project, requestId, explain, t3Environments } = builderFlags(args);
 	const binding = JSON.stringify([role, project]);
@@ -96,8 +94,8 @@ async function selection(role: LaunchRole, args: string[]) {
 	const models = parseModels(config?.models);
 	const selected = models[role];
 	if (!selected || !("profile" in selected)) {
-		const plan = await launchSelection(CONF, role);
-		if (t3Environments?.includes(plan.launch.environmentId) === false)
+		const plan = await launchFor(CONF, role);
+		if (t3Environments?.includes(plan.launch.environmentId as string) === false)
 			throw Error(`models.${role}: pinned environment is outside the launch session’s eligible environments`);
 		return plan;
 	}
@@ -139,12 +137,7 @@ async function inspectCommand(action: string | undefined, server: string | undef
 	}
 	if (action !== "catalog") return;
 	if (!server || extra.length) throw Error(USAGE);
-	try {
-		return await printModelsCatalog(CONF, server);
-	} catch (error) {
-		console.error(preflightFailure(error).detail);
-		return 1;
-	}
+	return printModelsCatalog(CONF, server);
 }
 
 export async function main(argv = process.argv.slice(2)) {

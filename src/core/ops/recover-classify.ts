@@ -132,13 +132,25 @@ const RETRY_RULES: Rule[] = [
 	},
 ];
 
+function rateLimited({ resetIn, t }: Signals): Classified {
+	const until = resetIn !== undefined && Number.isFinite(resetIn) ? resetIn + 30_000 : 0;
+	return { kind: "rate_limit", retry: true, waitMs: Math.max(t.rateLimitWaitMs, until), why: "a rate limit" };
+}
+
+/** A kind the adapter named: the same retry set and waits as the table's. */
+function ofKind(kind: FailureKind, s: Signals): Classified {
+	if (kind === "rate_limit") return rateLimited(s);
+	const retry = RETRY_KINDS.has(kind);
+	return { kind, retry, waitMs: retry ? s.t.graceMs : 0, why: "the backend's own kind" };
+}
+
 /**
  * Pure: what kind of failure this is, from the backend's own class, code and message. Never-retry kinds are tested first, so a
  * message that fits both ("Failed to authenticate. API Error: 403 ... Cloudflare") is never retried. A failure the table does
  * not know is "unknown", which is never retried.
  */
 export function classifyFailure(
-	f: Pick<RunFailure, "class" | "code" | "message" | "resetAt" | "interrupted">,
+	f: Pick<RunFailure, "class" | "code" | "message" | "resetAt" | "interrupted" | "kind">,
 	now = Date.now(),
 	t: RecoverTiming = DEFAULT_RECOVER_TIMING,
 ): Classified {
@@ -150,12 +162,11 @@ export function classifyFailure(
 		resetIn: f.resetAt ? Date.parse(f.resetAt) - now : undefined,
 		t,
 	};
+	if (f.kind && !f.interrupted) return ofKind(f.kind, s);
 	const never = NEVER_RULES.find((r) => r.hit(s));
 	if (never) return { kind: never.kind, retry: false, waitMs: 0, why: never.why };
-	if (/rate limit|too many requests/.test(s.msg) || /api_error_429|\b429\b/.test(s.code) || /\b429\b/.test(s.msg)) {
-		const until = s.resetIn !== undefined && Number.isFinite(s.resetIn) ? s.resetIn + 30_000 : 0;
-		return { kind: "rate_limit", retry: true, waitMs: Math.max(t.rateLimitWaitMs, until), why: "a rate limit" };
-	}
+	if (/rate limit|too many requests/.test(s.msg) || /api_error_429|\b429\b/.test(s.code) || /\b429\b/.test(s.msg))
+		return rateLimited(s);
 	const transient = RETRY_RULES.find((r) => r.hit(s));
 	if (transient) return { kind: transient.kind, retry: true, waitMs: t.graceMs, why: transient.why };
 	return { kind: "unknown", retry: false, waitMs: 0, why: "not a failure the table knows" };

@@ -17,7 +17,10 @@ adapter sits; the contract itself is `src/core/adapter/adapter.ts`, and it is sh
    ```
 
    An `AdapterEntry` is `{ create, brief? }`: the factory, and optionally the adapter-specific sentences of the Steward's
-   hand-off (`BriefNotes`: what its threads are called, how to read one cheaply, how to reach a server).
+   hand-off (`BriefNotes`: what its threads are called, how to read one cheaply, how to reach a server). It can also carry
+   the parts the command-line tools and the daemon's startup need without an adapter in hand (`AdapterTooling` in
+   `src/core/adapter/adapter-entry.ts`): the backend's own commands, thread models, receipt recovery and the rest. Each one
+   is optional, and the header of `adapter.ts` says what happens without it.
 3. Point a server at it in the `servers` list of `config.json`. `name` and `adapter` are the core's; every other key is yours:
 
    ```json
@@ -27,8 +30,9 @@ adapter sits; the contract itself is `src/core/adapter/adapter.ts`, and it is sh
    Servers without an `adapter` are T3 servers. Read your own keys from `env.server`, and fail with a clear message when
    one is missing (the T3 adapter does this in `adapters/t3/server.ts`).
 
-Nothing else changes. Code in `src/core/` must not import from `src/adapters/`, and one adapter must not import another;
-`src/architecture.test.ts` fails the build if either happens. If you find the core needs something from your adapter,
+Nothing else changes. Code in `src/core/` must not import from `src/adapters/`, one adapter must not import another, and
+outside `src/adapters/` only the registry names a backend (the daemon and the command-line tools ask it);
+`src/architecture.test.ts` fails the build if any of these happens. If you find the core needs something from your adapter,
 that is a missing capability in the contract, not a reason to import.
 
 ## What the factory gets
@@ -106,7 +110,8 @@ missing one switches off one feature (the table is in [ARCHITECTURE.md](ARCHITEC
   once per turn instead of only for work the Steward sent. `lastAssistant` is optional (the last finished assistant message
   with its id and finish time, or nothing; optionally also `previous`, the user message before it and whether a human or an agent
   wrote it, which only the idle-thread classifier reads): the `idle-parents` check reads it, and without it that check lists nothing
-  for this adapter's threads.
+  for this adapter's threads. A failed run that `instruction` reports may name its `kind` (`RunFailure.kind`, the core's
+  `FailureKind`) when the backend knows it; the core then does not guess the kind from the error text.
 - **`waiting` returns a `WaitingRead`, and it reports only what it saw.** `{ ok: true, cards, resolved, ignored }` says the
   backend was connected for the whole read and answered in the shape you expect. It is NOT a complete list of the thread's
   cards: a backend may return a bounded window of the thread's history, and T3 does (`orchestration.getThreadProjection`

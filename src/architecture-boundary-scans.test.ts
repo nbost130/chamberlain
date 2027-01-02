@@ -63,6 +63,17 @@ export function violations(file: string, code: string): string[] {
 }
 
 /**
+ * Pure: production code outside src/adapters/ that names one backend. Only the registry (src/adapters/index.ts) does that; everything
+ * else asks it. Tests and src/testing/ drive a backend directly and are not scanned.
+ */
+export function backendViolations(file: string, code: string): string[] {
+	if (file.startsWith("adapters/") || file.startsWith("testing/") || file.endsWith(".test.ts")) return [];
+	return importsOf(code, file)
+		.filter((target) => /^adapters\/[^/]+\//.test(target))
+		.map((target) => `${file} imports ${target}: only the registry names a backend`);
+}
+
+/**
  * The fourth rule: an optional module (src/modules/<name>/, contract in src/core/module.ts) is OFF unless its config section turns it on,
  * and Chamberlain runs the same without it. The structure that keeps it out when it is off:
  *   - nothing outside src/modules/ imports a module's own files: the only way in is the registry, src/modules/index.ts, and only the entry
